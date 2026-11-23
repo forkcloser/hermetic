@@ -633,3 +633,73 @@ func remove(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 }
+
+func TestAddBlob(t *testing.T) {
+	t.Parallel()
+
+	held := open(t)
+	content := "bytes nobody announced"
+
+	name, size, err := held.AddBlob(strings.NewReader(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if name != digest.Of([]byte(content)) || size != int64(len(content)) {
+		t.Errorf("AddBlob = %s, %d", name, size)
+	}
+
+	if _, found, err := held.Blob(name); !found || err != nil {
+		t.Errorf("after AddBlob: held %v, %v", found, err)
+	}
+
+	if again, _, err := held.AddBlob(strings.NewReader(content)); again != name || err != nil {
+		t.Errorf("a second AddBlob = %s, %v", again, err)
+	}
+
+	if left := held.leftovers(t); len(left) != 0 {
+		t.Errorf("AddBlob left %v behind", left)
+	}
+}
+
+func TestExecutable(t *testing.T) {
+	t.Parallel()
+
+	held := open(t)
+
+	items := append(tool(),
+		item{name: "tool/escape", kind: tar.TypeSymlink, target: "self/self/self/../../../../bin/sh"},
+		item{name: "tool/self", kind: tar.TypeSymlink, target: "."},
+	)
+
+	name, err := held.Unpack(held.put(t, targz(t, items...)), store.FormatTarGz, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tree, _, err := held.Tree(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for file, want := range map[string]string{
+		"tool/bin/tool":     filepath.Join(tree, "tool", "bin", "tool"),
+		"tool/libexec/tool": filepath.Join(tree, "tool", "libexec", "tool"),
+	} {
+		if path, err := held.Executable(name, file); path != want || err != nil {
+			t.Errorf("Executable(%q) = %q, %v; want %q", file, path, err, want)
+		}
+	}
+
+	// tool/escape reads as inside the tree and leads out of it through
+	// tool/self: following it must fail, not reach the host's shell.
+	for _, file := range []string{"tool/README", "tool/bin", "tool/missing", "tool/escape", "../outside"} {
+		if path, err := held.Executable(name, file); err == nil {
+			t.Errorf("Executable(%q) = %q, want an error", file, path)
+		}
+	}
+
+	if path, err := held.Executable(digest.Of([]byte("no such tree")), "tool"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Executable of a tree the store does not hold = %q, %v", path, err)
+	}
+}
