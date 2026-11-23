@@ -112,6 +112,17 @@ $HERMETIC_HOME/
   shared/                     {shared} (R12)
 ```
 
+- **D7b. A project has two keys, both hashes of a physical absolute path.**
+  `<repository>` is the repository's git common directory: the `.git` of the clone,
+  which every worktree of it reaches through its own `.git` file. The approval and
+  `{state}` hang on it, so allowing a clone covers its worktrees and a second clone
+  asks once. `<checkout>` is the project directory. The index and `bin/` hang on
+  it, since they hold paths into one working tree. Outside a repository both are
+  the project directory. Each directory holds a `path` file naming what it stands
+  for. A clone that moves gets new keys and asks again. The location of the git
+  directory is the one thing a cloned repository cannot choose for itself; the
+  manifest's content and the remote URL both can be copied or written by it.
+
 Machine-written state (`approval.json`, `index/`, `uses`, marks) is versioned,
 never edited by hand, and replaced atomically: a temporary file beside the target,
 synced, renamed, the directory synced.
@@ -140,7 +151,21 @@ synced, renamed, the directory synced.
 - **D12. Descriptions use a closed placeholder set, never a template language.**
   `{version}`, `{os}`, `{arch}`, `{ext}`, `{exe}`, plus `names` (the release's
   spelling of an OS or architecture) and `overrides` per OS or platform. Versions are
-  limited to letters, digits and `.+-_`, since they are spliced into URLs.
+  limited to letters, digits and `.+-_`, since they are spliced into URLs. Around
+  that set, each a plain value (U7b):
+  - `versions` says where versions are listed, the prefix a tag carries
+    (`go`, `jq-`, `lychee-v`) and a pattern for the tags that count; `{version}` is
+    the tag, `{version:bare}` the tag without its prefix and leading `v`.
+  - `unpack` names the format (`tar.gz`, `tar.xz`, `tar.bz2`, `tar.zst`, `zip`) or
+    `none` for an asset that is the executable itself.
+  - `provides` maps a name to a path, or a path to the list of names it answers to,
+    for a multi-call executable with a hundred names.
+  - `run-as` maps a platform to the platform whose build it runs under emulation.
+- **D12b. On a forge, an asset is found, not computed.** The pattern, which may hold
+  `*`, is matched against the release's list of assets, and exactly one must match
+  per platform (U7c). The lock records the name found. A release whose asset name
+  is an irregular function of its version (Git for Windows drops and renumbers
+  version segments) needs no rewriting rule: `Git-*-64-bit.tar.bz2` finds it.
 - **D13. The aqua registry is imported, not interpreted.** An importer translates an
   aqua package into hermetic's description. It supports a stated subset: the
   `github_release` and `http` types, its template functions that map onto D12's
@@ -209,8 +234,9 @@ over. No approval is involved (R9).
 ### A typed name (the launcher)
 
 1. The name is `argv[0]`'s base name.
-2. If `HERMETIC_SEALED` names a checkout, that is the project: a process inside a
-   sealed environment keeps resolving against it wherever it changes directory to.
+2. If `HERMETIC_PROJECT` names a project directory, that is the project (R4b): a
+   process inside a sealed environment keeps resolving against it wherever it
+   changes directory to, and so does a CI step that builds outside the checkout.
    Otherwise walk up from the current directory, one `stat` per directory for
    `.hermetic/hermetic.toml`, stopping at the repository boundary (M9).
 3. Read `index/<name>` for that checkout. Its header lists the files it was computed
@@ -245,10 +271,18 @@ an approved name excepted (R7).
   `unsealed`, is a link to the launcher. On Windows every entry is a hard link to
   the launcher, since an executable linked away from its directory loses the
   libraries beside it.
+- A tool is started with `argv[0]` set to the name it was called by, whatever its
+  file is called: a multi-call executable (`coreutils` as `cat`) depends on it.
+- **D14b. An entry whose package is not in the store yet is a link to the
+  launcher.** Its first call takes the cold path, which fetches the package and
+  replaces the entry with the direct link (R16). A CI job that uses three tools of
+  twenty downloads three. `install` leaves no such entry.
+- The checkout's `bin/` also holds `hermetic` (R17).
 - The environment a process gets is `seal`'s output from: the built-in OS list; the
   host's pass-list and detected profiles; the project's `pass-env`; the manifest's
-  `env` with references expanded; the tool's own `env`; `PATH`; and
-  `HERMETIC_SEALED`. The index stores the rules (names and patterns to pass, values
+  `env` with references expanded; the tool's own `env`; `PATH`; and `HERMETIC_HOME`,
+  `HERMETIC_PROJECT` and `HERMETIC_OFFLINE`, so that a recipe can call `hermetic`
+  (R17). The forge credential is not among them. The index stores the rules (names and patterns to pass, values
   to set), and `seal` applies them to the caller's environment at each start, so a
   value such as a token is never written to disk.
 - The process umask is the caller's. hermetic changes it nowhere on the path to a
@@ -305,9 +339,12 @@ an approved name excepted (R7).
 ## Network
 
 - **D23. One door.** `fetch` is the only package that opens a connection: TLS 1.3
-  with post-quantum hybrid key exchange required (primordium's transporter, with the
-  hybrid made mandatory), the forge credential per host, mirror rewrites and the
-  added CA from the host configuration, and offline mode as an error naming the URL.
+  with post-quantum hybrid key exchange required (H5), the forge credential per
+  host, mirror rewrites and the added CA from the host configuration, and offline
+  mode as an error naming the URL. A connection made for a package that carries
+  `opt-out.tls-pq` offers the classical exchange as well, for that package's hosts
+  and no other. The error for a host that refuses names the host, what it offered,
+  and the opt-out.
 - Downloads resume by range with a strong validator, so a file republished mid-way
   is an error and never a splice.
 - The forge client is small and hermetic's own: releases, assets, tags, repository
@@ -330,6 +367,8 @@ an approved name excepted (R7).
 - No `execve`: the launcher starts the tool as a child with inherited standard
   streams, forwards console control events, and exits with the child's code.
 - Links are hard links to the launcher, copies where a volume boundary forbids them.
+  A hard link keeps the file it was made from, so installing a new launcher
+  re-makes every link; `setup` does it, and `doctor` reports one left behind.
 - File operations go through `xos`, which opens files shareable for deletion and
   renames with POSIX semantics.
 
@@ -355,7 +394,7 @@ an approved name excepted (R7).
 | Files | `forkcloser/xos`; primordium `filesystem` (atomic write, `flock`, `dirs`) | parent-directory sync in the atomic write (primordium) |
 | Archives | `forkcloser/compress` | file modes, symbolic and hard links, zip as a library (compress) |
 | Digests | primordium `digest` | nothing; the tree digest is the store's |
-| HTTP | primordium `network/transporter` | post-quantum hybrid as a requirement, not a preference (primordium) |
+| HTTP | primordium `network/transporter` | the hybrid as a requirement per connection; today it is preferred, with a classical fallback (primordium) |
 | OpenPGP | limen's verifier | move to a shared module; detached binary signatures |
 | sigstore | `sigstore-go` | nothing |
 | Errors, exit codes, logging | primordium `fault`, `app/shutdown`, `app/logger` | nothing |
@@ -385,7 +424,74 @@ requirements pass their tests on every platform of X1.
 Slice 1 needs from other repositories: compress's file modes and links, and the
 transporter's required hybrid. Nothing else waits on anyone.
 
+## Checked against the fleet
+
+What the 53 repositories, limen's recipes and actions, and the two installers do
+with the aqua-based hermetic today, and where each lands here. Read from limen at
+`9f47587` and the repositories' `.hermetic/` files.
+
+| Today | Here |
+|---|---|
+| Every repository pins `farcloser/limen` and `golang/go` itself and imports limen's baseline (`.limen/hermetic.yaml`); an entry declared first wins over the import's. | An include of `.limen/hermetic.toml` (M8). An entry that replaces the baseline's says `overrides`; order means nothing. |
+| One `aqua-checksums.json` per repository, refreshed in every repository after each limen bump. | The baseline ships with its own lock beside it, resolved once in limen. A repository locks only its own entries. |
+| A local registry file, plus the aqua standard registry at a moving ref. | The baseline's entries carry their descriptions, or name hermetic's own registry (slice 4). The aqua importer is not needed by the fleet. |
+| A committed `policy.yaml` allowing two registries, and `hermetic policy allow`. | No project policy. `hermetic allow` approves what the manifest decides (R6). |
+| Recipes build `PATH` as the root's `bin` plus the base directories, and neutralise `GOFLAGS`, `GOROOT`, `GOPROXY` and kin by hand. | `just` typed by name runs sealed (R5); those variables never pass (R2). |
+| On Windows, the pins are prepended to the runner's whole `PATH`, for want of a base list; `bash` is the runner's Git for Windows. | The Windows base directories are named (R1). The baseline's Git for Windows entry provides `bash` and `git` with the coreutils (R14). |
+| Xcode's own `git` and `clang` are put ahead of `/usr/bin` by the recipes, from `xcode-select -p`. | Unchanged: a recipe may still extend the `PATH` it was given. The seal constrains what the manifest adds, not what the project's code does. |
+| `hermetic install -l` at every recipe run plants links; a tool is fetched at first use. | The cold path (R16, D14b). |
+| CI exports `HERMETIC_CONFIG` so that steps outside the checkout resolve the job's pins. | `HERMETIC_PROJECT` (R4b). |
+| The release lane hands `HERMETIC_ROOT_DIR` and `HERMETIC_CONFIG` to goreleaser's SBOM hook so that `syft` resolves. | A tool with no environment of its own is a direct link into the store and needs no variable (D14). |
+| Recipes call `hermetic update-checksum`, `hermetic which`, `hermetic root-dir`. | `hermetic lock`, `which`, `root`, reachable inside the seal (R17). A recipe that locks names the forge credential in `pass-env`. |
+| `just do tools set` tries a pin in a scratch copy first, because a failed install leaves the file changed. | `add` and `update` write nothing on failure. |
+| Renovate bumps `name@version`; a write job runs `update-checksum` and `limen fix` on the bot's branch. Cooldown is Renovate's alone. | Renovate bumps `version`; the job runs `hermetic lock`, which enforces the cooldown itself (U11). |
+| The CI cache holds the root's `store/pkgs`, keyed by the pins and checksums. | The cache holds `store/`, keyed by the lock files; restored entries are checked against the lock (S3, D5). |
+| Each agent session has its own root; its `hermetic` is a hard link to the machine's. | One root per principal (H1); the two executables are linked the same way. |
+| The machine toolset (the ssh fork, taciturn) is the root's own manifest; installers find its binaries with `hermetic which` from `/`. | The global manifest (R11) and `which`. |
+| taciturn grants its key to the fork's `ssh` by a store path that names the source. | A grant by digest, renewed at each bump (S5). The path here names no source. |
+| limen's `pins.yaml` and `limen pins` fetch and verify archives by hand. | Artifacts (U9). |
+| Identities are tied to the exact tag (`release.yaml@refs/tags/{{.Version}}`). | `refs/tags/{version}` (V8b). |
+| cosign's releases are signed by a Google service account. | An account signer (V8). |
+| `coreutils` answers to 106 names; `rustup`, `docker` and `gtar` are second names for one file; `quint` and `rustup-init` are single files; Git for Windows is `tar.bz2`; quint has no Windows arm64 build. | D12: path to names, `unpack = "none"`, `tar.bz2`, `run-as`. |
+
+### What is not served
+
+Uses the fleet has today that this design gives up, or serves only under a named
+opt-out. None of them changes a requirement (principle 12).
+
+- **Tools found on the ambient `PATH`.** Recipes locate `brew` and `gpg` with
+  `command -v`. A sealed `just` has no ambient `PATH`, and the base directories hold
+  neither. Such a recipe is run outside the seal, or the tool is pinned.
+- **The runner's own Git and bash on Windows.** Not in the sealed `PATH`; the
+  project declares them (R14).
+- **GitHub without the hybrid key exchange.** A handshake offering only
+  X25519MLKEM768 was tried on 2026-11-23: `github.com` and `api.github.com` refuse
+  it; `release-assets.githubusercontent.com`, `objects.githubusercontent.com`,
+  `raw.githubusercontent.com`, `dl.google.com`, `static.rust-lang.org`,
+  `ziglang.org` and sigstore's hosts accept it. Until GitHub offers it, every
+  package whose source is a GitHub repository carries `opt-out.tls-pq`, and says so
+  in `list`.
+- **A forge credential in every recipe's environment.** Passed only where the
+  project asks (R17).
+
+### The fleet's manifest
+
+What this means for the fleet's own manifest. An audit of the pins on 2026-11-02
+found twelve of the tools pinned today with nothing behind their checksum: Go,
+CMake, just, lychee, shellcheck, protoc, protoc-gen-go, quint, coreutils, Git for
+Windows, cargo-zigbuild and rustup. Here, Go and CMake gain OpenPGP (D20), and
+coreutils and Git for Windows a release attestation (V5), all four published
+upstream and unused today. The other eight carry `opt-out.authenticity` with its
+reason, in the manifest, where today nothing says so. buildkit was not in that
+audit.
+
 ## Open points
+
+- **The Windows legs.** Every name the recipes use there, beyond what Git for
+  Windows provides, has to be a declared tool. The list is to be
+  taken from a run of the recipes under the seal, in slice 4.
+- **taciturn's grants.** A grant by digest changes at every bump of the ssh fork;
+  how the installers renew it is the Taciturn session's to design.
 
 - **Unpacking formats beyond tar and zip** (`dmg`, `pkg`, self-extracting
   installers): which a first registry needs, and whether each can be unpacked on
