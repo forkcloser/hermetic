@@ -1,0 +1,186 @@
+// Package store keeps packages by digest: blobs, which are files as they were
+// downloaded, and trees, which are archives unpacked.
+//
+// An entry is committed whole or not at all: it is written beside the store, checked,
+// and renamed into place, so a reader never sees a partial one and an interrupted
+// writer leaves none. An entry is read-only and never changes. Two writers of the
+// same entry both succeed, and the entry is the first's.
+//
+// The store may be restored from a cache that another job wrote. So it records,
+// outside itself, which entries it checked here: an entry with no such record is
+// hashed against its name before it is handed out, and one that does not match is
+// [ErrCorrupt].
+//
+// # The digest of a tree
+//
+// A tree's digest is defined on what the archive holds, not on a file system, so
+// that it is the same on every host. It is the digest of the tree's listing: one
+// line per regular file and per symbolic link, sorted by path as bytes, each ended
+// by a newline, its fields separated by tabs.
+//
+//	f	x	<64 hex digits>	"bin/tool"
+//	f	-	<64 hex digits>	"share/doc/README"
+//	l	"../bin/tool"	"libexec/tool"
+//
+// A file's line holds "x" when any of its executable bits is set and "-" otherwise,
+// then the SHA-256 of its content; a link's line holds its target as written. Paths
+// and targets are quoted as Go strings and use "/". Directories are not listed: they
+// are what the paths imply, and an empty one does not exist.
+package store
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+
+	"github.com/forkcloser/hermetic/internal/digest"
+)
+
+var (
+	// ErrMismatch is the error for content that does not have the digest or the
+	// size it was announced with.
+	ErrMismatch = errors.New("content does not match")
+	// ErrCorrupt is the error for an entry of the store that is not what its
+	// name says.
+	ErrCorrupt = errors.New("store entry is corrupt")
+	// ErrUnsupported is the error for an archive hermetic cannot unpack: an
+	// unknown format, or an entry of a kind a tree does not hold.
+	ErrUnsupported = errors.New("unsupported archive")
+	// ErrUnsafe is the error for an archive entry that would land outside its
+	// tree, or reach outside it.
+	ErrUnsafe = errors.New("unsafe archive entry")
+)
+
+const (
+	directoryMode = 0o755
+	// A file while it is written, before it is sealed.
+	writingFileMode = 0o644
+	// Any of them set makes a file executable.
+	executableBits = 0o111
+	// Modes of committed entries: nobody writes them again.
+	sealedFileMode       = 0o444
+	sealedExecutableMode = 0o555
+	sealedDirectoryMode  = 0o555
+
+	blobs = "blobs"
+	trees = "trees"
+)
+
+// Store is a store on disk. [Open] makes one; it is safe for use by several
+// goroutines and several processes at once.
+type Store struct {
+	dir      string
+	verified string
+}
+
+// Open returns the store kept in dir, recording what it verified in verified,
+// which must not be inside dir. Both are created when missing.
+func Open(dir, verified string) (*Store, error) {
+	opened := &Store{dir: dir, verified: verified}
+
+	for _, each := range []string{
+		opened.kind(blobs), opened.kind(trees), opened.temporary(),
+		filepath.Join(verified, blobs), filepath.Join(verified, trees),
+	} {
+		if err := os.MkdirAll(each, directoryMode); err != nil {
+			return nil, fmt.Errorf("create the store: %w", err)
+		}
+	}
+
+	return opened, nil
+}
+
+// kind is the directory of the blobs or of the trees.
+func (s *Store) kind(kind string) string {
+	return filepath.Join(s.dir, kind)
+}
+
+// temporary is where entries are written before they are committed: inside the
+// store, so that committing is a rename within one file system.
+func (s *Store) temporary() string {
+	return filepath.Join(s.dir, "tmp")
+}
+
+// entry is where the entry of a kind with a digest is, committed or not.
+func (s *Store) entry(kind string, name digest.Digest) string {
+	hexadecimal := name.Hex()
+
+	return filepath.Join(s.kind(kind), name.Algorithm(), hexadecimal[:2], hexadecimal)
+}
+
+// mark is the record that this store checked an entry itself.
+func (s *Store) mark(kind string, name digest.Digest) string {
+	return filepath.Join(s.verified, kind, name.Hex())
+}
+
+// held reports whether the store holds a committed entry, checking it against its
+// name first when nothing records that this store did. check returns nil for an
+// entry that is what name says.
+func (s *Store) held(kind string, name digest.Digest, check func(path string) error) (string, bool, error) {
+	path := s.entry(kind, name)
+
+	if _, err := os.Lstat(path); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", false, nil
+		}
+
+		return "", false, fmt.Errorf("look for %s in the store: %w", name, err)
+	}
+
+	if _, err := os.Lstat(s.mark(kind, name)); err == nil {
+		return path, true, nil
+	}
+
+	if err := check(path); err != nil {
+		return "", false, err
+	}
+
+	if err := s.record(kind, name); err != nil {
+		return "", false, err
+	}
+
+	return path, true, nil
+}
+
+// record marks an entry as checked by this store. A mark already there is
+// another writer's, and says the same.
+func (s *Store) record(kind string, name digest.Digest) error {
+	mark, err := os.OpenFile(s.mark(kind, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, sealedFileMode)
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+
+	if err != nil {
+		return fmt.Errorf("record %s as verified: %w", name, err)
+	}
+
+	if err := mark.Close(); err != nil {
+		return fmt.Errorf("record %s as verified: %w", name, err)
+	}
+
+	return nil
+}
+
+// commit renames a finished entry into place. An entry already there is another
+// writer's, and stands.
+func (s *Store) commit(kind string, name digest.Digest, finished string) (string, error) {
+	path := s.entry(kind, name)
+
+	if err := os.MkdirAll(filepath.Dir(path), directoryMode); err != nil {
+		return "", fmt.Errorf("commit %s to the store: %w", name, err)
+	}
+
+	if err := os.Rename(finished, path); err != nil {
+		if _, exists := os.Lstat(path); exists != nil {
+			return "", fmt.Errorf("commit %s to the store: %w", name, err)
+		}
+	}
+
+	if err := s.record(kind, name); err != nil {
+		return "", err
+	}
+
+	return path, nil
+}
