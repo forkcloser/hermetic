@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"path"
 	"regexp"
 	"slices"
@@ -157,9 +158,11 @@ func checkAsset(found asset, where string) (Asset, error) {
 
 	format := store.Format(found.Unpack)
 
+	if _, err := FileName(found.URL); err != nil {
+		return Asset{}, invalid("url = %q is not an https URL of a file", found.URL)
+	}
+
 	switch {
-	case !strings.HasPrefix(found.URL, "https://"):
-		return Asset{}, invalid("url = %q is not an https URL", found.URL)
 	case found.Digest.IsZero() || found.Tree.IsZero():
 		return Asset{}, invalid("digest and tree are required")
 	case found.Size <= 0:
@@ -184,6 +187,22 @@ func checkAsset(found asset, where string) (Asset, error) {
 		URL: found.URL, Digest: found.Digest, Size: found.Size,
 		Unpack: format, Tree: found.Tree, Provides: found.Provides,
 	}, nil
+}
+
+// FileName is the name of the file an https URL serves: the last segment of its
+// path. A URL that is not https, or that names no file, is [ErrInvalid].
+func FileName(address string) (string, error) {
+	parsed, err := url.Parse(address)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		return "", fmt.Errorf("%w: %q is not an https URL", ErrInvalid, address)
+	}
+
+	name := path.Base(parsed.Path)
+	if name == "." || name == "/" {
+		return "", fmt.Errorf("%w: %q names no file", ErrInvalid, address)
+	}
+
+	return name, nil
 }
 
 // Check reports whether the lock was resolved for the manifest: every tool of
