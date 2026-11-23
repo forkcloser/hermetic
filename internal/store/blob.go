@@ -33,9 +33,44 @@ func (s *Store) PutBlob(content io.Reader, name digest.Digest, size int64) (stri
 		return path, err
 	}
 
+	stored, err := s.write(io.LimitReader(content, size+1), func(received written) error {
+		switch {
+		case received.size > size:
+			return fmt.Errorf("%w: %s is longer than the %d bytes announced", ErrMismatch, name, size)
+		case received.size < size:
+			return fmt.Errorf("%w: %s is %d bytes, not the %d announced", ErrMismatch, name, received.size, size)
+		case received.name != name:
+			return fmt.Errorf("%w: expected %s, received %s", ErrMismatch, name, received.name)
+		default:
+			return nil
+		}
+	})
+
+	return stored.path, err
+}
+
+// AddBlob stores content nobody announced, and returns its digest and its size:
+// what it is, is what it will be held to from then on.
+func (s *Store) AddBlob(content io.Reader) (digest.Digest, int64, error) {
+	stored, err := s.write(content, func(written) error { return nil })
+
+	return stored.name, stored.size, err
+}
+
+// written is content as it was received: its digest, its size and, once it is a
+// blob of the store, its path.
+type written struct {
+	name digest.Digest
+	size int64
+	path string
+}
+
+// write stores content as the blob its digest names, once accept has seen what
+// was received. A failure leaves nothing in the store.
+func (s *Store) write(content io.Reader, accept func(written) error) (written, error) {
 	file, err := os.CreateTemp(s.temporary(), "blob-")
 	if err != nil {
-		return "", fmt.Errorf("store %s: %w", name, err)
+		return written{}, fmt.Errorf("store a blob: %w", err)
 	}
 
 	// Gone once committed; this removes what a failure leaves.
@@ -44,28 +79,27 @@ func (s *Store) PutBlob(content io.Reader, name digest.Digest, size int64) (stri
 
 	hashed := digest.NewHash()
 
-	written, err := io.Copy(io.MultiWriter(file, hashed), io.LimitReader(content, size+1))
+	size, err := io.Copy(io.MultiWriter(file, hashed), content)
 	if err != nil {
-		return "", fmt.Errorf("store %s: %w", name, err)
+		return written{}, fmt.Errorf("store a blob: %w", err)
 	}
 
-	if written > size {
-		return "", fmt.Errorf("%w: %s is longer than the %d bytes announced", ErrMismatch, name, size)
+	received := written{name: digest.FromHash(hashed), size: size}
+
+	if refused := accept(received); refused != nil {
+		return written{}, refused
 	}
 
-	if written < size {
-		return "", fmt.Errorf("%w: %s is %d bytes, not the %d announced", ErrMismatch, name, written, size)
+	if failed := finish(file); failed != nil {
+		return written{}, fmt.Errorf("store %s: %w", received.name, failed)
 	}
 
-	if found := digest.FromHash(hashed); found != name {
-		return "", fmt.Errorf("%w: expected %s, received %s", ErrMismatch, name, found)
+	received.path, err = s.commit(blobs, received.name, file.Name())
+	if err != nil {
+		return written{}, err
 	}
 
-	if err := finish(file); err != nil {
-		return "", fmt.Errorf("store %s: %w", name, err)
-	}
-
-	return s.commit(blobs, name, file.Name())
+	return received, nil
 }
 
 // finish makes a written file durable and read-only, and closes it.

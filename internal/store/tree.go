@@ -30,6 +30,39 @@ func (s *Store) Tree(name digest.Digest) (string, bool, error) {
 	return filepath.Join(path, contentName), true, nil
 }
 
+// Executable returns the path of an executable file of a tree the store holds,
+// named by its path in the tree. The path is followed through the tree's links,
+// and never out of the tree: a file reached outside it would be one no digest
+// vouches for.
+func (s *Store) Executable(name digest.Digest, file string) (string, error) {
+	tree, held, err := s.Tree(name)
+	if err != nil {
+		return "", err
+	}
+
+	if !held {
+		return "", fmt.Errorf("the tree %s: %w", name, fs.ErrNotExist)
+	}
+
+	under, err := os.OpenRoot(tree)
+	if err != nil {
+		return "", fmt.Errorf("open the tree %s: %w", name, err)
+	}
+
+	defer under.Close() //nolint:errcheck // a directory handle: nothing to lose at close.
+
+	info, err := under.Stat(filepath.FromSlash(file))
+	if err != nil {
+		return "", fmt.Errorf("%q in the tree %s: %w", file, name, err)
+	}
+
+	if !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&executableBits == 0) {
+		return "", fmt.Errorf("%w: %q in the tree %s is not an executable file", ErrUnsupported, file, name)
+	}
+
+	return filepath.Join(tree, filepath.FromSlash(file)), nil
+}
+
 // Unpack makes a tree of a blob the store holds, and returns the tree's digest: the
 // same blob and format always give the same one. file names the one file of a
 // [FormatNone] tree, and is ignored otherwise. An archive that cannot be a tree is
