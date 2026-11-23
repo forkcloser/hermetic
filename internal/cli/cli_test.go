@@ -1,0 +1,337 @@
+package cli_test
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/forkcloser/hermetic/internal/cli"
+	"github.com/forkcloser/hermetic/internal/lockfile"
+	"github.com/forkcloser/hermetic/internal/manifest"
+	"github.com/forkcloser/hermetic/internal/platform"
+	"github.com/forkcloser/hermetic/internal/releasetest"
+	"github.com/forkcloser/hermetic/internal/root"
+	"github.com/forkcloser/hermetic/internal/store/storetest"
+)
+
+// asHermetic, set in a child's environment, makes the test binary be hermetic.
+const asHermetic = "TEST_AS_HERMETIC"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(asHermetic) == "1" {
+		os.Exit(cli.Main())
+	}
+
+	m.Run()
+}
+
+// greet prints what it sees of the environment, and exits as STATUS says.
+const greet = `#!/bin/sh
+echo "MODE=$MODE WHERE=$WHERE GOFLAGS=${GOFLAGS:-unset} TOKEN=${TOKEN:-unset} SECRET=${SECRET:-unset}"
+exit "${STATUS:-0}"
+`
+
+// rig is a project, a publisher of its one tool for this host, and a root.
+type rig struct {
+	t         *testing.T
+	publisher *releasetest.Server
+	project   string
+	home      string
+	asset     string
+}
+
+func newRig(t *testing.T) rig {
+	t.Helper()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("the tool under test is a shell script")
+	}
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	asset := "/greet/v1.0.0/greet-" + host.OS() + "-" + host.Arch()
+	publisher := releasetest.Serve(t, map[string][]byte{asset: []byte(greet)})
+
+	projectDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	home := t.TempDir()
+	storetest.Writable(t, home)
+
+	rigged := rig{t: t, publisher: publisher, project: projectDir, home: home, asset: asset}
+	rigged.manifest(`version = "v1.0.0"`)
+
+	return rigged
+}
+
+// manifest writes the project's manifest, with a line for the tool's version.
+func (r rig) manifest(version string) {
+	r.t.Helper()
+
+	host, err := platform.Host()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+
+	content := `schema = 1
+platforms = ["` + host.String() + `"]
+env = { MODE = "plain", WHERE = "{project}" }
+pass-env = ["TOKEN", "STATUS"]
+
+[tools.greet]
+source = "` + r.publisher.URL + `/greet/{version}/greet-{os}-{arch}"
+` + version + `
+unpack = "none"
+provides = { greet = "greet-{os}-{arch}" }
+opt-out.authenticity = "a test's tool, signed by nobody"
+`
+
+	if err := errors.Join(
+		os.MkdirAll(filepath.Join(r.project, manifest.Directory), 0o755),
+		os.WriteFile(filepath.Join(r.project, manifest.Directory, manifest.File), []byte(content), 0o644),
+	); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r rig) environ(extra ...string) []string {
+	return append([]string{root.HomeVariable + "=" + r.home, "HOME=" + r.home}, extra...)
+}
+
+// outcome is what a run of the command line left: its exit status and what it
+// wrote.
+type outcome struct {
+	status         int
+	stdout, stderr string
+}
+
+// hermetic runs the command line in this process.
+func (r rig) hermetic(environ []string, args ...string) outcome {
+	r.t.Helper()
+
+	var stdout, stderr bytes.Buffer
+
+	status := cli.App{
+		Args: args, Environ: environ, Dir: r.project,
+		Stdout: &stdout, Stderr: &stderr, Roots: r.publisher.Roots,
+	}.Run(r.t.Context())
+
+	return outcome{status, stdout.String(), stderr.String()}
+}
+
+// must runs the command line and fails the test unless it succeeds.
+func (r rig) must(args ...string) string {
+	r.t.Helper()
+
+	ran := r.hermetic(r.environ(), args...)
+	if ran.status != 0 {
+		r.t.Fatalf("hermetic %v exited %d:\n%s", args, ran.status, ran.stderr)
+	}
+
+	return ran.stdout
+}
+
+// child runs the command line as its own process, as a user's shell does.
+func (r rig) child(environ []string, args ...string) outcome {
+	r.t.Helper()
+
+	var stdout, stderr bytes.Buffer
+
+	command := exec.CommandContext(r.t.Context(), os.Args[0], args...)
+	command.Dir = r.project
+	command.Env = slices.Concat(environ, []string{asHermetic + "=1"})
+	command.Stdout, command.Stderr = &stdout, &stderr
+
+	err := command.Run()
+
+	if exit, exited := errors.AsType[*exec.ExitError](err); exited {
+		return outcome{exit.ExitCode(), stdout.String(), stderr.String()}
+	}
+
+	if err != nil {
+		r.t.Fatal(err)
+	}
+
+	return outcome{0, stdout.String(), stderr.String()}
+}
+
+func TestLockThenInstall(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	lockPath := filepath.Join(rigged.project, manifest.Directory, lockfile.File)
+
+	early := rigged.hermetic(rigged.environ(), "install")
+	if early.status != cli.ExitFailure || !strings.Contains(early.stderr, "hermetic lock") {
+		t.Errorf("install before lock: %+v; want a failure that names hermetic lock", early)
+	}
+
+	rigged.must("lock")
+
+	written, err := os.ReadFile(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	lock, err := lockfile.Parse(written)
+	if err != nil || lock.Tools["greet"].Version != "v1.0.0" {
+		t.Fatalf("the lock written holds %+v, %v", lock, err)
+	}
+
+	rigged.must("install")
+	rigged.must("lock")
+
+	again, err := os.ReadFile(lockPath)
+	if err != nil || !bytes.Equal(again, written) {
+		t.Errorf("locking again rewrote the lock differently: %v\n%s", err, again)
+	}
+
+	if got := rigged.publisher.Requests(rigged.asset); got != 1 {
+		t.Errorf("the tool was fetched %d times over lock, install and lock; want once", got)
+	}
+}
+
+func TestAStaleProjectIsRefused(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.must("lock")
+	rigged.manifest(`version = "v1.0.1"`)
+
+	for _, args := range [][]string{{"install"}, {"exec", "--", "greet"}, {"exec", "--explain"}} {
+		ran := rigged.hermetic(rigged.environ(), args...)
+		if ran.status != cli.ExitFailure || ran.stdout != "" ||
+			!strings.Contains(
+				ran.stderr,
+				"greet changed in the manifest",
+			) || !strings.Contains(ran.stderr, "hermetic lock") {
+			t.Errorf("hermetic %v on a stale project: %+v; want a failure naming greet and hermetic lock", args, ran)
+		}
+	}
+}
+
+func TestExplain(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	explained := rigged.hermetic(
+		rigged.environ("TOKEN=secret", "SECRET=not asked for", "GOFLAGS=-mod=mod", "PATH=/opt/elsewhere/bin"),
+		"exec", "--explain",
+	)
+	if explained.status != 0 {
+		t.Fatalf("exec --explain: %+v", explained)
+	}
+
+	for _, want := range []string{
+		"MODE=plain\tproject (env)\n",
+		"WHERE=" + rigged.project + "\tproject (env)\n",
+		"TOKEN=secret\tproject (pass-env)\n",
+		"HOME=" + rigged.home + "\tos\n",
+		"HERMETIC_HOME=" + rigged.home + "\thermetic\n",
+		"HERMETIC_PROJECT=" + rigged.project + "\thermetic\n",
+		"PATH=" + rigged.home + string(filepath.Separator),
+		"/bin:/usr/bin:/bin:/usr/sbin:/sbin\thermetic\n",
+	} {
+		if !strings.Contains(explained.stdout, want) {
+			t.Errorf("exec --explain does not say %q:\n%s", want, explained.stdout)
+		}
+	}
+
+	for _, absent := range []string{"SECRET", "GOFLAGS", "/opt/elsewhere"} {
+		if strings.Contains(explained.stdout, absent) {
+			t.Errorf("exec --explain lets %s through:\n%s", absent, explained.stdout)
+		}
+	}
+}
+
+func TestExec(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	environ := rigged.environ("TOKEN=secret", "SECRET=not asked for", "GOFLAGS=-mod=mod", "PATH=/opt/elsewhere/bin")
+
+	// Locking stored the tool: nothing is fetched, so nothing is said.
+	want := outcome{0, "MODE=plain WHERE=" + rigged.project + " GOFLAGS=unset TOKEN=secret SECRET=unset\n", ""}
+	if greeted := rigged.child(environ, "exec", "--", "greet"); greeted != want {
+		t.Errorf("exec -- greet: %+v; want %+v", greeted, want)
+	}
+
+	failed := rigged.child(slices.Concat(environ, []string{"STATUS=7"}), "exec", "--", "greet")
+	if failed.status != 7 || failed.stderr != "" {
+		t.Errorf("exec of a command that exits 7: %+v; want 7 and nothing said", failed)
+	}
+
+	// The host has a shell in the base directories, and the sealed environment
+	// keeps them: what it does not have is the caller's PATH.
+	shell := rigged.child(environ, "exec", "--", "sh", "-c", "echo $PATH")
+	if shell.status != 0 || strings.Contains(shell.stdout, "/opt/elsewhere") {
+		t.Errorf("exec -- sh: %+v", shell)
+	}
+
+	missing := rigged.child(environ, "exec", "--", "not-provided")
+	if missing.status != cli.ExitNotFound || !strings.Contains(missing.stderr, "command not found: not-provided") {
+		t.Errorf("exec of a command nobody provides: %+v", missing)
+	}
+}
+
+func TestRefusals(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	elsewhere := t.TempDir()
+
+	for title, test := range map[string]struct {
+		environ []string
+		dir     string
+		args    []string
+		status  int
+		says    string
+	}{
+		"nothing typed":         {rigged.environ(), rigged.project, nil, cli.ExitUsage, "usage:"},
+		"an unknown command":    {rigged.environ(), rigged.project, []string{"frobnicate"}, cli.ExitUsage, "usage:"},
+		"an unknown flag":       {rigged.environ(), rigged.project, []string{"install", "--force"}, cli.ExitUsage, "usage:"},
+		"an argument too many":  {rigged.environ(), rigged.project, []string{"lock", "greet"}, cli.ExitUsage, "usage:"},
+		"exec with no command":  {rigged.environ(), rigged.project, []string{"exec", "--"}, cli.ExitUsage, "usage:"},
+		"no root":               {[]string{"HOME=" + rigged.home}, rigged.project, []string{"install"}, cli.ExitFailure, root.HomeVariable},
+		"the old root variable": {rigged.environ("HERMETIC_ROOT_DIR=/elsewhere"), rigged.project, []string{"install"}, cli.ExitFailure, "HERMETIC_ROOT_DIR"},
+		"no project":            {rigged.environ(), elsewhere, []string{"install"}, cli.ExitFailure, "no project here"},
+		"offline, not fetched":  {rigged.environ(root.OfflineVariable + "=1"), rigged.project, []string{"lock"}, cli.ExitFailure, "offline"},
+	} {
+		var stdout, stderr bytes.Buffer
+
+		status := cli.App{
+			Args: test.args, Environ: test.environ, Dir: test.dir,
+			Stdout: &stdout, Stderr: &stderr, Roots: rigged.publisher.Roots,
+		}.Run(t.Context())
+
+		if status != test.status || !strings.Contains(stderr.String(), test.says) || stdout.Len() != 0 {
+			t.Errorf("%s: exit %d, stderr %q, stdout %q; want exit %d naming %q",
+				title, status, stderr.String(), stdout.String(), test.status, test.says)
+		}
+	}
+}
+
+func TestVersion(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+
+	if version := rigged.must("version"); strings.TrimSpace(version) == "" {
+		t.Error("version printed nothing")
+	}
+}
