@@ -1,0 +1,256 @@
+package store
+
+import (
+	"bytes"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+
+	"github.com/forkcloser/hermetic/internal/digest"
+)
+
+// Inside a tree's entry: what was unpacked, and its listing beside it.
+const (
+	contentName = "tree"
+	listingName = "listing"
+)
+
+// Tree returns the directory of the tree with a digest, and whether the store
+// holds it.
+func (s *Store) Tree(name digest.Digest) (string, bool, error) {
+	path, held, err := s.held(trees, name, func(path string) error {
+		return verifyTree(path, name)
+	})
+	if err != nil || !held {
+		return "", false, err
+	}
+
+	return filepath.Join(path, contentName), true, nil
+}
+
+// Unpack makes a tree of a blob the store holds, and returns the tree's digest: the
+// same blob and format always give the same one. file names the one file of a
+// [FormatNone] tree, and is ignored otherwise. An archive that cannot be a tree is
+// [ErrUnsupported] or [ErrUnsafe], and leaves nothing in the store.
+func (s *Store) Unpack(blob digest.Digest, format Format, file string) (digest.Digest, error) {
+	source, held, err := s.Blob(blob)
+	if err != nil {
+		return digest.Digest{}, err
+	}
+
+	if !held {
+		return digest.Digest{}, fmt.Errorf("unpack %s: %w", blob, fs.ErrNotExist)
+	}
+
+	work, err := os.MkdirTemp(s.temporary(), "tree-")
+	if err != nil {
+		return digest.Digest{}, fmt.Errorf("unpack %s: %w", blob, err)
+	}
+
+	// Gone once committed; this removes what a failure leaves.
+	defer discard(work)
+
+	name, err := build(source, format, file, work)
+	if err != nil {
+		return digest.Digest{}, fmt.Errorf("unpack %s: %w", blob, err)
+	}
+
+	committed, err := s.commit(trees, name, work)
+	if err != nil {
+		return digest.Digest{}, err
+	}
+
+	// Last, and after the rename: a directory cannot be moved once it is
+	// read-only.
+	if err := os.Chmod(committed, sealedDirectoryMode); err != nil {
+		return digest.Digest{}, fmt.Errorf("unpack %s: %w", blob, err)
+	}
+
+	return name, nil
+}
+
+// build unpacks the blob at source into work, as a tree's entry ready to be
+// committed, and returns the tree's digest.
+func build(source string, format Format, file, work string) (digest.Digest, error) {
+	content := filepath.Join(work, contentName)
+
+	if err := os.Mkdir(content, directoryMode); err != nil {
+		return digest.Digest{}, fmt.Errorf("create the tree: %w", err)
+	}
+
+	blob, err := os.Open(source) // #nosec G304 -- a path of the store's own making.
+	if err != nil {
+		return digest.Digest{}, fmt.Errorf("open the blob: %w", err)
+	}
+
+	defer blob.Close() //nolint:errcheck // read only: nothing to lose at close.
+
+	into, err := os.OpenRoot(content)
+	if err != nil {
+		return digest.Digest{}, fmt.Errorf("open the tree: %w", err)
+	}
+
+	defer into.Close() //nolint:errcheck // a directory handle: nothing to lose at close.
+
+	entries, err := unpack(format, blob, into, file)
+	if err != nil {
+		return digest.Digest{}, err
+	}
+
+	if len(entries) == 0 {
+		return digest.Digest{}, fmt.Errorf("%w: it holds no file", ErrUnsupported)
+	}
+
+	listing := render(entries)
+
+	if err := os.WriteFile(filepath.Join(work, listingName), listing, sealedFileMode); err != nil {
+		return digest.Digest{}, fmt.Errorf("write the listing: %w", err)
+	}
+
+	if err := chmodDirectories(content, sealedDirectoryMode); err != nil {
+		return digest.Digest{}, fmt.Errorf("make the tree read-only: %w", err)
+	}
+
+	// The entry's own directory stays writable until it is in place.
+	if err := os.Chmod(work, directoryMode); err != nil {
+		return digest.Digest{}, fmt.Errorf("prepare the tree: %w", err)
+	}
+
+	return digest.Of(listing), nil
+}
+
+// verifyTree checks that the tree's entry at path is what name says: its listing
+// has that digest, and what is on disk is what the listing says, no more and no
+// less.
+func verifyTree(path string, name digest.Digest) error {
+	listing, err := os.ReadFile(filepath.Join(path, listingName)) // #nosec G304 -- a path of the store's own making.
+	if err != nil {
+		return fmt.Errorf("%w: the tree at %s has no listing: %w", ErrCorrupt, path, err)
+	}
+
+	if found := digest.Of(listing); found != name {
+		return fmt.Errorf("%w: the listing of the tree at %s has digest %s", ErrCorrupt, path, found)
+	}
+
+	listed, err := parse(listing)
+	if err != nil {
+		return err
+	}
+
+	found, err := scan(filepath.Join(path, contentName), listed)
+	if err != nil {
+		return err
+	}
+
+	if !bytes.Equal(render(found), listing) {
+		return fmt.Errorf("%w: the tree at %s is not what its listing says", ErrCorrupt, path)
+	}
+
+	return nil
+}
+
+// scan reads the entries of a tree on disk. Where the file system keeps no
+// executable bit, a file is executable when listed says so.
+func scan(content string, listed []entry) ([]entry, error) {
+	executable := map[string]bool{}
+	for _, each := range listed {
+		executable[each.path] = each.executable
+	}
+
+	var found []entry
+
+	err := filepath.WalkDir(content, func(visited string, item fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		relative, err := filepath.Rel(content, visited)
+		if err != nil {
+			return fmt.Errorf("%s is not under %s: %w", visited, content, err)
+		}
+
+		name := filepath.ToSlash(relative)
+
+		switch {
+		case item.IsDir():
+		case item.Type() == fs.ModeSymlink:
+			target, err := os.Readlink(visited)
+			if err != nil {
+				return fmt.Errorf("read the link %s: %w", visited, err)
+			}
+
+			found = append(found, entry{path: name, link: true, target: target})
+		case item.Type().IsRegular():
+			scanned, err := scanFile(visited, name, executable[name])
+			if err != nil {
+				return err
+			}
+
+			found = append(found, scanned)
+		default:
+			return fmt.Errorf("%w: %s is neither a file, a directory nor a symbolic link", ErrCorrupt, visited)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read the tree at %s: %w", content, err)
+	}
+
+	return found, nil
+}
+
+func scanFile(file, name string, listedExecutable bool) (entry, error) {
+	content, err := digestOfFile(file)
+	if err != nil {
+		return entry{}, err
+	}
+
+	executable := listedExecutable
+
+	if runtime.GOOS != "windows" {
+		info, err := os.Lstat(file)
+		if err != nil {
+			return entry{}, fmt.Errorf("read %s: %w", file, err)
+		}
+
+		executable = info.Mode().Perm()&executableBits != 0
+	}
+
+	return entry{path: name, executable: executable, content: content}, nil
+}
+
+// chmodDirectories gives every directory under dir, dir included, a mode. It
+// works through a handle on dir, so that nothing it touches is outside dir,
+// whatever links the tree holds.
+func chmodDirectories(dir string, mode fs.FileMode) error {
+	under, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", dir, err)
+	}
+
+	defer under.Close() //nolint:errcheck // a directory handle: nothing to lose at close.
+
+	err = fs.WalkDir(under.FS(), ".", func(name string, item fs.DirEntry, err error) error {
+		if err != nil || !item.IsDir() {
+			return err
+		}
+
+		return under.Chmod(name, mode)
+	})
+	if err != nil {
+		return fmt.Errorf("change the directories of %s: %w", dir, err)
+	}
+
+	return nil
+}
+
+// discard removes a tree's entry that was not committed, read-only directories
+// included. It has nothing to report: what it leaves is under the store's
+// temporary directory, and is nobody's entry.
+func discard(work string) {
+	_ = chmodDirectories(work, directoryMode)
+	_ = os.RemoveAll(work)
+}

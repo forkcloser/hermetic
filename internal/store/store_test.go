@@ -1,0 +1,635 @@
+package store_test
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/forkcloser/hermetic/internal/digest"
+	"github.com/forkcloser/hermetic/internal/store"
+	"github.com/forkcloser/hermetic/internal/store/storetest"
+)
+
+// rig is a store in a temporary directory.
+type rig struct {
+	*store.Store
+
+	dir, verified string
+}
+
+func open(t *testing.T) rig {
+	t.Helper()
+
+	base := t.TempDir()
+	storetest.Writable(t, base)
+
+	return reopen(t, filepath.Join(base, "store"), filepath.Join(base, "verified"))
+}
+
+// reopen opens the store in dir with the records in verified: a fresh verified is
+// what a store restored from a cache looks like.
+func reopen(t *testing.T, dir, verified string) rig {
+	t.Helper()
+
+	opened, err := store.Open(dir, verified)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return rig{Store: opened, dir: dir, verified: verified}
+}
+
+// restored is the same store as a root that verified none of it would see it.
+func (r rig) restored(t *testing.T) rig {
+	t.Helper()
+
+	return reopen(t, r.dir, filepath.Join(t.TempDir(), "verified"))
+}
+
+// leftovers lists what an operation left in the store's temporary directory.
+func (r rig) leftovers(t *testing.T) []string {
+	t.Helper()
+
+	items, err := os.ReadDir(filepath.Join(r.dir, "tmp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	names := make([]string, len(items))
+	for i, item := range items {
+		names[i] = item.Name()
+	}
+
+	return names
+}
+
+func (r rig) put(t *testing.T, content string) digest.Digest {
+	t.Helper()
+
+	name := digest.Of([]byte(content))
+
+	if _, err := r.PutBlob(strings.NewReader(content), name, int64(len(content))); err != nil {
+		t.Fatal(err)
+	}
+
+	return name
+}
+
+// item is one entry of a tar archive under test.
+type item struct {
+	name string
+	// kind is a tar type flag; the zero value is a regular file.
+	kind   byte
+	mode   int64
+	body   string
+	target string
+	// modified varies what a tree's digest must not depend on.
+	modified time.Time
+}
+
+func targz(t *testing.T, items ...item) string {
+	t.Helper()
+
+	var archive bytes.Buffer
+
+	compressed := gzip.NewWriter(&archive)
+	writer := tar.NewWriter(compressed)
+
+	for _, each := range items {
+		header := &tar.Header{
+			Name: each.name, Typeflag: each.kind, Mode: each.mode, Linkname: each.target,
+			Size: int64(len(each.body)), ModTime: each.modified,
+		}
+
+		if header.Typeflag == 0 {
+			header.Typeflag = tar.TypeReg
+		}
+
+		if header.Mode == 0 {
+			header.Mode = 0o644
+		}
+
+		if err := writer.WriteHeader(header); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := writer.Write([]byte(each.body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := errors.Join(writer.Close(), compressed.Close()); err != nil {
+		t.Fatal(err)
+	}
+
+	return archive.String()
+}
+
+// tool is an archive as a release ships one: a directory, an executable, a
+// document, and a link to the executable.
+func tool() []item {
+	return []item{
+		{name: "tool/", kind: tar.TypeDir, mode: 0o755},
+		{name: "tool/bin/tool", mode: 0o755, body: "#!/bin/sh\necho tool\n"},
+		{name: "tool/README", body: "read me\n"},
+		{name: "tool/libexec/tool", kind: tar.TypeSymlink, target: "../bin/tool"},
+	}
+}
+
+func TestPutBlob(t *testing.T) {
+	t.Parallel()
+
+	held := open(t)
+	content := "the bytes of a release asset"
+	name := digest.Of([]byte(content))
+
+	if _, found, err := held.Blob(name); found || err != nil {
+		t.Fatalf("before PutBlob: held %v, %v", found, err)
+	}
+
+	path, err := held.PutBlob(strings.NewReader(content), name, int64(len(content)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if read, readErr := os.ReadFile(path); readErr != nil || string(read) != content {
+		t.Errorf("the blob holds %q, %v", read, readErr)
+	}
+
+	if mode := modeOf(t, path); mode != 0o444 {
+		t.Errorf("the blob has mode %v, want a read-only file", mode)
+	}
+
+	if found, isHeld, heldErr := held.Blob(name); found != path || !isHeld || heldErr != nil {
+		t.Errorf("Blob = %q, %v, %v; want %q", found, isHeld, heldErr, path)
+	}
+
+	again, err := held.PutBlob(strings.NewReader("never read"), name, 0)
+	if again != path || err != nil {
+		t.Errorf("a second PutBlob = %q, %v; want the blob already held", again, err)
+	}
+
+	if left := held.leftovers(t); len(left) != 0 {
+		t.Errorf("PutBlob left %v behind", left)
+	}
+}
+
+func TestPutBlobRefusesWhatWasNotAnnounced(t *testing.T) {
+	t.Parallel()
+
+	content := "the bytes of a release asset"
+	name := digest.Of([]byte(content))
+
+	for title, test := range map[string]struct {
+		content string
+		size    int64
+	}{
+		"other content of the same size": {strings.Repeat("x", len(content)), int64(len(content))},
+		"longer than announced":          {content + "and more", int64(len(content))},
+		"shorter than announced":         {content[:5], int64(len(content))},
+		"announced shorter":              {content, int64(len(content) - 1)},
+		"announced longer":               {content, int64(len(content) + 1)},
+	} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+
+			held := open(t)
+
+			if _, err := held.PutBlob(
+				strings.NewReader(test.content),
+				name,
+				test.size,
+			); !errors.Is(
+				err,
+				store.ErrMismatch,
+			) {
+				t.Fatalf("PutBlob = %v, want ErrMismatch", err)
+			}
+
+			if _, found, err := held.Blob(name); found || err != nil {
+				t.Errorf("the store holds the refused blob: %v, %v", found, err)
+			}
+
+			if left := held.leftovers(t); len(left) != 0 {
+				t.Errorf("the refused blob left %v behind", left)
+			}
+		})
+	}
+}
+
+func TestPutBlobFromSeveralWritersAtOnce(t *testing.T) {
+	t.Parallel()
+
+	held := open(t)
+	content := strings.Repeat("the same asset, fetched by many. ", 4096)
+	name := digest.Of([]byte(content))
+
+	var writers sync.WaitGroup
+
+	failures := make(chan error, 8)
+
+	for range cap(failures) {
+		writers.Go(func() {
+			if _, err := held.PutBlob(strings.NewReader(content), name, int64(len(content))); err != nil {
+				failures <- err
+			}
+		})
+	}
+
+	writers.Wait()
+	close(failures)
+
+	for err := range failures {
+		t.Error(err)
+	}
+
+	if _, found, err := held.Blob(name); !found || err != nil {
+		t.Errorf("after the writers: held %v, %v", found, err)
+	}
+
+	if left := held.leftovers(t); len(left) != 0 {
+		t.Errorf("the writers left %v behind", left)
+	}
+}
+
+func TestARestoredBlobIsCheckedBeforeUse(t *testing.T) {
+	t.Parallel()
+
+	held := open(t)
+	name := held.put(t, "the bytes of a release asset")
+
+	path, found, err := held.restored(t).Blob(name)
+	if !found || err != nil {
+		t.Fatalf("a restored, intact blob: held %v, %v", found, err)
+	}
+
+	// What a poisoned cache holds: other bytes under the same name.
+	if err := errors.Join(os.Chmod(path, 0o644), os.WriteFile(path, []byte("other bytes"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, found, err := held.restored(t).Blob(name); found || !errors.Is(err, store.ErrCorrupt) {
+		t.Errorf("a restored, altered blob: held %v, %v; want ErrCorrupt", found, err)
+	}
+
+	if _, found, err := held.Blob(name); !found || err != nil {
+		t.Errorf("the store that verified the blob itself checked it again: held %v, %v", found, err)
+	}
+}
+
+func TestUnpack(t *testing.T) {
+	t.Parallel()
+
+	held := open(t)
+
+	name, err := held.Unpack(held.put(t, targz(t, tool()...)), store.FormatTarGz, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tree, found, err := held.Tree(name)
+	if !found || err != nil {
+		t.Fatalf("Tree = %q, %v, %v", tree, found, err)
+	}
+
+	if read, err := os.ReadFile(
+		filepath.Join(tree, "tool", "bin", "tool"),
+	); err != nil ||
+		string(read) != "#!/bin/sh\necho tool\n" {
+		t.Errorf("tool/bin/tool holds %q, %v", read, err)
+	}
+
+	if target, err := os.Readlink(
+		filepath.Join(tree, "tool", "libexec", "tool"),
+	); err != nil ||
+		target != "../bin/tool" {
+		t.Errorf("tool/libexec/tool points to %q, %v", target, err)
+	}
+
+	for path, want := range map[string]fs.FileMode{
+		"tool/bin/tool": 0o555,
+		"tool/README":   0o444,
+		"tool/bin":      0o555 | fs.ModeDir,
+		".":             0o555 | fs.ModeDir,
+	} {
+		if mode := modeOf(t, filepath.Join(tree, path)); mode != want {
+			t.Errorf("%s has mode %v, want %v", path, mode, want)
+		}
+	}
+
+	if left := held.leftovers(t); len(left) != 0 {
+		t.Errorf("Unpack left %v behind", left)
+	}
+}
+
+// The listing is written out here from the package's documentation, not through
+// the package: a change of the format changes every tree's digest, and must fail
+// here.
+func TestATreesDigestIsItsListings(t *testing.T) {
+	t.Parallel()
+
+	held := open(t)
+
+	name, err := held.Unpack(held.put(t, targz(t, tool()...)), store.FormatTarGz, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	listing := "f\t-\t" + digest.Of([]byte("read me\n")).Hex() + "\t\"tool/README\"\n" +
+		"f\tx\t" + digest.Of([]byte("#!/bin/sh\necho tool\n")).Hex() + "\t\"tool/bin/tool\"\n" +
+		"l\t\"../bin/tool\"\t\"tool/libexec/tool\"\n"
+
+	if want := digest.Of([]byte(listing)); name != want {
+		t.Errorf("the tree's digest is %s, want %s, the digest of\n%s", name, want, listing)
+	}
+}
+
+func TestATreesDigestIsOfWhatItHolds(t *testing.T) {
+	t.Parallel()
+
+	held := open(t)
+
+	digestOf := func(items ...item) digest.Digest {
+		t.Helper()
+
+		name, err := held.Unpack(held.put(t, targz(t, items...)), store.FormatTarGz, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return name
+	}
+
+	reference := digestOf(tool()...)
+
+	// The same content, packed otherwise: no directory entries, another order,
+	// other dates and permissions, names with a leading "./".
+	repacked := digestOf(
+		item{name: "./", kind: tar.TypeDir, mode: 0o700},
+		item{name: "./tool/libexec/tool", kind: tar.TypeSymlink, target: "../bin/tool", modified: time.Unix(1, 0)},
+		item{name: "./tool/README", mode: 0o600, body: "read me\n", modified: time.Unix(2, 0)},
+		item{name: "./tool/bin/tool", mode: 0o700, body: "#!/bin/sh\necho tool\n", modified: time.Unix(3, 0)},
+		item{name: "./tool/empty/", kind: tar.TypeDir, mode: 0o700},
+	)
+
+	if repacked != reference {
+		t.Errorf("the same content packed otherwise has digest %s, not %s", repacked, reference)
+	}
+
+	for title, change := range map[string]func(items []item){
+		"a file's content":    func(items []item) { items[2].body = "read me!\n" },
+		"a file's executable": func(items []item) { items[1].mode = 0o644 },
+		"a file's path":       func(items []item) { items[2].name = "tool/README.md" },
+		"a link's target":     func(items []item) { items[3].target = "../bin/other" },
+	} {
+		changed := tool()
+		change(changed)
+
+		if digestOf(changed...) == reference {
+			t.Errorf("changing %s left the digest unchanged", title)
+		}
+	}
+
+	added := append(tool(), item{name: "tool/extra", body: ""})
+	if digestOf(added...) == reference {
+		t.Error("adding an empty file left the digest unchanged")
+	}
+}
+
+func TestUnpackRefuses(t *testing.T) {
+	t.Parallel()
+
+	for title, test := range map[string]struct {
+		items []item
+		want  error
+	}{
+		"a path that climbs out":     {[]item{{name: "../outside"}}, store.ErrUnsafe},
+		"a path that climbs, deeper": {[]item{{name: "tool/../../outside"}}, store.ErrUnsafe},
+		"an absolute path":           {[]item{{name: "/etc/passwd"}}, store.ErrUnsafe},
+		"a path with a backslash":    {[]item{{name: `tool\bin\tool`}}, store.ErrUnsafe},
+		"a path that is not clean":   {[]item{{name: "tool//bin/./tool"}}, store.ErrUnsafe},
+		"a directory above the tree": {[]item{{name: "../", kind: tar.TypeDir}}, store.ErrUnsafe},
+		"a link to an absolute path": {[]item{{name: "sh", kind: tar.TypeSymlink, target: "/bin/sh"}}, store.ErrUnsafe},
+		"a link that climbs out":     {[]item{{name: "bin/sh", kind: tar.TypeSymlink, target: "../../sh"}}, store.ErrUnsafe},
+		"a link to nothing":          {[]item{{name: "sh", kind: tar.TypeSymlink}}, store.ErrUnsafe},
+		"a file under a link":        {[]item{{name: "bin", kind: tar.TypeSymlink, target: "sbin"}, {name: "bin/tool"}}, store.ErrUnsafe},
+		"a file under a file":        {[]item{{name: "bin"}, {name: "bin/tool"}}, store.ErrUnsafe},
+		"a hard link":                {[]item{{name: "tool"}, {name: "other", kind: tar.TypeLink, target: "tool"}}, store.ErrUnsupported},
+		"a device":                   {[]item{{name: "null", kind: tar.TypeChar}}, store.ErrUnsupported},
+		"a pipe":                     {[]item{{name: "pipe", kind: tar.TypeFifo}}, store.ErrUnsupported},
+		"the same file twice":        {[]item{{name: "tool"}, {name: "tool"}}, store.ErrUnsupported},
+		"a link over a file":         {[]item{{name: "tool"}, {name: "tool", kind: tar.TypeSymlink, target: "other"}}, store.ErrUnsupported},
+		"directories and nothing in": {[]item{{name: "tool/", kind: tar.TypeDir}}, store.ErrUnsupported},
+		"nothing at all":             {nil, store.ErrUnsupported},
+	} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+
+			held := open(t)
+
+			if name, err := held.Unpack(
+				held.put(t, targz(t, test.items...)),
+				store.FormatTarGz,
+				"",
+			); !errors.Is(
+				err,
+				test.want,
+			) {
+				t.Fatalf("Unpack = %s, %v; want %v", name, err, test.want)
+			}
+
+			if left := held.leftovers(t); len(left) != 0 {
+				t.Errorf("the refused archive left %v behind", left)
+			}
+		})
+	}
+}
+
+func TestUnpackRefusesWhatIsNotAnArchive(t *testing.T) {
+	t.Parallel()
+
+	held := open(t)
+
+	var gzipped bytes.Buffer
+
+	compressed := gzip.NewWriter(&gzipped)
+	if _, err := compressed.Write([]byte(strings.Repeat("not a tar archive", 100))); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := compressed.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	for title, test := range map[string]struct {
+		blob   digest.Digest
+		format store.Format
+		file   string
+	}{
+		"not gzip":               {held.put(t, "plain bytes"), store.FormatTarGz, ""},
+		"gzip, not tar":          {held.put(t, gzipped.String()), store.FormatTarGz, ""},
+		"an unknown format":      {held.put(t, "plain bytes"), store.Format("rar"), ""},
+		"a file with no name":    {held.put(t, "plain bytes"), store.FormatNone, ""},
+		"a file named elsewhere": {held.put(t, "plain bytes"), store.FormatNone, "../tool"},
+	} {
+		if name, err := held.Unpack(
+			test.blob,
+			test.format,
+			test.file,
+		); !errors.Is(err, store.ErrUnsupported) &&
+			!errors.Is(err, store.ErrUnsafe) {
+			t.Errorf("%s: Unpack = %s, %v; want ErrUnsupported or ErrUnsafe", title, name, err)
+		}
+	}
+
+	if name, err := held.Unpack(
+		digest.Of([]byte("never stored")),
+		store.FormatTarGz,
+		"",
+	); !errors.Is(
+		err,
+		fs.ErrNotExist,
+	) {
+		t.Errorf("a blob the store does not hold: Unpack = %s, %v; want fs.ErrNotExist", name, err)
+	}
+
+	if left := held.leftovers(t); len(left) != 0 {
+		t.Errorf("the refused blobs left %v behind", left)
+	}
+}
+
+func TestUnpackAFileThatIsTheTool(t *testing.T) {
+	t.Parallel()
+
+	held := open(t)
+
+	name, err := held.Unpack(held.put(t, "the executable itself"), store.FormatNone, "tool-linux-amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tree, _, err := held.Tree(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if mode := modeOf(t, filepath.Join(tree, "tool-linux-amd64")); mode != 0o555 {
+		t.Errorf("the tool has mode %v, want an executable, read-only file", mode)
+	}
+
+	if !store.FormatNone.Known() || !store.FormatTarGz.Known() || store.Format("rar").Known() {
+		t.Error("Known does not say what Unpack takes")
+	}
+}
+
+func TestARestoredTreeIsCheckedBeforeUse(t *testing.T) {
+	t.Parallel()
+
+	alterations := map[string]func(t *testing.T, tree string){
+		"a file altered": func(t *testing.T, tree string) {
+			t.Helper()
+			rewrite(t, filepath.Join(tree, "tool", "bin", "tool"), "#!/bin/sh\necho other\n", 0o555)
+		},
+		"a file no longer executable": func(t *testing.T, tree string) {
+			t.Helper()
+			rewrite(t, filepath.Join(tree, "tool", "bin", "tool"), "#!/bin/sh\necho tool\n", 0o444)
+		},
+		"a file added": func(t *testing.T, tree string) {
+			t.Helper()
+			rewrite(t, filepath.Join(tree, "tool", "bin", "extra"), "", 0o555)
+		},
+		"a file removed": func(t *testing.T, tree string) {
+			t.Helper()
+			remove(t, filepath.Join(tree, "tool", "README"))
+		},
+		"a link retargeted": func(t *testing.T, tree string) {
+			t.Helper()
+			remove(t, filepath.Join(tree, "tool", "libexec", "tool"))
+
+			if err := os.Symlink("/bin/sh", filepath.Join(tree, "tool", "libexec", "tool")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"the listing altered to match": func(t *testing.T, tree string) {
+			t.Helper()
+			rewrite(t, filepath.Join(tree, "tool", "README"), "", 0o444)
+			rewrite(
+				t,
+				filepath.Join(filepath.Dir(tree), "listing"),
+				"f\t-\t"+digest.Of(nil).Hex()+"\t\"tool/README\"\n",
+				0o444,
+			)
+		},
+		"the listing gone": func(t *testing.T, tree string) {
+			t.Helper()
+			remove(t, filepath.Join(filepath.Dir(tree), "listing"))
+		},
+	}
+
+	for title, alter := range alterations {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+
+			held := open(t)
+
+			name, err := held.Unpack(held.put(t, targz(t, tool()...)), store.FormatTarGz, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			tree, found, err := held.restored(t).Tree(name)
+			if !found || err != nil {
+				t.Fatalf("a restored, intact tree: held %v, %v", found, err)
+			}
+
+			alter(t, tree)
+
+			if _, found, err := held.restored(t).Tree(name); found || !errors.Is(err, store.ErrCorrupt) {
+				t.Errorf("a restored tree with %s: held %v, %v; want ErrCorrupt", title, found, err)
+			}
+		})
+	}
+}
+
+func modeOf(t *testing.T, path string) fs.FileMode {
+	t.Helper()
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return info.Mode()
+}
+
+// rewrite replaces a file of a read-only tree.
+func rewrite(t *testing.T, path, content string, mode fs.FileMode) {
+	t.Helper()
+
+	if err := os.Chmod(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	_ = os.Remove(path)
+
+	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// remove deletes a file of a read-only tree.
+func remove(t *testing.T, path string) {
+	t.Helper()
+
+	if err := errors.Join(os.Chmod(filepath.Dir(path), 0o755), os.Remove(path)); err != nil {
+		t.Fatal(err)
+	}
+}
