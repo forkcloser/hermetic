@@ -123,6 +123,9 @@ already implies, asked before any typed name resolves to the project.
 9. **Quiet when it works**: output only while downloading or verifying.
 10. **Offline after the first fetch**: using and re-verifying need no network.
 11. **Same for people, CI and agents**: nothing waits for input.
+12. **A use that needs a protection weakened is not served.** No requirement is
+    relaxed because something in use today depends on its absence. The use is given
+    up, or it carries a named opt-out where one exists.
 
 ## Requirements
 
@@ -147,8 +150,9 @@ already implies, asked before any typed name resolves to the project.
   every name it provides refuses to run, each refusal naming the entry and the
   command that resolves it. hermetic's own commands keep working.
 - **M7** `hermetic lock` resolves what is stale and nothing else. It never changes a
-  decision: when resolving needs one (a new signer, lost evidence), it fails and
-  names the flag or the manifest line that makes it.
+  decision: when resolving needs one (a new signer, lost evidence, a version inside
+  the cooldown or older than the locked one), it fails and names the flag or the
+  manifest line that makes it.
 - **M8** A manifest may include other manifests from the same repository, each with
   its own lock beside it. The effective manifest is the union. A name provided twice
   on one platform is an error unless the including entry says which include it
@@ -179,9 +183,13 @@ already implies, asked before any typed name resolves to the project.
 - **V7** Everything the publisher offers is verified and recorded, not only the
   strongest; losing any of it on update is refused (principle 3).
 - **V8** An identity has two parts pinned apart: the source (repository by name and
-  numeric id, owner id, ref pattern) and the signer (workflow or builder by
-  repository and path, hosted runners). The signer defaults to a workflow in the
-  source repository.
+  numeric id, owner id, ref pattern) and the signer. The signer is a workflow or
+  builder (by repository and path, hosted runners), defaulting to one in the source
+  repository; or an account (an OIDC issuer and the subject it vouches for), for a
+  publisher that signs as a service account.
+- **V8b** A ref pattern may name the version (`refs/tags/{version}`): the evidence
+  must then come from this release's own tag, not from any tag the pattern allows.
+  It is the default for a publisher that releases from tags.
 - **V9** An identity is written in the manifest, from a registry's description or
   from the owner (`--signer`), never from the release being checked. Numeric ids are
   looked up from names at `add`, which shows them: trust on first use of the name.
@@ -218,6 +226,13 @@ already implies, asked before any typed name resolves to the project.
 - **U7** A package no registry describes is described in its manifest entry: asset
   pattern, the release's spelling of OS and architecture, per-platform overrides,
   what it provides. Usual asset naming is recognised without flags.
+- **U7b** A description can say, without a template language: that a tag carries a
+  prefix (`go1.27.4`, `jq-1.8.2`); which tags are versions at all; that an asset is
+  one file and not an archive; that one executable answers to many names; that a
+  platform runs another platform's build under emulation, which `show` reports.
+- **U7c** On a forge, an asset pattern is matched against the release's own list of
+  assets. Exactly one must match per platform; none or several is an error naming
+  them.
 - **U8** hermetic has its own registry format, the same shape as a manifest
   description. The aqua registry is read through an importer that supports a stated
   subset of its format and refuses the rest by name. *(later)*
@@ -229,7 +244,9 @@ already implies, asked before any typed name resolves to the project.
   branches or tags, or signed. GitHub's generated archives are refused as assets.
   *(later)*
 - **U11** A bot's bump is a `version` edit in the manifest, completed by
-  `hermetic lock` (run by the bot or by CI) and checked by `verify --changed`.
+  `hermetic lock` (run by the bot or by CI) and checked by `verify --changed`. The
+  cooldown applies to it as to `update` (M7), so a bot cannot bring in what a person
+  would have had to ask for by flag.
 
 ### Running
 
@@ -245,6 +262,9 @@ already implies, asked before any typed name resolves to the project.
 - **R4** Names resolve by directory, through links: the current directory's project,
   else the global manifest, else the next on `PATH`. From a shell, an editor, a
   script or an agent alike; no shell hook.
+- **R4b** A process can name its project outright, with `HERMETIC_PROJECT`: names
+  then resolve by that project wherever the process runs. A CI job exports it once,
+  for steps that work outside the checkout; a sealed environment always carries it.
 - **R5** A typed name runs in the same sealed environment as under `exec`. A tool
   that serves the user rather than the build says `unsealed = "<why>"` and runs in
   the user's environment with the manifest's `env` on top.
@@ -274,6 +294,12 @@ already implies, asked before any typed name resolves to the project.
   code. A project whose recipes need `bash` there declares it.
 - **R15** When `allow` cannot write a launcher, it keeps the approval, names each one
   it could not create and why, and exits non-zero.
+- **R16** A package is fetched at its first use. `install` fetches everything the
+  platform needs at once.
+- **R17** `hermetic` itself is always a name in the sealed environment, with the
+  root and the project it runs for. Its forge credential does not pass: a recipe
+  that needs hermetic to reach a forge names the variable in `pass-env`, where
+  `allow` shows it.
 
 ### Store
 
@@ -299,8 +325,9 @@ already implies, asked before any typed name resolves to the project.
 - **H3** hermetic reads a forge with its own credential, one variable per forge host
   (`HERMETIC_GITHUB_TOKEN`), never the ambient `GITHUB_TOKEN` or `GH_TOKEN`.
 - **H4** A `HERMETIC_*` variable hermetic does not know is refused by name.
-- **H5** Transport is TLS 1.3 with post-quantum hybrid key exchange. A source whose
-  host offers less is a protection opt-out on that package (`opt-out.tls-pq`).
+- **H5** Transport is TLS 1.3 with post-quantum hybrid key exchange, required. A
+  source whose host offers less is a protection opt-out on that package
+  (`opt-out.tls-pq = "<why>"`), shown like any other. TLS 1.3 itself has no opt-out.
 - **H6** `--offline` (or `HERMETIC_OFFLINE`) turns any network access into an error
   naming what was needed.
 - **H7** The host configuration, one file, never layered, holds the pass-list,
@@ -362,7 +389,7 @@ version = "v1.4.2"
 registry = "aqua"
 
 [tools.fmt.authenticity.attestation]
-source = { repository = "acme/fmt", id = 81234567, owner-id = 9876543, ref = "refs/tags/v*" }
+source = { repository = "acme/fmt", id = 81234567, owner-id = 9876543, ref = "refs/tags/{version}" }
 signer = { workflow = "acme/fmt/.github/workflows/release.yaml", runners = "hosted" }
 
 # Described here, served from the publisher's site, unsigned: the manifest says why.
