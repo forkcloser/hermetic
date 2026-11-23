@@ -1,0 +1,192 @@
+package seal_test
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/forkcloser/hermetic/internal/seal"
+)
+
+// find returns the variable called name, and whether there is one.
+func find(variables []seal.Variable, name string) (seal.Variable, bool) {
+	for _, variable := range variables {
+		if variable.Name == name {
+			return variable, true
+		}
+	}
+
+	return seal.Variable{}, false
+}
+
+func rules() seal.Rules {
+	return seal.Rules{
+		Tools:   "/root/tools",
+		Pass:    []string{"GITHUB_TOKEN"},
+		Set:     map[string]string{"TMPDIR": "/project/.build/tmp"},
+		Home:    "/root",
+		Project: "/project",
+	}
+}
+
+func TestOnlyNamedVariablesPass(t *testing.T) {
+	t.Parallel()
+
+	caller := []string{
+		"HOME=/home/me",
+		"USER=me",
+		"LANG=en_US.UTF-8",
+		"LC_ALL=C",
+		"LC=not LC_: no underscore",
+		"TERM=xterm",
+		"https_proxy=http://proxy:3128",
+		"GITHUB_TOKEN=secret",
+		"GH_TOKEN=another",
+		"GOFLAGS=-mod=mod",
+		"NODE_OPTIONS=--require=./hook.js",
+		"LD_PRELOAD=/tmp/evil.so",
+		"PATH=/opt/homebrew/bin:/usr/bin",
+		"TMPDIR=/var/folders/x",
+		"SSH_AUTH_SOCK=/tmp/agent",
+		"=odd",
+		"NOVALUE",
+	}
+
+	sealed := seal.Environment(rules(), caller, "linux")
+
+	want := []seal.Variable{
+		{"HERMETIC_HOME", "/root", seal.LayerHermetic},
+		{"HERMETIC_PROJECT", "/project", seal.LayerHermetic},
+		{"GITHUB_TOKEN", "secret", seal.LayerPass},
+		{"HOME", "/home/me", seal.LayerOS},
+		{"LANG", "en_US.UTF-8", seal.LayerOS},
+		{"LC_ALL", "C", seal.LayerOS},
+		{"PATH", "/root/tools:/usr/bin:/bin:/usr/sbin:/sbin", seal.LayerHermetic},
+		{"TERM", "xterm", seal.LayerOS},
+		{"TMPDIR", "/project/.build/tmp", seal.LayerEnv},
+		{"USER", "me", seal.LayerOS},
+		{"https_proxy", "http://proxy:3128", seal.LayerOS},
+	}
+
+	slices.SortFunc(want, func(a, b seal.Variable) int {
+		switch {
+		case a.Name < b.Name:
+			return -1
+		case a.Name > b.Name:
+			return 1
+		default:
+			return 0
+		}
+	})
+
+	if !slices.Equal(sealed, want) {
+		t.Errorf("sealed environment:\n got %v\nwant %v", sealed, want)
+	}
+}
+
+func TestLaterLayersWin(t *testing.T) {
+	t.Parallel()
+
+	layered := rules()
+	layered.Pass = []string{"HOME", "TMPDIR", "PATH", "HERMETIC_HOME"}
+	layered.Set = map[string]string{"TMPDIR": "/set", "PATH": "/project/bin", "HERMETIC_PROJECT": "/elsewhere"}
+
+	sealed := seal.Environment(layered, []string{
+		"HOME=/home/me", "TMPDIR=/caller", "PATH=/caller/bin", "HERMETIC_HOME=/caller/root",
+	}, "linux")
+
+	for name, want := range map[string]seal.Variable{
+		"HOME":             {"HOME", "/home/me", seal.LayerPass},
+		"TMPDIR":           {"TMPDIR", "/set", seal.LayerEnv},
+		"PATH":             {"PATH", "/root/tools:/usr/bin:/bin:/usr/sbin:/sbin", seal.LayerHermetic},
+		"HERMETIC_HOME":    {"HERMETIC_HOME", "/root", seal.LayerHermetic},
+		"HERMETIC_PROJECT": {"HERMETIC_PROJECT", "/project", seal.LayerHermetic},
+	} {
+		if got, _ := find(sealed, name); got != want {
+			t.Errorf("%s = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestOffline(t *testing.T) {
+	t.Parallel()
+
+	if _, found := find(seal.Environment(rules(), []string{"HERMETIC_OFFLINE=1"}, "linux"), "HERMETIC_OFFLINE"); found {
+		t.Error("the caller's HERMETIC_OFFLINE passed without the rule")
+	}
+
+	offline := rules()
+	offline.Offline = true
+
+	if got, _ := find(
+		seal.Environment(offline, nil, "linux"),
+		"HERMETIC_OFFLINE",
+	); got.Value != "1" ||
+		got.Layer != seal.LayerHermetic {
+		t.Errorf("HERMETIC_OFFLINE = %v", got)
+	}
+}
+
+func TestWindows(t *testing.T) {
+	t.Parallel()
+
+	windows := rules()
+	windows.Tools = `C:\root\tools`
+	windows.Pass = []string{"github_token"}
+
+	sealed := seal.Environment(windows, []string{
+		`SystemRoot=C:\Windows`,
+		`Path=C:\Program Files\Git\bin`,
+		`UserProfile=C:\Users\me`,
+		"GITHUB_TOKEN=secret",
+		`GOFLAGS=-mod=mod`,
+		`=C:=C:\src`,
+	}, "windows")
+
+	for name, want := range map[string]seal.Variable{
+		"SystemRoot":   {"SystemRoot", `C:\Windows`, seal.LayerOS},
+		"UserProfile":  {"UserProfile", `C:\Users\me`, seal.LayerOS},
+		"GITHUB_TOKEN": {"GITHUB_TOKEN", "secret", seal.LayerPass},
+		"PATH": {
+			"PATH",
+			`C:\root\tools;C:\Windows\System32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0`,
+			seal.LayerHermetic,
+		},
+	} {
+		if got, _ := find(sealed, name); got != want {
+			t.Errorf("%s = %v, want %v", name, got, want)
+		}
+	}
+
+	for _, absent := range []string{"Path", "GOFLAGS", "=C:", ""} {
+		if got, found := find(sealed, absent); found {
+			t.Errorf("%q passed: %v", absent, got)
+		}
+	}
+}
+
+func TestWindowsWithoutASystemDirectory(t *testing.T) {
+	t.Parallel()
+
+	got, _ := find(seal.Environment(rules(), nil, "windows"), "PATH")
+	if got.Value != "/root/tools" {
+		t.Errorf("PATH = %q, want the tools alone", got.Value)
+	}
+}
+
+func TestStrings(t *testing.T) {
+	t.Parallel()
+
+	environ := seal.Strings(seal.Environment(rules(), []string{"HOME=/home/me"}, "linux"))
+
+	want := []string{
+		"HERMETIC_HOME=/root",
+		"HERMETIC_PROJECT=/project",
+		"HOME=/home/me",
+		"PATH=/root/tools:/usr/bin:/bin:/usr/sbin:/sbin",
+		"TMPDIR=/project/.build/tmp",
+	}
+
+	if !slices.Equal(environ, want) {
+		t.Errorf("Strings:\n got %q\nwant %q", environ, want)
+	}
+}

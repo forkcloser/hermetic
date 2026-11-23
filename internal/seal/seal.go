@@ -1,0 +1,215 @@
+// Package seal builds the environment of a command run through hermetic.
+//
+// The environment is built, never inherited: a variable of the caller reaches the
+// command only when a rule names it. [Environment] is a pure function of its
+// arguments, so that what a command will see can be shown without running it, and
+// it imports the standard library only, since the launcher behind every typed
+// name runs it.
+package seal
+
+import (
+	"sort"
+	"strings"
+)
+
+// Layer is the rule that let a variable into a sealed environment.
+type Layer string
+
+const (
+	// LayerOS is what a process needs on its operating system: a built-in list.
+	LayerOS Layer = "os"
+	// LayerPass is a variable of the caller that the project's manifest asks for
+	// by name.
+	LayerPass Layer = "project (pass-env)"
+	// LayerEnv is a variable the project's manifest sets.
+	LayerEnv Layer = "project (env)"
+	// LayerHermetic is what hermetic sets itself: PATH, and the variables that
+	// let a command call hermetic for the same root and project.
+	LayerHermetic Layer = "hermetic"
+)
+
+// Names of the variables hermetic sets itself. A rule of another layer for one of
+// them has no effect.
+const (
+	pathVariable    = "PATH"
+	homeVariable    = "HERMETIC_HOME"
+	projectVariable = "HERMETIC_PROJECT"
+	offlineVariable = "HERMETIC_OFFLINE"
+)
+
+const windows = "windows"
+
+// Rules is everything that decides a sealed environment, besides the caller's own.
+type Rules struct {
+	// Tools is the directory holding the project's tools, first on PATH.
+	Tools string
+	// Pass names the caller's variables the project asks for.
+	Pass []string
+	// Set is the variables the project sets, with their values.
+	Set map[string]string
+	// Home is hermetic's root, and Project the project's directory: a command
+	// that calls hermetic gets the same ones.
+	Home, Project string
+	// Offline is whether hermetic runs offline, which such a command inherits.
+	Offline bool
+}
+
+// Variable is one variable of a sealed environment, and the layer it came from.
+type Variable struct {
+	Name, Value string
+	Layer       Layer
+}
+
+// Environment is the sealed environment for rules, given the caller's environment
+// in the form of [os.Environ] and the operating system as Go names it. The result
+// is sorted by name and holds each name once. Later layers win: [LayerOS], then
+// [LayerPass], then [LayerEnv], then [LayerHermetic].
+func Environment(rules Rules, caller []string, goos string) []Variable {
+	sealed := building{variables: map[string]Variable{}, same: sameName(goos)}
+
+	sealed.pass(caller, osVariables(goos), LayerOS)
+	sealed.pass(caller, rules.Pass, LayerPass)
+
+	for name, value := range rules.Set {
+		sealed.put(name, value, LayerEnv)
+	}
+
+	sealed.put(pathVariable, path(rules.Tools, caller, goos), LayerHermetic)
+	sealed.put(homeVariable, rules.Home, LayerHermetic)
+	sealed.put(projectVariable, rules.Project, LayerHermetic)
+
+	if rules.Offline {
+		sealed.put(offlineVariable, "1", LayerHermetic)
+	}
+
+	variables := make([]Variable, 0, len(sealed.variables))
+	for _, variable := range sealed.variables {
+		variables = append(variables, variable)
+	}
+
+	sort.Slice(variables, func(i, j int) bool { return variables[i].Name < variables[j].Name })
+
+	return variables
+}
+
+// building is a sealed environment while its layers are applied.
+type building struct {
+	variables map[string]Variable
+	same      func(a, b string) bool
+}
+
+// put sets a variable, replacing one an earlier layer set under the same name.
+func (b building) put(name, value string, layer Layer) {
+	for existing := range b.variables {
+		if b.same(existing, name) {
+			delete(b.variables, existing)
+		}
+	}
+
+	b.variables[name] = Variable{Name: name, Value: value, Layer: layer}
+}
+
+// pass lets in the caller's variables that one of patterns names.
+func (b building) pass(caller, patterns []string, layer Layer) {
+	for _, entry := range caller {
+		name, value, found := strings.Cut(entry, "=")
+		if !found || name == "" {
+			continue
+		}
+
+		if matches(patterns, name, b.same) {
+			b.put(name, value, layer)
+		}
+	}
+}
+
+// Strings is variables in the form of [os.Environ].
+func Strings(variables []Variable) []string {
+	environ := make([]string, len(variables))
+	for i, variable := range variables {
+		environ[i] = variable.Name + "=" + variable.Value
+	}
+
+	return environ
+}
+
+// path is the sealed PATH: the project's tools, then the operating system's base
+// directories.
+func path(tools string, caller []string, goos string) string {
+	separator := ":"
+	if goos == windows {
+		separator = ";"
+	}
+
+	return strings.Join(append([]string{tools}, baseDirectories(caller, goos)...), separator)
+}
+
+// baseDirectories is where the operating system keeps its own commands. On
+// Windows they hang on the system directory, which only the caller's environment
+// names.
+func baseDirectories(caller []string, goos string) []string {
+	if goos != windows {
+		return []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin"}
+	}
+
+	systemRoot := ""
+
+	for _, entry := range caller {
+		if name, value, _ := strings.Cut(entry, "="); strings.EqualFold(name, "SYSTEMROOT") {
+			systemRoot = value
+		}
+	}
+
+	if systemRoot == "" {
+		return nil
+	}
+
+	system32 := systemRoot + `\System32`
+
+	return []string{system32, systemRoot, system32 + `\Wbem`, system32 + `\WindowsPowerShell\v1.0`}
+}
+
+// osVariables is the caller's variables a process needs whatever it is. A name
+// ending in "*" stands for every name that starts with what precedes it.
+func osVariables(goos string) []string {
+	common := []string{
+		"LANG", "LC_*", "TZ", "TERM",
+		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
+		"http_proxy", "https_proxy", "no_proxy", "all_proxy",
+	}
+
+	if goos == windows {
+		return append(common,
+			"SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT",
+			"TEMP", "TMP", "USERPROFILE", "USERNAME", "HOMEDRIVE", "HOMEPATH",
+			"APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
+		)
+	}
+
+	return append(common, "HOME", "USER", "LOGNAME")
+}
+
+// matches reports whether one of patterns names name.
+func matches(patterns []string, name string, same func(a, b string) bool) bool {
+	for _, pattern := range patterns {
+		if stem, wild := strings.CutSuffix(pattern, "*"); wild {
+			if len(name) >= len(stem) && same(name[:len(stem)], stem) {
+				return true
+			}
+		} else if same(name, pattern) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// sameName compares variable names as the operating system does: Windows ignores
+// their case.
+func sameName(goos string) func(a, b string) bool {
+	if goos == windows {
+		return strings.EqualFold
+	}
+
+	return func(a, b string) bool { return a == b }
+}
