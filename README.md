@@ -4,11 +4,91 @@ A project declares every binary and archive it needs in one manifest; hermetic
 provides exactly those, pinned by digest and authenticated against the publisher the
 manifest names, and runs the project's commands with them and nothing else.
 
-This branch is the next generation, designed from scratch and not built on aqua.
-Nothing here runs yet.
+This branch is the next generation, designed from scratch and not built on aqua. The
+released hermetic, built on aqua, lives on `main`.
 
 - [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md): what hermetic is for and what a user
   can rely on.
 - [docs/DESIGN.md](docs/DESIGN.md): how it is built, and in what order.
 
-The released hermetic, built on aqua, lives on `main`.
+## What runs today
+
+A first cut through the design's first two slices: a manifest is resolved into a
+lock, the lock is installed by digest, and a command runs sealed.
+
+```
+hermetic lock                      resolve the manifest into the lock
+hermetic install                   fetch what the lock names for this host
+hermetic exec [--explain] -- …     run a command in the sealed environment
+hermetic version
+```
+
+```toml
+# .hermetic/hermetic.toml
+schema = 1
+platforms = ["darwin/arm64", "linux/amd64"]
+env = { TMPDIR = "{project}/.build/tmp" }
+pass-env = ["GITHUB_TOKEN"]
+
+[tools.just]
+source = "https://github.com/casey/just/releases/download/{version}/just-{version}-{arch}-{os}.tar.gz"
+version = "1.59.0"
+unpack = "tar.gz"
+provides = { just = "just" }
+names.os = { darwin = "apple-darwin", linux = "unknown-linux-musl" }
+names.arch = { arm64 = "aarch64", amd64 = "x86_64" }
+opt-out.authenticity = "this build verifies no evidence"
+opt-out.tls-pq = "github.com refuses the hybrid key exchange"
+```
+
+`HERMETIC_HOME` names the root and has no default yet.
+
+What is there, and holds:
+
+- A lock records, per tool and platform, the URL, digest, size, the digest of the
+  unpacked tree and the path of each name. Installing and running compute nothing.
+- A file is held to its digest and size; a tree to its digest. A store restored
+  from elsewhere is checked against its names before use.
+- A stale or missing lock stops `install` and `exec`, naming the tool and the
+  command that resolves it.
+- The environment of a command is built, not inherited: `exec --explain` lists each
+  variable and the layer that let it in.
+- Every connection is TLS 1.3 with the post-quantum hybrid key exchange; a tool
+  gives the hybrid up by name, and TLS 1.3 never.
+- An unknown `HERMETIC_` variable, an unknown manifest key, an archive entry that
+  leaves its tree: refused.
+
+What is not there:
+
+- **No evidence is verified.** A tool is locked only when its entry says
+  `opt-out.authenticity`, and refused otherwise. Signatures, attestations and
+  provenance are the next thing to build.
+- No links, no `allow`, no launcher: a tool runs through `hermetic exec`.
+- No registries, no forge client, no version listing: `source` is an https URL
+  pattern, and `update`, `add` and the cooldown do not exist.
+- Only `tar.gz` and single-file assets unpack. No host requirements are recorded.
+- No includes, locations, policy, host configuration, mirrors or global manifest.
+- No locks in the store: two processes fetching one file both fetch it. Both end
+  with the same, correct entry.
+- Windows: everything builds for it; nothing here was run on it.
+
+## Layout
+
+```
+cmd/hermetic         the executable
+internal/cli         the command line; the only package that prints
+internal/prepare     a lock and a host to a directory of tools
+internal/resolve     a manifest to a lock
+internal/project     a directory's project, within its repository
+internal/run         hand the process over to a command
+internal/fetch       the one door to the network
+internal/lockfile    the lock: read, write, stale or not
+internal/manifest    the manifest: read, strictly
+internal/store       blobs and trees by digest
+internal/seal        the sealed environment, a pure function
+internal/root        hermetic's variables, and every path under the root
+internal/platform    what a package is built for
+internal/digest      how content is named
+```
+
+Each package imports only those below it in this list.

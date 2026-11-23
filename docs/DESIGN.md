@@ -107,7 +107,7 @@ $HERMETIC_HOME/
     state/                    {state} (R12)
     checkouts/<checkout>/     keyed by the project directory
       index/<name>            what the name runs here (R10)
-      bin/                    the sealed PATH's tool directory (R1)
+      env/<digest>/bin/       the sealed PATH's tool directory (R1)
       uses                    last use, for prune (S4)
   shared/                     {shared} (R12)
 ```
@@ -265,7 +265,10 @@ an approved name excepted (R7).
 ## Running tools
 
 - **D14. The sealed `PATH` is a directory of links, not a list of store paths.** The
-  checkout's `bin/` holds one entry per provided name. A tool with no environment of
+  checkout's tool directory holds one entry per provided name. It is named after
+  the digest of what it links, so it never changes once it exists: a lock that
+  changes gives another directory, a command already running keeps the one it
+  started with, and two processes preparing at once make the same one. A tool with no environment of
   its own is a symbolic link straight into the store, so a recipe calling `fmt` a
   thousand times never starts hermetic (R10). A tool with its own `env`, or
   `unsealed`, is a link to the launcher. On Windows every entry is a hard link to
@@ -277,7 +280,7 @@ an approved name excepted (R7).
   launcher.** Its first call takes the cold path, which fetches the package and
   replaces the entry with the direct link (R16). A CI job that uses three tools of
   twenty downloads three. `install` leaves no such entry.
-- The checkout's `bin/` also holds `hermetic` (R17).
+- The tool directory also holds `hermetic` (R17).
 - The environment a process gets is `seal`'s output from: the built-in OS list; the
   host's pass-list and detected profiles; the project's `pass-env`; the manifest's
   `env` with references expanded; the tool's own `env`; `PATH`; and `HERMETIC_HOME`,
@@ -306,8 +309,11 @@ an approved name excepted (R7).
 - A `Put` writes to a private temporary file, checks digest and size, then renames
   into place. Readers only ever see committed entries. Entries and trees are made
   read-only.
-- One lock file per digest, held for the download and unpack, carrying the holder's
-  process id so a waiter can say what it waits for. Locks die with their process.
+- Safety needs no lock: an entry is named by its content, so two writers of one
+  entry write the same thing, and the second rename finds the first's in place.
+  One lock file per digest, carrying the holder's process id, is what makes the
+  second writer wait instead of downloading again, and lets it say what it waits
+  for (S2). Locks die with their process.
 - A hold is a shared lock on an entry for as long as a hermetic process uses it;
   `prune` skips held entries and those a recent `uses` record pins.
 
@@ -341,10 +347,11 @@ an approved name excepted (R7).
 - **D23. One door.** `fetch` is the only package that opens a connection: TLS 1.3
   with post-quantum hybrid key exchange required (H5), the forge credential per
   host, mirror rewrites and the added CA from the host configuration, and offline
-  mode as an error naming the URL. A connection made for a package that carries
-  `opt-out.tls-pq` offers the classical exchange as well, for that package's hosts
-  and no other. The error for a host that refuses names the host, what it offered,
-  and the opt-out.
+  mode as an error naming the URL. A request made for a package that carries
+  `opt-out.tls-pq` offers the classical exchanges as well, and no other request
+  does. The error for a host that refuses names the host and the opt-out. The rule
+  is per request, so `fetch` sets it on `net/http` itself: primordium's transporter
+  prefers the hybrid and falls back, for every connection alike.
 - Downloads resume by range with a strong validator, so a file republished mid-way
   is an error and never a splice.
 - The forge client is small and hermetic's own: releases, assets, tags, repository
@@ -392,13 +399,13 @@ an approved name excepted (R7).
 |---|---|---|
 | TOML | `forkcloser/go-toml` | nothing |
 | Files | `forkcloser/xos`; primordium `filesystem` (atomic write, `flock`, `dirs`) | parent-directory sync in the atomic write (primordium) |
-| Archives | `forkcloser/compress` | file modes, symbolic and hard links, zip as a library (compress) |
+| Archives | the standard library for tar, gzip, bzip2 and zip; `forkcloser/compress` for xz and zstd | nothing: the store writes every entry itself, through a handle on the tree |
 | Digests | primordium `digest` | nothing; the tree digest is the store's |
-| HTTP | primordium `network/transporter` | the hybrid as a requirement per connection; today it is preferred, with a classical fallback (primordium) |
+| HTTP | the standard library | nothing |
 | OpenPGP | limen's verifier | move to a shared module; detached binary signatures |
 | sigstore | `sigstore-go` | nothing |
 | Errors, exit codes, logging | primordium `fault`, `app/shutdown`, `app/logger` | nothing |
-| CLI parsing | `alecthomas/kong` | nothing |
+| CLI parsing | the standard library's `flag` | nothing |
 
 ## Build order
 
@@ -421,8 +428,7 @@ requirements pass their tests on every platform of X1.
    the aqua importer, artifacts at a commit, other forges. P1, P2, H7, H8, A2, S4,
    U8, U10.
 
-Slice 1 needs from other repositories: compress's file modes and links, and the
-transporter's required hybrid. Nothing else waits on anyone.
+Slice 1 needs nothing from another repository.
 
 ## Checked against the fleet
 
