@@ -1,12 +1,14 @@
 # hermetic
 
-The toolset's own aqua: aqua as a Go library behind one binary, `hermetic`, with
-one root of its own, a project directory of its own (`.hermetic/`), a controlled
-environment for the library and the verifiers it runs, and a `bin` of links to
-itself that dispatch to the tools it installs. A shell's aqua, if it has one, is
-never shared with the toolset.
+A project declares every binary and archive it needs in one manifest; hermetic
+provides exactly those, pinned by digest and authenticated against the publisher the
+manifest names, and runs the project's commands with them and nothing else.
 
-The design, the environment the binary exposes and the migration from the
-installer's aqua are in [docs/design.md](docs/design.md). The binary is installed
-by [limen-install](https://github.com/farcloser/limen-install) and run by
-[limen](https://github.com/farcloser/limen)'s recipes.
+This branch is the next generation, designed from scratch and not built on aqua.
+Nothing here runs yet.
+
+- [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md): what hermetic is for and what a user
+  can rely on.
+- [docs/DESIGN.md](docs/DESIGN.md): how it is built, and in what order.
+
+The released hermetic, built on aqua, lives on `main`.
