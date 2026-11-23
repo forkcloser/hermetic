@@ -1,0 +1,248 @@
+package prepare_test
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/forkcloser/hermetic/internal/digest"
+	"github.com/forkcloser/hermetic/internal/fetch"
+	"github.com/forkcloser/hermetic/internal/lockfile"
+	"github.com/forkcloser/hermetic/internal/manifest"
+	"github.com/forkcloser/hermetic/internal/platform"
+	"github.com/forkcloser/hermetic/internal/prepare"
+	"github.com/forkcloser/hermetic/internal/project"
+	"github.com/forkcloser/hermetic/internal/releasetest"
+	"github.com/forkcloser/hermetic/internal/resolve"
+	"github.com/forkcloser/hermetic/internal/root"
+	"github.com/forkcloser/hermetic/internal/store"
+	"github.com/forkcloser/hermetic/internal/store/storetest"
+)
+
+const (
+	fmtAsset   = "/fmt/v1.4.2/fmt_linux_amd64.tar.gz"
+	queryAsset = "/query/v0.9.0/query-linux-amd64"
+)
+
+// rig is a publisher, a project locked against it, and a preparer whose store
+// holds nothing yet.
+type rig struct {
+	publisher *releasetest.Server
+	project   project.Project
+	lock      lockfile.Lock
+	preparer  prepare.Preparer
+	linux     platform.Platform
+}
+
+func newRig(t *testing.T) rig {
+	t.Helper()
+
+	publisher := releasetest.Serve(t, map[string][]byte{
+		fmtAsset: releasetest.TarGz(t,
+			releasetest.File{Name: "fmt/bin/fmt", Body: "fmt for linux", Executable: true}),
+		queryAsset: []byte("query for linux"),
+	})
+
+	dir := t.TempDir()
+	content := `
+schema = 1
+platforms = ["linux/amd64"]
+
+[tools.fmt]
+source = "` + publisher.URL + `/fmt/{version}/fmt_{os}_{arch}.tar.gz"
+version = "v1.4.2"
+unpack = "tar.gz"
+provides = { fmt = "fmt/bin/fmt" }
+opt-out.authenticity = "not signed"
+
+[tools.query]
+source = "` + publisher.URL + `/query/{version}/query-{os}-{arch}"
+version = "v0.9.0"
+unpack = "none"
+provides = { query = "query-{os}-{arch}" }
+opt-out.authenticity = "not signed"
+`
+
+	if err := errors.Join(
+		os.Mkdir(filepath.Join(dir, manifest.Directory), 0o755),
+		os.WriteFile(filepath.Join(dir, manifest.Directory, manifest.File), []byte(content), 0o644),
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	found, err := project.Find(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client := fetch.New(fetch.Options{Roots: publisher.Roots})
+
+	// The lock is resolved into a store of its own: the preparer's starts empty,
+	// as on a machine that only has the committed files.
+	lock, err := resolve.Resolver{Store: openStore(t), Fetch: client, Report: func(string) {}}.
+		Lock(t.Context(), found.Manifest, lockfile.Lock{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	home := t.TempDir()
+	storetest.Writable(t, home)
+
+	settings, err := root.Read([]string{root.HomeVariable + "=" + home})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	held, err := store.Open(settings.Root.Store(), settings.Root.Verified())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	linux, err := platform.Parse("linux/amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return rig{
+		publisher: publisher, project: found, lock: lock, linux: linux,
+		preparer: prepare.Preparer{Root: settings.Root, Store: held, Fetch: client, Report: func(string) {}},
+	}
+}
+
+func openStore(t *testing.T) *store.Store {
+	t.Helper()
+
+	base := t.TempDir()
+	storetest.Writable(t, base)
+
+	held, err := store.Open(filepath.Join(base, "store"), filepath.Join(base, "verified"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return held
+}
+
+func TestTools(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+
+	tools, err := rigged.preparer.Tools(t.Context(), rigged.project, rigged.lock, rigged.linux)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, want := range map[string]string{"fmt": "fmt for linux", "query": "query for linux"} {
+		if read, readErr := os.ReadFile(filepath.Join(tools, name)); readErr != nil || string(read) != want {
+			t.Errorf("%s holds %q, %v; want %q", name, read, readErr, want)
+		}
+	}
+
+	if items, listErr := os.ReadDir(tools); listErr != nil || len(items) != 2 {
+		t.Errorf("the tools directory holds %d entries, %v; want the two names", len(items), listErr)
+	}
+
+	again, err := rigged.preparer.Tools(t.Context(), rigged.project, rigged.lock, rigged.linux)
+	if err != nil || again != tools {
+		t.Errorf("prepared again: %q, %v; want the same directory", again, err)
+	}
+
+	// Once for the lock, once for the preparer's own store, and never again.
+	for _, path := range []string{fmtAsset, queryAsset} {
+		if got := rigged.publisher.Requests(path); got != 2 {
+			t.Errorf("%s was fetched %d times, want 2", path, got)
+		}
+	}
+}
+
+func TestToolsOffline(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	online := rigged.preparer.Fetch
+	rigged.preparer.Fetch = fetch.New(fetch.Options{Offline: true})
+
+	if _, err := rigged.preparer.Tools(
+		t.Context(),
+		rigged.project,
+		rigged.lock,
+		rigged.linux,
+	); !errors.Is(
+		err,
+		fetch.ErrOffline,
+	) {
+		t.Fatalf("offline, with an empty store: Tools = %v, want ErrOffline", err)
+	}
+
+	rigged.preparer.Fetch = online
+
+	if _, err := rigged.preparer.Tools(t.Context(), rigged.project, rigged.lock, rigged.linux); err != nil {
+		t.Fatal(err)
+	}
+
+	rigged.preparer.Fetch = fetch.New(fetch.Options{Offline: true})
+
+	if _, err := rigged.preparer.Tools(t.Context(), rigged.project, rigged.lock, rigged.linux); err != nil {
+		t.Errorf("offline, with the store filled: Tools = %v", err)
+	}
+}
+
+func TestToolsRefuses(t *testing.T) {
+	t.Parallel()
+
+	for title, test := range map[string]struct {
+		change func(t *testing.T, rigged *rig)
+		want   error
+	}{
+		"a file replaced since it was locked": {func(t *testing.T, rigged *rig) {
+			t.Helper()
+			rigged.publisher.Set(queryAsset, []byte("query, replaced"))
+		}, store.ErrMismatch},
+		"a file replaced by one as long": {func(t *testing.T, rigged *rig) {
+			t.Helper()
+			rigged.publisher.Set(queryAsset, []byte("QUERY FOR LINUX"))
+		}, store.ErrMismatch},
+		"a file no longer published": {func(t *testing.T, rigged *rig) {
+			t.Helper()
+			rigged.publisher.Set(fmtAsset, nil)
+		}, fetch.ErrStatus},
+		"a tree other than the lock's": {func(t *testing.T, rigged *rig) {
+			t.Helper()
+
+			asset := rigged.lock.Tools["fmt"].Assets[rigged.linux]
+			asset.Tree = digest.Of([]byte("another tree"))
+			rigged.lock.Tools["fmt"].Assets[rigged.linux] = asset
+		}, prepare.ErrTree},
+		"a platform the manifest does not list": {func(t *testing.T, rigged *rig) {
+			t.Helper()
+
+			other, err := platform.Parse("darwin/arm64")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			rigged.linux = other
+		}, prepare.ErrPlatform},
+		"a name two tools provide": {func(t *testing.T, rigged *rig) {
+			t.Helper()
+
+			asset := rigged.lock.Tools["query"].Assets[rigged.linux]
+			asset.Provides = map[string]string{"fmt": "query-linux-amd64"}
+			rigged.lock.Tools["query"].Assets[rigged.linux] = asset
+		}, prepare.ErrConflict},
+	} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+
+			rigged := newRig(t)
+			test.change(t, &rigged)
+
+			tools, err := rigged.preparer.Tools(t.Context(), rigged.project, rigged.lock, rigged.linux)
+			if !errors.Is(err, test.want) {
+				t.Errorf("Tools = %q, %v; want %v", tools, err, test.want)
+			}
+		})
+	}
+}
