@@ -1,0 +1,225 @@
+// Package lockfile reads and writes a project's lock, the file in which hermetic
+// writes what it resolved for the manifest: for each tool and platform, the exact
+// file, its digest and size, the digest of the tree it unpacks to, and where in
+// that tree each name it provides is.
+//
+// The lock holds answers, not patterns: installing and running read it and
+// compute nothing. People do not edit it; [Lock.Render] writes it whole, in one
+// canonical form.
+//
+//	schema = 1
+//
+//	[tools.fmt]
+//	version = "v1.4.2"
+//	decision = "sha256:…"
+//
+//	[tools.fmt.platforms."linux/amd64"]
+//	url = "https://example.org/fmt/v1.4.2/fmt_linux_amd64.tar.gz"
+//	digest = "sha256:…"
+//	size = 5361664
+//	unpack = "tar.gz"
+//	tree = "sha256:…"
+//	provides = { fmt = "fmt_linux_amd64/bin/fmt" }
+package lockfile
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+
+	toml "github.com/forkcloser/go-toml"
+
+	"github.com/forkcloser/hermetic/internal/digest"
+	"github.com/forkcloser/hermetic/internal/manifest"
+	"github.com/forkcloser/hermetic/internal/platform"
+	"github.com/forkcloser/hermetic/internal/store"
+)
+
+const (
+	// File is the lock's name, beside the manifest.
+	File = "hermetic.lock"
+	// Schema is the format this package reads and writes.
+	Schema = 1
+)
+
+var (
+	// ErrInvalid is the error for a lock that is not one this package wrote.
+	ErrInvalid = errors.New("invalid lock")
+	// ErrStale is the error for a lock that was not resolved for the manifest
+	// it is checked against.
+	ErrStale = errors.New("the lock is stale")
+)
+
+// Lock is a project's lock, valid as a whole.
+type Lock struct {
+	// Tools is what was resolved, by tool.
+	Tools map[string]Tool
+}
+
+// Tool is what was resolved for one tool.
+type Tool struct {
+	// Version is the version resolved.
+	Version string
+	// Decision is the [manifest.Tool.Decision] this was resolved for.
+	Decision digest.Digest
+	// Assets is the tool's file, by platform.
+	Assets map[platform.Platform]Asset
+}
+
+// Asset is a tool's file for one platform.
+type Asset struct {
+	// URL is where the publisher serves the file.
+	URL string
+	// Digest and Size are the file's.
+	Digest digest.Digest
+	Size   int64
+	// Unpack is how the file becomes a tree, and Tree that tree's digest.
+	Unpack store.Format
+	Tree   digest.Digest
+	// Provides maps each name the tool is run by to its path in the tree.
+	Provides map[string]string
+}
+
+// file, tool and asset are the lock as TOML holds it.
+type file struct {
+	Schema int             `toml:"schema"`
+	Tools  map[string]tool `toml:"tools"`
+}
+
+type tool struct {
+	Version   string           `toml:"version"`
+	Decision  digest.Digest    `toml:"decision"`
+	Platforms map[string]asset `toml:"platforms"`
+}
+
+type asset struct {
+	URL      string            `toml:"url"`
+	Digest   digest.Digest     `toml:"digest"`
+	Size     int64             `toml:"size"`
+	Unpack   string            `toml:"unpack"`
+	Tree     digest.Digest     `toml:"tree"`
+	Provides map[string]string `toml:"provides"`
+}
+
+var providedName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
+
+// Parse reads a lock. What it returns is valid: every digest, platform, format
+// and path in it can be used without checking it again.
+func Parse(content []byte) (Lock, error) {
+	var read file
+
+	if err := toml.Decode(content, &read); err != nil {
+		return Lock{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+
+	if read.Schema != Schema {
+		return Lock{}, fmt.Errorf("%w: its schema is %d, and this hermetic reads %d", ErrInvalid, read.Schema, Schema)
+	}
+
+	parsed := Lock{Tools: map[string]Tool{}}
+
+	for name, entry := range read.Tools {
+		if entry.Version == "" || entry.Decision.IsZero() {
+			return Lock{}, fmt.Errorf("%w: tools.%s has no version or no decision", ErrInvalid, name)
+		}
+
+		assets := map[platform.Platform]Asset{}
+
+		for target, found := range entry.Platforms {
+			checked, err := checkAsset(found, "tools."+name+", "+target)
+			if err != nil {
+				return Lock{}, err
+			}
+
+			parsedTarget, err := platform.Parse(target)
+			if err != nil {
+				return Lock{}, fmt.Errorf("%w: tools.%s: %w", ErrInvalid, name, err)
+			}
+
+			assets[parsedTarget] = checked
+		}
+
+		parsed.Tools[name] = Tool{Version: entry.Version, Decision: entry.Decision, Assets: assets}
+	}
+
+	return parsed, nil
+}
+
+// checkAsset checks one platform's entry; where names it in an error.
+func checkAsset(found asset, where string) (Asset, error) {
+	invalid := func(format string, args ...any) error {
+		return fmt.Errorf("%w: %s: %s", ErrInvalid, where, fmt.Sprintf(format, args...))
+	}
+
+	format := store.Format(found.Unpack)
+
+	switch {
+	case !strings.HasPrefix(found.URL, "https://"):
+		return Asset{}, invalid("url = %q is not an https URL", found.URL)
+	case found.Digest.IsZero() || found.Tree.IsZero():
+		return Asset{}, invalid("digest and tree are required")
+	case found.Size <= 0:
+		return Asset{}, invalid("size = %d is not a file's size", found.Size)
+	case !format.Known():
+		return Asset{}, invalid("unpack = %q is not a format hermetic unpacks", found.Unpack)
+	case len(found.Provides) == 0:
+		return Asset{}, invalid("provides names nothing to run")
+	}
+
+	for name, target := range found.Provides {
+		switch {
+		case !providedName.MatchString(name):
+			return Asset{}, invalid("provides: %q is not a command's name", name)
+		case target == "" || strings.Contains(target, `\`) || path.IsAbs(target) || path.Clean(target) != target ||
+			target == ".." || strings.HasPrefix(target, "../"):
+			return Asset{}, invalid("provides.%s = %q is not a path inside the tree", name, target)
+		}
+	}
+
+	return Asset{
+		URL: found.URL, Digest: found.Digest, Size: found.Size,
+		Unpack: format, Tree: found.Tree, Provides: found.Provides,
+	}, nil
+}
+
+// Check reports whether the lock was resolved for the manifest: every tool of
+// the manifest is in it, for the decision the manifest makes today and for every
+// platform of the manifest, and it holds no other tool. Otherwise the error is
+// [ErrStale], naming each tool at fault and what resolves it.
+func (l Lock) Check(against manifest.Manifest) error {
+	var stale []string
+
+	for _, name := range slices.Sorted(maps.Keys(against.Tools)) {
+		wanted := against.Tools[name]
+		locked, found := l.Tools[name]
+
+		switch {
+		case !found:
+			stale = append(stale, name+" is not in the lock")
+		case locked.Decision != wanted.Decision() || locked.Version != wanted.Version:
+			stale = append(stale, name+" changed in the manifest since it was locked")
+		default:
+			for _, target := range against.Platforms {
+				if _, resolved := locked.Assets[target]; !resolved {
+					stale = append(stale, fmt.Sprintf("%s is not locked for %s", name, target))
+				}
+			}
+		}
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(l.Tools)) {
+		if _, wanted := against.Tools[name]; !wanted {
+			stale = append(stale, name+" is in the lock and no longer in the manifest")
+		}
+	}
+
+	if len(stale) > 0 {
+		return fmt.Errorf("%w: %s; to resolve it: hermetic lock", ErrStale, strings.Join(stale, "; "))
+	}
+
+	return nil
+}

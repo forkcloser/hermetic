@@ -1,0 +1,199 @@
+package manifest_test
+
+import (
+	"errors"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/forkcloser/hermetic/internal/manifest"
+	"github.com/forkcloser/hermetic/internal/platform"
+)
+
+const valid = `
+schema = 1
+platforms = ["darwin/arm64", "linux/amd64"]
+env = { TMPDIR = "{project}/.build/tmp", MODE = "plain" }
+pass-env = ["GITHUB_TOKEN"]
+
+[tools.fmt]
+source = "https://example.org/fmt/{version}/fmt_{os}_{arch}.tar.gz"
+version = "v1.4.2"
+unpack = "tar.gz"
+provides = { fmt = "fmt_{os}_{arch}/bin/fmt", "fmt-lsp" = "fmt_{os}_{arch}/bin/lsp" }
+names.os = { darwin = "macOS" }
+names.arch = { amd64 = "x86_64" }
+opt-out.authenticity = "not signed, no provenance"
+opt-out.tls-pq = "example.org offers no hybrid key exchange"
+`
+
+func parse(t *testing.T, content string) manifest.Manifest {
+	t.Helper()
+
+	parsed, err := manifest.Parse([]byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return parsed
+}
+
+func platformNamed(t *testing.T, name string) platform.Platform {
+	t.Helper()
+
+	parsed, err := platform.Parse(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return parsed
+}
+
+func TestParse(t *testing.T) {
+	t.Parallel()
+
+	parsed := parse(t, valid)
+
+	if got := []string{
+		parsed.Platforms[0].String(),
+		parsed.Platforms[1].String(),
+	}; !slices.Equal(
+		got,
+		[]string{"darwin/arm64", "linux/amd64"},
+	) {
+		t.Errorf("platforms = %v", got)
+	}
+
+	if !slices.Equal(parsed.PassEnv, []string{"GITHUB_TOKEN"}) {
+		t.Errorf("pass-env = %v", parsed.PassEnv)
+	}
+
+	want := map[string]string{"TMPDIR": "/work/project/.build/tmp", "MODE": "plain"}
+	if got := parsed.Environment("/work/project"); !maps.Equal(got, want) {
+		t.Errorf("Environment = %v, want %v", got, want)
+	}
+
+	fmt := parsed.Tools["fmt"]
+	if fmt.Version != "v1.4.2" || fmt.Unpack != "tar.gz" || len(fmt.OptOut) != 2 {
+		t.Errorf("tools.fmt = %+v", fmt)
+	}
+}
+
+func TestAsset(t *testing.T) {
+	t.Parallel()
+
+	fmt := parse(t, valid).Tools["fmt"]
+
+	for name, want := range map[string]struct {
+		url      string
+		provides map[string]string
+	}{
+		"darwin/arm64": {
+			"https://example.org/fmt/v1.4.2/fmt_macOS_arm64.tar.gz",
+			map[string]string{"fmt": "fmt_macOS_arm64/bin/fmt", "fmt-lsp": "fmt_macOS_arm64/bin/lsp"},
+		},
+		"linux/amd64": {
+			"https://example.org/fmt/v1.4.2/fmt_linux_x86_64.tar.gz",
+			map[string]string{"fmt": "fmt_linux_x86_64/bin/fmt", "fmt-lsp": "fmt_linux_x86_64/bin/lsp"},
+		},
+	} {
+		url, provides := fmt.Asset(platformNamed(t, name))
+		if url != want.url || !maps.Equal(provides, want.provides) {
+			t.Errorf("Asset(%s) = %q, %v", name, url, provides)
+		}
+	}
+}
+
+func TestParseRefuses(t *testing.T) {
+	t.Parallel()
+
+	// with returns the valid manifest with one line replaced, or removed.
+	with := func(line, replacement string) string {
+		if !strings.Contains(valid, line) {
+			t.Fatalf("the valid manifest has no line %q", line)
+		}
+
+		return strings.Replace(valid, line, replacement, 1)
+	}
+
+	for title, test := range map[string]struct {
+		content string
+		want    error
+	}{
+		"not TOML":                    {"schema = ", manifest.ErrInvalid},
+		"no schema":                   {with("schema = 1", ""), manifest.ErrInvalid},
+		"a schema of zero":            {with("schema = 1", "schema = 0"), manifest.ErrInvalid},
+		"a newer schema":              {with("schema = 1", "schema = 2"), manifest.ErrNewer},
+		"an unknown key":              {with("schema = 1", "schema = 1\nsystem-path = false"), manifest.ErrInvalid},
+		"an unknown key of a tool":    {with(`version = "v1.4.2"`, "version = \"v1.4.2\"\nunsealed = \"why\""), manifest.ErrInvalid},
+		"a value of the wrong type":   {with(`pass-env = ["GITHUB_TOKEN"]`, `pass-env = "GITHUB_TOKEN"`), manifest.ErrInvalid},
+		"no platform":                 {with(`platforms = ["darwin/arm64", "linux/amd64"]`, "platforms = []"), manifest.ErrInvalid},
+		"an unknown platform":         {with(`"linux/amd64"]`, `"linux/riscv64"]`), manifest.ErrInvalid},
+		"a platform twice":            {with(`"linux/amd64"]`, `"darwin/arm64"]`), manifest.ErrInvalid},
+		"PATH set":                    {with(`MODE = "plain"`, `PATH = "/elsewhere"`), manifest.ErrInvalid},
+		"a hermetic variable set":     {with(`MODE = "plain"`, `HERMETIC_HOME = "/elsewhere"`), manifest.ErrInvalid},
+		"a hermetic variable passed":  {with(`["GITHUB_TOKEN"]`, `["HERMETIC_OFFLINE"]`), manifest.ErrInvalid},
+		"a variable passed twice":     {with(`["GITHUB_TOKEN"]`, `["GITHUB_TOKEN", "GITHUB_TOKEN"]`), manifest.ErrInvalid},
+		"a variable's name with =":    {with(`["GITHUB_TOKEN"]`, `["A=B"]`), manifest.ErrInvalid},
+		"an unknown placeholder":      {with(`MODE = "plain"`, `MODE = "{home}/x"`), manifest.ErrInvalid},
+		"an asset placeholder in env": {with(`MODE = "plain"`, `MODE = "{version}"`), manifest.ErrInvalid},
+		"a lone brace":                {with(`MODE = "plain"`, `MODE = "a{b"`), manifest.ErrInvalid},
+		"a tool's name in capitals":   {with("[tools.fmt]", "[tools.Fmt]"), manifest.ErrInvalid},
+		"a source over http":          {with(`"https://example.org/fmt/`, `"http://example.org/fmt/`), manifest.ErrInvalid},
+		"a source with {project}":     {with("fmt_{os}_{arch}.tar.gz", "{project}.tar.gz"), manifest.ErrInvalid},
+		"no version":                  {with(`version = "v1.4.2"`, ""), manifest.ErrInvalid},
+		"a version with a slash":      {with(`version = "v1.4.2"`, `version = "v1/../2"`), manifest.ErrInvalid},
+		"no unpack":                   {with(`unpack = "tar.gz"`, ""), manifest.ErrInvalid},
+		"nothing provided":            {with(`provides = { fmt = "fmt_{os}_{arch}/bin/fmt", "fmt-lsp" = "fmt_{os}_{arch}/bin/lsp" }`, ""), manifest.ErrInvalid},
+		"a provided name with a path": {with(`"fmt-lsp" =`, `"bin/lsp" =`), manifest.ErrInvalid},
+		"a provided path that climbs": {with(`"fmt_{os}_{arch}/bin/lsp"`, `"../bin/lsp"`), manifest.ErrInvalid},
+		"an absolute provided path":   {with(`"fmt_{os}_{arch}/bin/lsp"`, `"/bin/sh"`), manifest.ErrInvalid},
+		"a name hermetic has not":     {with(`{ darwin = "macOS" }`, `{ macos = "macOS" }`), manifest.ErrInvalid},
+		"a publisher's name, a path":  {with(`{ darwin = "macOS" }`, `{ darwin = "../x" }`), manifest.ErrInvalid},
+		"an unknown protection":       {with("opt-out.tls-pq", "opt-out.integrity"), manifest.ErrInvalid},
+		"an opt-out with no reason":   {with(`"not signed, no provenance"`, `"  "`), manifest.ErrInvalid},
+	} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+
+			if _, err := manifest.Parse([]byte(test.content)); !errors.Is(err, test.want) {
+				t.Errorf("Parse = %v, want %v", err, test.want)
+			}
+		})
+	}
+}
+
+func TestDecision(t *testing.T) {
+	t.Parallel()
+
+	reference := parse(t, valid).Tools["fmt"].Decision()
+
+	for title, change := range map[string][2]string{
+		"the version":           {`version = "v1.4.2"`, `version = "v1.4.3"`},
+		"the source":            {"example.org/fmt/{version}", "example.org/other/{version}"},
+		"how it unpacks":        {`unpack = "tar.gz"`, `unpack = "none"`},
+		"a provided name":       {`"fmt-lsp" =`, `"fmtlsp" =`},
+		"a provided path":       {"/bin/lsp", "/bin/server"},
+		"a publisher's name":    {`darwin = "macOS"`, `darwin = "mac"`},
+		"an opt-out given up":   {`opt-out.tls-pq = "example.org offers no hybrid key exchange"`, ""},
+		"which name is renamed": {`names.arch = { amd64 = "x86_64" }`, `names.arch = { arm64 = "x86_64" }`},
+	} {
+		changed := parse(t, strings.Replace(valid, change[0], change[1], 1)).Tools["fmt"].Decision()
+		if changed == reference {
+			t.Errorf("changing %s left the decision unchanged", title)
+		}
+	}
+
+	for title, change := range map[string][2]string{
+		"an opt-out's reason": {"not signed, no provenance", "unsigned"},
+		"the platforms":       {`"darwin/arm64", `, ""},
+		"the environment":     {`MODE = "plain"`, `MODE = "other"`},
+		"the order of keys":   {"names.os = { darwin = \"macOS\" }\nnames.arch = { amd64 = \"x86_64\" }", "names.arch = { amd64 = \"x86_64\" }\nnames.os = { darwin = \"macOS\" }"},
+	} {
+		changed := parse(t, strings.Replace(valid, change[0], change[1], 1)).Tools["fmt"].Decision()
+		if changed != reference {
+			t.Errorf("changing %s changed the decision", title)
+		}
+	}
+}

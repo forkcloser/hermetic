@@ -10,35 +10,12 @@ golangci:
         rules:
           main:
             allow:
-              # aqua, the library hermetic is built from: its controllers, its
-              # parameter struct and the helpers that derive one.
-              - github.com/aquaproj/aqua/v2/
-              # The fleet's command line.
-              - github.com/alecthomas/kong
-              # The fleet's library: the platform's directories and permissions,
-              # the logger and the exit status.
-              - github.com/mycophonic/primordium/
+              # The fleet's TOML: strict decoding of the manifest and the lock.
+              - github.com/forkcloser/go-toml
       wrapcheck:
         ignore-package-globs:
-          # The library's error from a run IS the command's result, reported
-          # as aqua reports it; a wrapper would prefix every message a user sees.
-          - github.com/aquaproj/aqua/v2/*
           # This module's own packages: each error they return names its
-          # context already, and the gate's refusal and a dispatch's lookup
-          # failure are what the user reads; a wrapper at every package
-          # boundary would stack prefixes onto those messages.
+          # context already and wraps the sentinel a caller acts on; a wrapper
+          # at every package boundary would stack prefixes onto the message a
+          # user reads.
           - github.com/forkcloser/hermetic/internal/*
-licenses:
-  # Replaces the baseline's list. aqua's dependency graph carries MPL-2.0
-  # (hashicorp's go-cleanhttp, go-version, golang-lru; suzuki-shunsuke's
-  # go-retryablehttp), file-level copyleft that binds a change to those files
-  # and nothing of ours, and 0BSD (mikelolasagasti/xz), a public-domain-like
-  # grant, which the checker spells BSD-0-Clause. Both ship inside
-  # hermetic as they ship inside aqua.
-  allowed:
-    - Apache-2.0
-    - BSD-2-Clause
-    - BSD-3-Clause
-    - MIT
-    - MPL-2.0
-    - BSD-0-Clause

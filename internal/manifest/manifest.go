@@ -1,0 +1,359 @@
+// Package manifest reads a project's manifest, the file in which people write what
+// the project decides: which tools, at which versions, from where, with which
+// protections given up, and what its commands see.
+//
+// Reading is strict: a key this package does not know is an error, and so is a
+// value it cannot hold. This build reads a part of the format the requirements
+// describe; the rest is refused as unknown, never ignored.
+//
+//	schema = 1
+//	platforms = ["darwin/arm64", "linux/amd64"]
+//	env = { TMPDIR = "{project}/.build/tmp" }
+//	pass-env = ["GITHUB_TOKEN"]
+//
+//	[tools.fmt]
+//	source = "https://example.org/fmt/{version}/fmt_{os}_{arch}.tar.gz"
+//	version = "v1.4.2"
+//	unpack = "tar.gz"
+//	provides = { fmt = "fmt_{os}_{arch}/bin/fmt" }
+//	names.os = { darwin = "macOS" }
+//	opt-out.authenticity = "not signed, no provenance"
+package manifest
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	toml "github.com/forkcloser/go-toml"
+
+	"github.com/forkcloser/hermetic/internal/digest"
+	"github.com/forkcloser/hermetic/internal/platform"
+)
+
+const (
+	// Directory is the directory of a project that holds its manifest.
+	Directory = ".hermetic"
+	// File is the manifest's name in [Directory].
+	File = "hermetic.toml"
+	// Schema is the format this package reads.
+	Schema = 1
+)
+
+// Protections a tool's entry can give up, each with a reason.
+const (
+	// OptOutAuthenticity gives up evidence that the publisher released the bytes.
+	OptOutAuthenticity = "authenticity"
+	// OptOutTLSPQ gives up the post-quantum key exchange for the tool's hosts.
+	OptOutTLSPQ = "tls-pq"
+)
+
+var (
+	// ErrInvalid is the error for a manifest that cannot be used as it is
+	// written.
+	ErrInvalid = errors.New("invalid manifest")
+	// ErrNewer is the error for a manifest written in a format later than
+	// [Schema].
+	ErrNewer = errors.New("manifest written for a newer hermetic")
+)
+
+// Manifest is a project's manifest, valid as a whole.
+type Manifest struct {
+	// Platforms is what the project is used on, in the manifest's order.
+	Platforms []platform.Platform
+	// Env is the variables the project sets, their values as written.
+	Env map[string]string
+	// PassEnv names the caller's variables the project asks for.
+	PassEnv []string
+	// Tools is the project's tools, by name.
+	Tools map[string]Tool
+}
+
+// Tool is one tool's entry.
+type Tool struct {
+	// Source is where the tool's file is, with placeholders.
+	Source string
+	// Version is the version the project uses.
+	Version string
+	// Unpack is how the file becomes a tree.
+	Unpack string
+	// Provides maps each name the tool is run by to its path in the tree, with
+	// placeholders.
+	Provides map[string]string
+	// OS and Arch map hermetic's names to the publisher's, where they differ.
+	OS, Arch map[string]string
+	// OptOut is the protections given up, each with its reason.
+	OptOut map[string]string
+}
+
+// file and tool are the manifest as TOML holds it.
+type file struct {
+	Schema    int               `toml:"schema"`
+	Platforms []string          `toml:"platforms"`
+	Env       map[string]string `toml:"env"`
+	PassEnv   []string          `toml:"pass-env"`
+	Tools     map[string]tool   `toml:"tools"`
+}
+
+type tool struct {
+	Source   string            `toml:"source"`
+	Version  string            `toml:"version"`
+	Unpack   string            `toml:"unpack"`
+	Provides map[string]string `toml:"provides"`
+	Names    names             `toml:"names"`
+	OptOut   map[string]string `toml:"opt-out"`
+}
+
+type names struct {
+	OS   map[string]string `toml:"os"`
+	Arch map[string]string `toml:"arch"`
+}
+
+var (
+	toolName     = regexp.MustCompile(`^[a-z0-9][a-z0-9._+-]*$`)
+	providedName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
+	variableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	// A version is spliced into URLs and paths.
+	version = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+_-]*$`)
+	// A publisher's name for an operating system or an architecture, likewise.
+	publisherName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	placeholder   = regexp.MustCompile(`\{[^{}]*\}`)
+)
+
+// Parse reads a manifest. What it returns is valid: every name, value and
+// reference in it can be used without checking it again.
+func Parse(content []byte) (Manifest, error) {
+	var read file
+
+	if err := toml.Decode(content, &read); err != nil {
+		return Manifest{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+
+	switch {
+	case read.Schema > Schema:
+		return Manifest{}, fmt.Errorf(
+			"%w: its schema is %d, and this hermetic reads up to %d",
+			ErrNewer,
+			read.Schema,
+			Schema,
+		)
+	case read.Schema != Schema:
+		return Manifest{}, fmt.Errorf("%w: schema = %d is required, and it says %d", ErrInvalid, Schema, read.Schema)
+	}
+
+	platforms, err := parsePlatforms(read.Platforms)
+	if err != nil {
+		return Manifest{}, err
+	}
+
+	if err := checkEnvironment(read.Env, read.PassEnv); err != nil {
+		return Manifest{}, err
+	}
+
+	parsed := Manifest{Platforms: platforms, Env: read.Env, PassEnv: read.PassEnv, Tools: map[string]Tool{}}
+
+	for name, entry := range read.Tools {
+		checked, err := checkTool(name, entry)
+		if err != nil {
+			return Manifest{}, err
+		}
+
+		parsed.Tools[name] = checked
+	}
+
+	return parsed, nil
+}
+
+func parsePlatforms(names []string) ([]platform.Platform, error) {
+	if len(names) == 0 {
+		return nil, fmt.Errorf("%w: platforms lists none", ErrInvalid)
+	}
+
+	platforms := make([]platform.Platform, 0, len(names))
+
+	for _, name := range names {
+		parsed, err := platform.Parse(name)
+		if err != nil {
+			return nil, fmt.Errorf("%w: platforms: %w", ErrInvalid, err)
+		}
+
+		if slices.Contains(platforms, parsed) {
+			return nil, fmt.Errorf("%w: platforms lists %s twice", ErrInvalid, parsed)
+		}
+
+		platforms = append(platforms, parsed)
+	}
+
+	return platforms, nil
+}
+
+// checkEnvironment checks the variables the project sets and asks for. PATH and
+// hermetic's own are hermetic's to set, and a value refers to nothing but the
+// project's directory.
+func checkEnvironment(set map[string]string, pass []string) error {
+	for _, name := range slices.Concat(slices.Collect(maps.Keys(set)), pass) {
+		switch {
+		case !variableName.MatchString(name):
+			return fmt.Errorf("%w: %q is not a variable's name", ErrInvalid, name)
+		case name == "PATH" || strings.HasPrefix(name, "HERMETIC_"):
+			return fmt.Errorf("%w: %s is hermetic's to set", ErrInvalid, name)
+		}
+	}
+
+	for index, name := range pass {
+		if slices.Contains(pass[:index], name) {
+			return fmt.Errorf("%w: pass-env names %s twice", ErrInvalid, name)
+		}
+	}
+
+	for name, value := range set {
+		if err := checkPlaceholders("env."+name, value, projectPlaceholder); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func checkTool(name string, entry tool) (Tool, error) {
+	table := "tools." + name
+
+	invalid := func(format string, args ...any) error {
+		return fmt.Errorf("%w: %s: %s", ErrInvalid, table, fmt.Sprintf(format, args...))
+	}
+
+	switch {
+	case !toolName.MatchString(name):
+		return Tool{}, fmt.Errorf("%w: %q is not a tool's name", ErrInvalid, name)
+	case !strings.HasPrefix(entry.Source, "https://"):
+		return Tool{}, invalid("source = %q is not an https URL", entry.Source)
+	case !version.MatchString(entry.Version):
+		return Tool{}, invalid("version = %q is not a version", entry.Version)
+	case entry.Unpack == "":
+		return Tool{}, invalid("unpack is required")
+	case len(entry.Provides) == 0:
+		return Tool{}, invalid("provides names nothing to run")
+	}
+
+	err := errors.Join(
+		checkPlaceholders(table+".source", entry.Source, assetPlaceholders()...),
+		checkProvides(table, entry.Provides),
+		checkNames(table+".names.os", "os", entry.Names.OS),
+		checkNames(table+".names.arch", "arch", entry.Names.Arch),
+		checkOptOuts(table, entry.OptOut),
+	)
+	if err != nil {
+		return Tool{}, err
+	}
+
+	return Tool{
+		Source: entry.Source, Version: entry.Version, Unpack: entry.Unpack, Provides: entry.Provides,
+		OS: entry.Names.OS, Arch: entry.Names.Arch, OptOut: entry.OptOut,
+	}, nil
+}
+
+// checkProvides checks the names a tool is run by and where each is.
+func checkProvides(table string, provides map[string]string) error {
+	for name, target := range provides {
+		switch {
+		case !providedName.MatchString(name):
+			return fmt.Errorf("%w: %s.provides: %q is not a command's name", ErrInvalid, table, name)
+		case target == "" || strings.Contains(target, `\`) || path.IsAbs(target) || path.Clean(target) != target ||
+			target == ".." || strings.HasPrefix(target, "../"):
+			return fmt.Errorf(
+				"%w: %s.provides.%s = %q is not a path inside the package",
+				ErrInvalid,
+				table,
+				name,
+				target,
+			)
+		}
+
+		if err := checkPlaceholders(table+".provides."+name, target, assetPlaceholders()...); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// checkNames checks the publisher's names for operating systems (kind "os") or
+// architectures (kind "arch").
+func checkNames(table, kind string, renamed map[string]string) error {
+	for ours, theirs := range renamed {
+		switch {
+		case !known(kind, ours):
+			return fmt.Errorf("%w: %s: %q is not one of hermetic's names", ErrInvalid, table, ours)
+		case !publisherName.MatchString(theirs):
+			return fmt.Errorf("%w: %s.%s = %q cannot be part of a URL", ErrInvalid, table, ours, theirs)
+		}
+	}
+
+	return nil
+}
+
+// checkOptOuts checks the protections a tool gives up.
+func checkOptOuts(table string, optOuts map[string]string) error {
+	for protection, reason := range optOuts {
+		switch {
+		case protection != OptOutAuthenticity && protection != OptOutTLSPQ:
+			return fmt.Errorf("%w: %s.opt-out.%s is not a protection (%s, %s)",
+				ErrInvalid, table, protection, OptOutAuthenticity, OptOutTLSPQ)
+		case strings.TrimSpace(reason) == "":
+			return fmt.Errorf("%w: %s.opt-out.%s gives no reason", ErrInvalid, table, protection)
+		}
+	}
+
+	return nil
+}
+
+// Decision is the digest of what the tool's entry decides about which bytes the
+// project uses. A lock made for another decision is stale. The reason of an
+// opt-out is not part of it: rewording one changes nothing that was resolved.
+//
+// It is the digest of one line per field, sorted, each a name, a tab, the value
+// quoted as a Go string, and a newline.
+func (t Tool) Decision() digest.Digest {
+	lines := []string{
+		line("source", t.Source),
+		line("version", t.Version),
+		line("unpack", t.Unpack),
+	}
+
+	for name, where := range t.Provides {
+		lines = append(lines, line("provides."+name, where))
+	}
+
+	for ours, theirs := range t.OS {
+		lines = append(lines, line("names.os."+ours, theirs))
+	}
+
+	for ours, theirs := range t.Arch {
+		lines = append(lines, line("names.arch."+ours, theirs))
+	}
+
+	for protection := range t.OptOut {
+		lines = append(lines, line("opt-out."+protection, ""))
+	}
+
+	slices.Sort(lines)
+
+	return digest.Of([]byte(strings.Join(lines, "")))
+}
+
+// known reports whether name is hermetic's name for an operating system
+// (kind "os") or an architecture (kind "arch").
+func known(kind, name string) bool {
+	return slices.ContainsFunc(platform.All(), func(each platform.Platform) bool {
+		return (kind == "os" && each.OS() == name) || (kind == "arch" && each.Arch() == name)
+	})
+}
+
+func line(name, value string) string {
+	return name + "\t" + strconv.Quote(value) + "\n"
+}
