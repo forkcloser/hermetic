@@ -49,6 +49,10 @@ What is there, and holds:
   unpacked tree and the path of each name. Installing and running compute nothing.
 - A file is held to its digest and size; a tree to its digest. A store restored
   from elsewhere is checked against its names before use.
+- An entry of the store is on disk before the store records it, and an archive
+  unpacks within a size and a count of entries.
+- Of several processes that want one missing tool, one fetches it. What a killed
+  one leaves is removed the next time nobody is writing.
 - A stale or missing lock stops `install` and `exec`, naming the tool and the
   command that resolves it.
 - The environment of a command is built, not inherited: `exec --explain` lists each
@@ -68,8 +72,9 @@ What is not there:
   pattern, and `update`, `add` and the cooldown do not exist.
 - Only `tar.gz` and single-file assets unpack. No host requirements are recorded.
 - No includes, locations, policy, host configuration, mirrors or global manifest.
-- No locks in the store: two processes fetching one file both fetch it. Both end
-  with the same, correct entry.
+- Nothing is ever removed from the store but what a dead writer left: no pruning.
+- An entry restored from elsewhere is checked, then recorded as checked, without
+  being flushed to disk first.
 - Windows: everything builds for it; nothing here was run on it.
 
 ## Layout
