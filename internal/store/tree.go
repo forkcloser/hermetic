@@ -138,11 +138,11 @@ func build(source string, format Format, file, work string) (digest.Digest, erro
 
 	listing := render(entries)
 
-	if err := os.WriteFile(filepath.Join(work, listingName), listing, sealedFileMode); err != nil {
-		return digest.Digest{}, fmt.Errorf("write the listing: %w", err)
+	if err := writeListing(filepath.Join(work, listingName), listing); err != nil {
+		return digest.Digest{}, err
 	}
 
-	if err := chmodDirectories(content, sealedDirectoryMode); err != nil {
+	if err := sealDirectories(content); err != nil {
 		return digest.Digest{}, fmt.Errorf("make the tree read-only: %w", err)
 	}
 
@@ -151,7 +151,37 @@ func build(source string, format Format, file, work string) (digest.Digest, erro
 		return digest.Digest{}, fmt.Errorf("prepare the tree: %w", err)
 	}
 
+	// Last: it makes durable what the steps above handed over.
+	if err := settle(work); err != nil {
+		return digest.Digest{}, err
+	}
+
 	return digest.Of(listing), nil
+}
+
+// writeListing writes a tree's listing, read-only, and hands it over to the disk.
+func writeListing(path string, listing []byte) error {
+	// #nosec G304 -- a path of the store's own making.
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, sealedFileMode)
+	if err != nil {
+		return fmt.Errorf("write the listing: %w", err)
+	}
+
+	defer file.Close() //nolint:errcheck // closed and checked below on the path that succeeds.
+
+	if _, err := file.Write(listing); err != nil {
+		return fmt.Errorf("write the listing: %w", err)
+	}
+
+	if err := handOver(file); err != nil {
+		return fmt.Errorf("write the listing: %w", err)
+	}
+
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("write the listing: %w", err)
+	}
+
+	return nil
 }
 
 // verifyTree checks that the tree's entry at path is what name says: its listing
@@ -255,10 +285,33 @@ func scanFile(file, name string, listedExecutable bool) (entry, error) {
 	return entry{path: name, executable: executable, content: content}, nil
 }
 
-// chmodDirectories gives every directory under dir, dir included, a mode. It
-// works through a handle on dir, so that nothing it touches is outside dir,
-// whatever links the tree holds.
-func chmodDirectories(dir string, mode fs.FileMode) error {
+// sealDirectories makes every directory under dir, dir included, read-only, and
+// hands each over to the disk with the names it holds.
+func sealDirectories(dir string) error {
+	return eachDirectory(dir, func(under *os.Root, name string) error {
+		if err := under.Chmod(name, sealedDirectoryMode); err != nil {
+			return fmt.Errorf("seal %q: %w", name, err)
+		}
+
+		if !flushesDirectories {
+			return nil
+		}
+
+		directory, err := under.Open(name)
+		if err != nil {
+			return fmt.Errorf("flush %q: %w", name, err)
+		}
+
+		defer directory.Close() //nolint:errcheck // read only: nothing to lose at close.
+
+		return handOver(directory)
+	})
+}
+
+// eachDirectory calls visit for every directory under dir, dir included, each named
+// by its path under dir. It works through a handle on dir, so that nothing visit
+// touches is outside dir, whatever links the tree holds.
+func eachDirectory(dir string, visit func(under *os.Root, name string) error) error {
 	under, err := os.OpenRoot(dir)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", dir, err)
@@ -271,7 +324,7 @@ func chmodDirectories(dir string, mode fs.FileMode) error {
 			return err
 		}
 
-		return under.Chmod(name, mode)
+		return visit(under, name)
 	})
 	if err != nil {
 		return fmt.Errorf("change the directories of %s: %w", dir, err)
@@ -284,6 +337,8 @@ func chmodDirectories(dir string, mode fs.FileMode) error {
 // included. It has nothing to report: what it leaves is under the store's
 // temporary directory, and is nobody's entry.
 func discard(work string) {
-	_ = chmodDirectories(work, directoryMode)
+	_ = eachDirectory(work, func(under *os.Root, name string) error {
+		return under.Chmod(name, directoryMode)
+	})
 	_ = os.RemoveAll(work)
 }

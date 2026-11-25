@@ -212,6 +212,10 @@ func writeFile(into *os.Root, name string, content io.Reader, executable bool) (
 		return entry{}, fmt.Errorf("unpack %q: %w", name, err)
 	}
 
+	if err := handOver(file); err != nil {
+		return entry{}, fmt.Errorf("unpack %q: %w", name, err)
+	}
+
 	if err := file.Close(); err != nil {
 		return entry{}, fmt.Errorf("unpack %q: %w", name, err)
 	}
