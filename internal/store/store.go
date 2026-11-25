@@ -4,7 +4,9 @@
 // An entry is committed whole or not at all: it is written beside the store, checked,
 // and renamed into place, so a reader never sees a partial one and an interrupted
 // writer leaves none. An entry is read-only and never changes. Two writers of the
-// same entry both succeed, and the entry is the first's.
+// same entry both succeed, and the entry is the first's. It is on disk before the
+// store records that it holds it, so no power loss leaves a record of an entry
+// that is not whole.
 //
 // The store may be restored from a cache that another job wrote. So it records,
 // outside itself, which entries it checked here: an entry with no such record is
@@ -176,6 +178,11 @@ func (s *Store) commit(kind string, name digest.Digest, finished string) (string
 		if _, exists := os.Lstat(path); exists != nil {
 			return "", fmt.Errorf("commit %s to the store: %w", name, err)
 		}
+	}
+
+	// The entry is durable under its name before anything says it was checked.
+	if err := settle(filepath.Dir(path)); err != nil {
+		return "", err
 	}
 
 	if err := s.record(kind, name); err != nil {
