@@ -68,6 +68,13 @@ type written struct {
 // write stores content as the blob its digest names, once accept has seen what
 // was received. A failure leaves nothing in the store.
 func (s *Store) write(content io.Reader, accept func(written) error) (written, error) {
+	done, err := s.working()
+	if err != nil {
+		return written{}, err
+	}
+
+	defer done()
+
 	file, err := os.CreateTemp(s.temporary(), "blob-")
 	if err != nil {
 		return written{}, fmt.Errorf("store a blob: %w", err)

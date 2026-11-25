@@ -78,7 +78,8 @@ type Store struct {
 }
 
 // Open returns the store kept in dir, recording what it verified in verified,
-// which must not be inside dir. Both are created when missing.
+// which must not be inside dir. Both are created when missing. What a writer that
+// died left unfinished is removed.
 func Open(dir, verified string) (*Store, error) {
 	opened := &Store{dir: dir, verified: verified}
 
@@ -89,6 +90,10 @@ func Open(dir, verified string) (*Store, error) {
 		if err := os.MkdirAll(each, directoryMode); err != nil {
 			return nil, fmt.Errorf("create the store: %w", err)
 		}
+	}
+
+	if err := opened.sweep(); err != nil {
+		return nil, err
 	}
 
 	return opened, nil
