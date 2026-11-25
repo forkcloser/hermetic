@@ -30,6 +30,10 @@ func TestParse(t *testing.T) {
 	if want := strings.TrimPrefix(empty, "sha256:"); parsed.Hex() != want {
 		t.Errorf("Hex() = %q, want %q", parsed.Hex(), want)
 	}
+
+	if fromHex, err := digest.FromHex(parsed.Hex()); err != nil || fromHex != parsed {
+		t.Errorf("FromHex(Hex()) = %s, %v; want %s", fromHex, err, parsed)
+	}
 }
 
 func TestParseRefuses(t *testing.T) {
@@ -40,7 +44,8 @@ func TestParseRefuses(t *testing.T) {
 	for name, text := range map[string]string{
 		"nothing":              "",
 		"no algorithm":         hexDigits,
-		"another algorithm":    "sha512:" + hexDigits,
+		"another algorithm":    "sha512:" + hexDigits + hexDigits,
+		"a weak algorithm":     "md5:" + hexDigits[:32],
 		"uppercase algorithm":  "SHA256:" + hexDigits,
 		"uppercase digits":     "sha256:" + strings.ToUpper(hexDigits),
 		"too short":            "sha256:" + hexDigits[1:],
@@ -80,7 +85,7 @@ func TestZero(t *testing.T) {
 	}
 }
 
-func TestFromHash(t *testing.T) {
+func TestHash(t *testing.T) {
 	t.Parallel()
 
 	hashed := digest.NewHash()
@@ -91,8 +96,8 @@ func TestFromHash(t *testing.T) {
 		}
 	}
 
-	if got, want := digest.FromHash(hashed), digest.Of([]byte("split across writes")); got != want {
-		t.Errorf("FromHash = %s, want %s", got, want)
+	if got, want := hashed.Digest(), digest.Of([]byte("split across writes")); got != want {
+		t.Errorf("Digest() = %s, want %s", got, want)
 	}
 }
 

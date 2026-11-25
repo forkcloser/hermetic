@@ -216,7 +216,7 @@ func writeFile(into *os.Root, name string, content io.Reader, executable bool) (
 		return entry{}, fmt.Errorf("unpack %q: %w", name, err)
 	}
 
-	return entry{path: name, executable: executable, content: digest.FromHash(hashed)}, nil
+	return entry{path: name, executable: executable, content: hashed.Digest()}, nil
 }
 
 // writeLink writes a symbolic link at name, which must not exist yet. Its target is

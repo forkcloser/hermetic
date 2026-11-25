@@ -84,7 +84,7 @@ func (s *Store) write(content io.Reader, accept func(written) error) (written, e
 		return written{}, fmt.Errorf("store a blob: %w", err)
 	}
 
-	received := written{name: digest.FromHash(hashed), size: size}
+	received := written{name: hashed.Digest(), size: size}
 
 	if refused := accept(received); refused != nil {
 		return written{}, refused
@@ -134,5 +134,5 @@ func digestOfFile(path string) (digest.Digest, error) {
 		return digest.Digest{}, fmt.Errorf("hash %s: %w", path, err)
 	}
 
-	return digest.FromHash(hashed), nil
+	return hashed.Digest(), nil
 }
