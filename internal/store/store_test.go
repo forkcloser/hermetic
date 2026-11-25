@@ -261,6 +261,34 @@ func TestPutBlobFromSeveralWritersAtOnce(t *testing.T) {
 	}
 }
 
+func TestNoDigestNamesNoEntry(t *testing.T) {
+	t.Parallel()
+
+	held := open(t)
+
+	var none digest.Digest
+
+	if _, found, err := held.Blob(none); found || err != nil {
+		t.Errorf("the blob with no digest: held %v, %v", found, err)
+	}
+
+	if _, found, err := held.Tree(none); found || err != nil {
+		t.Errorf("the tree with no digest: held %v, %v", found, err)
+	}
+
+	if _, err := held.PutBlob(strings.NewReader("content"), none, 7); !errors.Is(err, store.ErrMismatch) {
+		t.Errorf("content stored under no digest: %v, want ErrMismatch", err)
+	}
+
+	if _, err := held.Unpack(none, store.FormatTarGz, ""); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("no digest unpacked: %v, want fs.ErrNotExist", err)
+	}
+
+	if _, err := held.Executable(none, "tool"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("an executable of no tree: %v, want fs.ErrNotExist", err)
+	}
+}
+
 func TestOpenRemovesWhatADeadWriterLeft(t *testing.T) {
 	t.Parallel()
 

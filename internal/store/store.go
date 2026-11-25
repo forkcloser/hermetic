@@ -126,6 +126,11 @@ func (s *Store) mark(kind string, name digest.Digest) string {
 // name first when nothing records that this store did. check returns nil for an
 // entry that is what name says.
 func (s *Store) held(kind string, name digest.Digest, check func(path string) error) (string, bool, error) {
+	// No digest names no entry.
+	if name.IsZero() {
+		return "", false, nil
+	}
+
 	path := s.entry(kind, name)
 
 	if _, err := os.Lstat(path); err != nil {
