@@ -12,6 +12,8 @@ golangci:
             allow:
               # The fleet's TOML: strict decoding of the manifest and the lock.
               - github.com/forkcloser/go-toml
+              # The fleet's digest type, file locks and atomic write.
+              - github.com/mycophonic/primordium
       wrapcheck:
         ignore-package-globs:
           # This module's own packages: each error they return names its
