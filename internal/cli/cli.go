@@ -179,7 +179,7 @@ func (a App) open() (session, error) {
 		return session{}, err
 	}
 
-	held, err := store.Open(settings.Root.Store(), settings.Root.Verified())
+	held, err := store.Open(settings.Root.Store(), settings.Root.Verified(), store.Limits{})
 	if err != nil {
 		return session{}, err
 	}

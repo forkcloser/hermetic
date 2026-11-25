@@ -45,7 +45,7 @@ func newRig(t *testing.T) rig {
 	base := t.TempDir()
 	storetest.Writable(t, base)
 
-	held, err := store.Open(filepath.Join(base, "store"), filepath.Join(base, "verified"))
+	held, err := store.Open(filepath.Join(base, "store"), filepath.Join(base, "verified"), store.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
