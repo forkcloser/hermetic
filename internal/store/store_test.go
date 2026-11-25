@@ -35,12 +35,27 @@ func open(t *testing.T) rig {
 	return reopen(t, filepath.Join(base, "store"), filepath.Join(base, "verified"))
 }
 
+// openWithin opens a store that unpacks within limits.
+func openWithin(t *testing.T, limits store.Limits) rig {
+	t.Helper()
+
+	base := t.TempDir()
+	storetest.Writable(t, base)
+
+	opened, err := store.Open(filepath.Join(base, "store"), filepath.Join(base, "verified"), limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return rig{Store: opened, dir: filepath.Join(base, "store"), verified: filepath.Join(base, "verified")}
+}
+
 // reopen opens the store in dir with the records in verified: a fresh verified is
 // what a store restored from a cache looks like.
 func reopen(t *testing.T, dir, verified string) rig {
 	t.Helper()
 
-	opened, err := store.Open(dir, verified)
+	opened, err := store.Open(dir, verified, store.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -592,6 +607,75 @@ func TestUnpackRefuses(t *testing.T) {
 				t.Errorf("the refused archive left %v behind", left)
 			}
 		})
+	}
+}
+
+func TestUnpackHoldsAnArchiveToTheLimits(t *testing.T) {
+	t.Parallel()
+
+	archive := targz(t, tool()...)
+
+	uncompressed, err := gzip.NewReader(strings.NewReader(archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// What the archive decompresses to, and how many entries tool() has.
+	size, err := io.Copy(io.Discard, uncompressed)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	entries := len(tool())
+
+	for title, test := range map[string]struct {
+		limits store.Limits
+		want   error
+	}{
+		"exactly its size":      {store.Limits{TreeBytes: size}, nil},
+		"a byte under its size": {store.Limits{TreeBytes: size - 1}, store.ErrTooLarge},
+		"exactly its entries":   {store.Limits{TreeEntries: entries}, nil},
+		"an entry under":        {store.Limits{TreeEntries: entries - 1}, store.ErrTooLarge},
+		"the defaults":          {store.Limits{}, nil},
+	} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+
+			held := openWithin(t, test.limits)
+
+			name, err := held.Unpack(held.put(t, archive), store.FormatTarGz, "")
+			if !errors.Is(err, test.want) {
+				t.Fatalf("Unpack = %s, %v; want %v", name, err, test.want)
+			}
+
+			if _, found, heldErr := held.Tree(name); found != (test.want == nil) || heldErr != nil {
+				t.Errorf("the tree: held %v, %v", found, heldErr)
+			}
+
+			if left := held.leftovers(t); len(left) != 0 {
+				t.Errorf("unpacking left %v behind", left)
+			}
+		})
+	}
+}
+
+func TestUnpackRefusesAnArchiveThatUnpacksWithoutEnd(t *testing.T) {
+	t.Parallel()
+
+	// A megabyte of one byte is a kilobyte of archive.
+	bomb := targz(t, item{name: "tool", body: strings.Repeat("\x00", 1<<20)})
+	if len(bomb) > 1<<14 {
+		t.Fatalf("the archive is %d bytes: not the small one this test is about", len(bomb))
+	}
+
+	held := openWithin(t, store.Limits{TreeBytes: 1 << 16})
+
+	if name, err := held.Unpack(held.put(t, bomb), store.FormatTarGz, ""); !errors.Is(err, store.ErrTooLarge) {
+		t.Fatalf("Unpack = %s, %v; want ErrTooLarge", name, err)
+	}
+
+	if left := held.leftovers(t); len(left) != 0 {
+		t.Errorf("the refused archive left %v behind", left)
 	}
 }
 

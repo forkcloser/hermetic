@@ -33,10 +33,10 @@ func (f Format) Known() bool {
 
 // unpack writes what a blob holds under into, and returns the entries it wrote.
 // file names the one file of a [FormatNone] tree.
-func unpack(format Format, blob io.Reader, into *os.Root, file string) ([]entry, error) {
+func unpack(format Format, blob io.Reader, into *os.Root, file string, limits Limits) ([]entry, error) {
 	switch format {
 	case FormatTarGz:
-		return unpackTarGz(blob, into)
+		return unpackTarGz(blob, into, limits)
 	case FormatNone:
 		name, err := local(file)
 		if err != nil {
@@ -54,7 +54,7 @@ func unpack(format Format, blob io.Reader, into *os.Root, file string) ([]entry,
 	}
 }
 
-func unpackTarGz(blob io.Reader, into *os.Root) ([]entry, error) {
+func unpackTarGz(blob io.Reader, into *os.Root, limits Limits) ([]entry, error) {
 	uncompressed, err := gzip.NewReader(blob)
 	if err != nil {
 		return nil, fmt.Errorf("%w: not gzip: %w", ErrUnsupported, err)
@@ -62,17 +62,21 @@ func unpackTarGz(blob io.Reader, into *os.Root) ([]entry, error) {
 
 	var (
 		entries []entry
-		archive = tar.NewReader(uncompressed)
+		archive = tar.NewReader(bound(uncompressed, limits.TreeBytes))
 	)
 
-	for {
+	for seen := 1; ; seen++ {
 		header, err := archive.Next()
-		if errors.Is(err, io.EOF) {
-			return entries, nil
-		}
 
-		if err != nil {
+		switch {
+		case errors.Is(err, io.EOF):
+			return entries, nil
+		case errors.Is(err, ErrTooLarge):
+			return nil, err //nolint:wrapcheck // the limit's own error, passed through the tar reader.
+		case err != nil:
 			return nil, fmt.Errorf("%w: not tar: %w", ErrUnsupported, err)
+		case seen > limits.TreeEntries:
+			return nil, fmt.Errorf("%w: it holds more than %d entries", ErrTooLarge, limits.TreeEntries)
 		}
 
 		written, err := unpackTarEntry(header, archive, into)
