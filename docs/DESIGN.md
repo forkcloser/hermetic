@@ -64,15 +64,17 @@ Three kinds of file, three writers, no overlap:
   verifier's whole dependency tree on every call. `hermetic-launch` links the
   standard library only; a test asserts its dependency list. When it cannot answer
   from the index, it runs `hermetic` and lets it decide.
-- **D4. hermetic owns its store.** The store needs verified-only reads, one lock per
-  digest with a readable holder, read-only entries, unpacked trees with a canonical
-  digest, holds, and pruning by what manifests pin. primordium's cache differs on
-  each point: it lets readers stream an entry still being written, writes entries
-  private to the user, evicts the oldest to stay under a size quota, and its shared
-  constructors place it under the user's cache directory. A component that would
-  need all of its properties changed is a different component. The store is an internal package built on
-  primordium's file locks and atomic writes and on `xos`; it can move to primordium
-  once a second consumer wants it.
+- **D4. hermetic owns its store, on primordium's parts.** The store commits finished,
+  checked, read-only entries, and trees as well as files. primordium's cache is a
+  different component: it needs the digest before the first byte, where `lock`
+  downloads content whose digest it does not know yet; its usual read hands out a
+  download still in progress, before it is checked; it trusts an entry by its
+  name, where a restored store is checked (D5); its entries are safe only while a
+  live process holds a lock on them, where hermetic replaces itself with the
+  tool; and it has no unpacked trees. What the two share is underneath, and the
+  store takes it from primordium: the digest type and the file locks. The store
+  is an internal package; its blob half is the part a cache could later be built
+  on.
 - **D5. Everything a cached store could change is pinned in the lock.** The lock
   records the digest of the unpacked tree, not only of the archive, and the store
   keeps its "verified here" marks outside what a CI cache restores. A restored entry
@@ -398,9 +400,9 @@ an approved name excepted (R7).
 | Need | From | To add, and where |
 |---|---|---|
 | TOML | `forkcloser/go-toml` | nothing |
-| Files | `forkcloser/xos`; primordium `filesystem` (atomic write, `flock`, `dirs`) | parent-directory sync in the atomic write (primordium) |
+| Files | primordium `filesystem` (atomic write, `flock`); the standard library's `os.Root` inside a tree | in primordium: a parent-directory flush in the atomic write; a lock on a file the caller names, the same on every platform |
 | Archives | the standard library for tar, gzip, bzip2 and zip; `forkcloser/compress` for xz and zstd | nothing: the store writes every entry itself, through a handle on the tree |
-| Digests | primordium `digest` | nothing; the tree digest is the store's |
+| Digests | primordium `digest`, held to SHA-256 by `internal/digest` | nothing; the tree digest is the store's |
 | HTTP | the standard library | nothing |
 | OpenPGP | limen's verifier | move to a shared module; detached binary signatures |
 | sigstore | `sigstore-go` | nothing |
