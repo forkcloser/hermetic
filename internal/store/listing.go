@@ -89,7 +89,7 @@ func parseLine(line string) (entry, error) {
 
 		return entry{path: path, link: true, target: target}, nil
 	case len(fields) == 4 && fields[0] == fileKind:
-		content, contentErr := digest.Parse(digest.Digest{}.Algorithm() + ":" + fields[2])
+		content, contentErr := digest.FromHex(fields[2])
 		path, pathErr := strconv.Unquote(fields[3])
 
 		if contentErr != nil || pathErr != nil || (fields[1] != executableFlag && fields[1] != plainFlag) {
