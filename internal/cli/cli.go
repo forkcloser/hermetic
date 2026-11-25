@@ -15,9 +15,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"runtime"
 	"runtime/debug"
+
+	"github.com/mycophonic/primordium/filesystem"
 
 	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/lockfile"
@@ -235,32 +236,7 @@ func previousLock(of project.Project) lockfile.Lock {
 // replace writes a file whole: a reader sees the old content or the new, never a
 // part of either.
 func replace(path string, content []byte) error {
-	file, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-")
-	if err != nil {
-		return fmt.Errorf("write %s: %w", path, err)
-	}
-
-	// Gone once renamed; this removes what a failure leaves.
-	defer os.Remove(file.Name()) //nolint:errcheck // a file that was renamed is no longer there to remove.
-
-	_, err = file.Write(content)
-	if err == nil {
-		err = file.Chmod(lockMode)
-	}
-
-	if err == nil {
-		err = file.Sync()
-	}
-
-	if closed := file.Close(); err == nil {
-		err = closed
-	}
-
-	if err == nil {
-		err = os.Rename(file.Name(), path)
-	}
-
-	if err != nil {
+	if err := filesystem.WriteFile(path, content, lockMode); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 
