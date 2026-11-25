@@ -53,6 +53,9 @@ var (
 	// ErrUnsafe is the error for an archive entry that would land outside its
 	// tree, or reach outside it.
 	ErrUnsafe = errors.New("unsafe archive entry")
+	// ErrTooLarge is the error for an archive that unpacks to more than the
+	// store's [Limits] allow.
+	ErrTooLarge = errors.New("archive too large")
 )
 
 const (
@@ -75,13 +78,14 @@ const (
 type Store struct {
 	dir      string
 	verified string
+	limits   Limits
 }
 
 // Open returns the store kept in dir, recording what it verified in verified,
-// which must not be inside dir. Both are created when missing. What a writer that
-// died left unfinished is removed.
-func Open(dir, verified string) (*Store, error) {
-	opened := &Store{dir: dir, verified: verified}
+// which must not be inside dir, and unpacking within limits. Both directories are
+// created when missing. What a writer that died left unfinished is removed.
+func Open(dir, verified string, limits Limits) (*Store, error) {
+	opened := &Store{dir: dir, verified: verified, limits: limits.orDefaults()}
 
 	for _, each := range []string{
 		opened.kind(blobs), opened.kind(trees), opened.temporary(),

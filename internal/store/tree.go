@@ -66,7 +66,7 @@ func (s *Store) Executable(name digest.Digest, file string) (string, error) {
 // Unpack makes a tree of a blob the store holds, and returns the tree's digest: the
 // same blob and format always give the same one. file names the one file of a
 // [FormatNone] tree, and is ignored otherwise. An archive that cannot be a tree is
-// [ErrUnsupported] or [ErrUnsafe], and leaves nothing in the store.
+// [ErrUnsupported], [ErrUnsafe] or [ErrTooLarge], and leaves nothing in the store.
 func (s *Store) Unpack(blob digest.Digest, format Format, file string) (digest.Digest, error) {
 	source, held, err := s.Blob(blob)
 	if err != nil {
@@ -92,7 +92,7 @@ func (s *Store) Unpack(blob digest.Digest, format Format, file string) (digest.D
 	// Gone once committed; this removes what a failure leaves.
 	defer discard(work)
 
-	name, err := build(source, format, file, work)
+	name, err := build(source, format, file, work, s.limits)
 	if err != nil {
 		return digest.Digest{}, fmt.Errorf("unpack %s: %w", blob, err)
 	}
@@ -113,7 +113,7 @@ func (s *Store) Unpack(blob digest.Digest, format Format, file string) (digest.D
 
 // build unpacks the blob at source into work, as a tree's entry ready to be
 // committed, and returns the tree's digest.
-func build(source string, format Format, file, work string) (digest.Digest, error) {
+func build(source string, format Format, file, work string, limits Limits) (digest.Digest, error) {
 	content := filepath.Join(work, contentName)
 
 	if err := os.Mkdir(content, directoryMode); err != nil {
@@ -134,7 +134,7 @@ func build(source string, format Format, file, work string) (digest.Digest, erro
 
 	defer into.Close() //nolint:errcheck // a directory handle: nothing to lose at close.
 
-	entries, err := unpack(format, blob, into, file)
+	entries, err := unpack(format, blob, into, file, limits)
 	if err != nil {
 		return digest.Digest{}, err
 	}
