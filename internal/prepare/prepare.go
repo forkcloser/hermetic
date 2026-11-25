@@ -106,6 +106,18 @@ func (p Preparer) hold(
 		return err
 	}
 
+	// Another process may be making this very tree: wait for it, then look again.
+	release, refused := p.Store.Reserve(asset.Tree)
+	if refused != nil {
+		return refused
+	}
+
+	defer release()
+
+	if _, held, err := p.Store.Tree(asset.Tree); err != nil || held {
+		return err
+	}
+
 	if _, held, err := p.Store.Blob(asset.Digest); err != nil {
 		return err
 	} else if !held {

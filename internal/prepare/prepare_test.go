@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/forkcloser/hermetic/internal/digest"
@@ -150,6 +151,38 @@ func TestTools(t *testing.T) {
 	}
 
 	// Once for the lock, once for the preparer's own store, and never again.
+	for _, path := range []string{fmtAsset, queryAsset} {
+		if got := rigged.publisher.Requests(path); got != 2 {
+			t.Errorf("%s was fetched %d times, want 2", path, got)
+		}
+	}
+}
+
+func TestToolsPreparedAtOnceFetchEachFileOnce(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+
+	var callers sync.WaitGroup
+
+	failures := make(chan error, 6)
+
+	for range cap(failures) {
+		callers.Go(func() {
+			if _, err := rigged.preparer.Tools(t.Context(), rigged.project, rigged.lock, rigged.linux); err != nil {
+				failures <- err
+			}
+		})
+	}
+
+	callers.Wait()
+	close(failures)
+
+	for err := range failures {
+		t.Error(err)
+	}
+
+	// Once for the lock, and once for all the callers together.
 	for _, path := range []string{fmtAsset, queryAsset} {
 		if got := rigged.publisher.Requests(path); got != 2 {
 			t.Errorf("%s was fetched %d times, want 2", path, got)

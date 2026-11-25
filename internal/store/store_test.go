@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -257,6 +258,119 @@ func TestPutBlobFromSeveralWritersAtOnce(t *testing.T) {
 
 	if left := held.leftovers(t); len(left) != 0 {
 		t.Errorf("the writers left %v behind", left)
+	}
+}
+
+func TestOpenRemovesWhatADeadWriterLeft(t *testing.T) {
+	t.Parallel()
+
+	held := open(t)
+	kept := held.put(t, "committed before the writer died")
+
+	// A blob and a tree as writers leave them when they are killed.
+	tree := filepath.Join(held.dir, "tmp", "tree-left", "tree", "bin")
+
+	if err := errors.Join(
+		os.WriteFile(filepath.Join(held.dir, "tmp", "blob-left"), []byte("half a file"), 0o444),
+		os.MkdirAll(tree, 0o755),
+		os.WriteFile(filepath.Join(tree, "tool"), []byte("half a tree"), 0o555),
+		os.Chmod(tree, 0o555),
+		os.Chmod(filepath.Dir(tree), 0o555),
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened := reopen(t, held.dir, held.verified)
+
+	if left := reopened.leftovers(t); len(left) != 0 {
+		t.Errorf("opening the store left %v", left)
+	}
+
+	if _, found, err := reopened.Blob(kept); !found || err != nil {
+		t.Errorf("the committed blob: held %v, %v", found, err)
+	}
+}
+
+func TestOpenLeavesWhatALiveWriterHolds(t *testing.T) {
+	t.Parallel()
+
+	held := open(t)
+	content := "written while the store is opened again"
+	name := digest.Of([]byte(content))
+
+	source, feed := io.Pipe()
+	stored := make(chan error, 1)
+
+	go func() {
+		_, err := held.PutBlob(source, name, int64(len(content)))
+		stored <- err
+	}()
+
+	// A write to the pipe returns once the store has read it: the writer is then
+	// in the middle of its blob.
+	if _, err := feed.Write([]byte(content[:10])); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened := reopen(t, held.dir, held.verified)
+
+	if left := reopened.leftovers(t); len(left) != 1 {
+		t.Errorf("with a writer at work, the temporary directory holds %v, want its one file", left)
+	}
+
+	if _, err := feed.Write([]byte(content[10:])); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := errors.Join(feed.Close(), <-stored); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, found, err := reopened.Blob(name); !found || err != nil {
+		t.Errorf("the blob written across the opening: held %v, %v", found, err)
+	}
+}
+
+func TestReserve(t *testing.T) {
+	t.Parallel()
+
+	held := open(t)
+	wanted := digest.Of([]byte("an entry two callers want"))
+
+	release, err := held.Reserve(wanted)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Another entry is nobody's business.
+	other, err := held.Reserve(digest.Of([]byte("another entry")))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	other()
+
+	second := make(chan error, 1)
+
+	go func() {
+		again, err := reopen(t, held.dir, held.verified).Reserve(wanted)
+		if err == nil {
+			again()
+		}
+
+		second <- err
+	}()
+
+	select {
+	case err := <-second:
+		t.Fatalf("a second caller reserved an entry that was held: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	release()
+
+	if err := <-second; err != nil {
+		t.Errorf("the second caller, once the first released: %v", err)
 	}
 }
 
