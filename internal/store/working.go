@@ -64,7 +64,7 @@ func (s *Store) Reserve(name digest.Digest) (func(), error) {
 		return nil, err
 	}
 
-	path := filepath.Join(s.temporary(), "reserved-"+name.Hex())
+	path := filepath.Join(s.temporary(), "reserved-"+name.Algorithm()+"-"+name.Hex())
 
 	// #nosec G304 -- a path of the store's own making.
 	file, err := os.OpenFile(path, os.O_RDONLY|os.O_CREATE, writingFileMode)

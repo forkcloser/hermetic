@@ -30,10 +30,6 @@ func TestParse(t *testing.T) {
 	if want := strings.TrimPrefix(empty, "sha256:"); parsed.Hex() != want {
 		t.Errorf("Hex() = %q, want %q", parsed.Hex(), want)
 	}
-
-	if fromHex, err := digest.FromHex(parsed.Hex()); err != nil || fromHex != parsed {
-		t.Errorf("FromHex(Hex()) = %s, %v; want %s", fromHex, err, parsed)
-	}
 }
 
 func TestParseRefuses(t *testing.T) {

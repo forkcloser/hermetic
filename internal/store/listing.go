@@ -48,7 +48,7 @@ func render(entries []entry) []byte {
 			flag = executableFlag
 		}
 
-		fmt.Fprintf(&listing, "%s\t%s\t%s\t%s\n", fileKind, flag, each.content.Hex(), strconv.Quote(each.path))
+		fmt.Fprintf(&listing, "%s\t%s\t%s\t%s\n", fileKind, flag, each.content, strconv.Quote(each.path))
 	}
 
 	return listing.Bytes()
@@ -89,7 +89,7 @@ func parseLine(line string) (entry, error) {
 
 		return entry{path: path, link: true, target: target}, nil
 	case len(fields) == 4 && fields[0] == fileKind:
-		content, contentErr := digest.FromHex(fields[2])
+		content, contentErr := digest.Parse(fields[2])
 		path, pathErr := strconv.Unquote(fields[3])
 
 		if contentErr != nil || pathErr != nil || (fields[1] != executableFlag && fields[1] != plainFlag) {
