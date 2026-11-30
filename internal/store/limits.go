@@ -7,8 +7,8 @@ import (
 
 // What [Limits] holds an archive to when a field is zero.
 const (
-	DefaultTreeBytes   int64 = 16 << 30
-	DefaultTreeEntries       = 1 << 20
+	DefaultTreeBytes   int64 = 32 << 30
+	DefaultTreeEntries       = 1 << 21
 )
 
 // Limits bounds what unpacking one archive may cost: an archive is content from
