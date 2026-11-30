@@ -114,6 +114,16 @@ $HERMETIC_HOME/
   shared/                     {shared} (R12)
 ```
 
+`HERMETIC_HOME` names that one directory. Unset, the same tree is laid over the
+platform's directories, named by primordium's `filesystem/dirs`: `config.toml`,
+`policy.toml` and the global manifest in the configuration directory; `store/`,
+`bin/`, `libexec/` and `shared/` in the data directory; `verified/`, `trust/` and
+`projects/` in the state directory. The store is data and not cache: a cache may be
+emptied at any time, and an emptied store ends offline use (principle 10). A sealed
+environment carries `HERMETIC_HOME` when there is one, and otherwise the platform's
+own variables (`HOME`, the `XDG_*_HOME` ones, `%AppData%`, `%LocalAppData%`), so a
+command that calls hermetic finds the same root.
+
 - **D7b. A project has two keys, both hashes of a physical absolute path.**
   `<repository>` is the repository's git common directory: the `.git` of the clone,
   which every worktree of it reaches through its own `.git` file. The approval and

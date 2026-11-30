@@ -173,6 +173,24 @@ func TestWindowsWithoutASystemDirectory(t *testing.T) {
 	}
 }
 
+func TestARootThatIsNotOneDirectoryIsFoundByThePlatformsVariables(t *testing.T) {
+	t.Parallel()
+
+	unnamed := rules()
+	unnamed.Home = ""
+
+	caller := []string{"HOME=/home/me", "XDG_STATE_HOME=/state", "HERMETIC_HOME=/caller/root"}
+	sealed := seal.Environment(unnamed, caller, "linux")
+
+	if got, found := find(sealed, "HERMETIC_HOME"); found {
+		t.Errorf("HERMETIC_HOME = %q, want it absent", got.Value)
+	}
+
+	if got, _ := find(sealed, "XDG_STATE_HOME"); got.Value != "/state" || got.Layer != seal.LayerOS {
+		t.Errorf("XDG_STATE_HOME = %+v, want /state from the os layer", got)
+	}
+}
+
 func TestStrings(t *testing.T) {
 	t.Parallel()
 
