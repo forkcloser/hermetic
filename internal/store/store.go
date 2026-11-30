@@ -20,8 +20,8 @@
 // line per regular file and per symbolic link, sorted by path as bytes, each ended
 // by a newline, its fields separated by tabs.
 //
-//	f	x	<64 hex digits>	"bin/tool"
-//	f	-	<64 hex digits>	"share/doc/README"
+//	f	x	sha256:<64 hex digits>	"bin/tool"
+//	f	-	sha256:<64 hex digits>	"share/doc/README"
 //	l	"../bin/tool"	"libexec/tool"
 //
 // A file's line holds "x" when any of its executable bits is set and "-" otherwise,
@@ -123,7 +123,7 @@ func (s *Store) entry(kind string, name digest.Digest) string {
 
 // mark is the record that this store checked an entry itself.
 func (s *Store) mark(kind string, name digest.Digest) string {
-	return filepath.Join(s.verified, kind, name.Hex())
+	return filepath.Join(s.verified, kind, name.Algorithm(), name.Hex())
 }
 
 // held reports whether the store holds a committed entry, checking it against its
@@ -163,7 +163,14 @@ func (s *Store) held(kind string, name digest.Digest, check func(path string) er
 // record marks an entry as checked by this store. A mark already there is
 // another writer's, and says the same.
 func (s *Store) record(kind string, name digest.Digest) error {
-	mark, err := os.OpenFile(s.mark(kind, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, sealedFileMode)
+	path := s.mark(kind, name)
+
+	if err := os.MkdirAll(filepath.Dir(path), directoryMode); err != nil {
+		return fmt.Errorf("record %s as verified: %w", name, err)
+	}
+
+	// #nosec G304 -- a path of the store's own making.
+	mark, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, sealedFileMode)
 	if errors.Is(err, fs.ErrExist) {
 		return nil
 	}

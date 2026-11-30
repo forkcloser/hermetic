@@ -21,7 +21,9 @@ import (
 // accepts.
 var ErrMalformed = errors.New("malformed digest")
 
-// The one algorithm: what hermetic computes, and all it accepts.
+// The one algorithm: what hermetic computes, and all it accepts. Whatever writes a
+// digest writes this name with it; a place that kept the digits alone would read
+// another algorithm's entries as this one's the day this changes.
 const algorithm = primordium.SHA256
 
 // Digest is a SHA-256. The zero value is no digest: [Digest.IsZero] is true and
@@ -42,12 +44,6 @@ func Parse(text string) (Digest, error) {
 	}
 
 	return Digest{value: parsed}, nil
-}
-
-// FromHex reads a digest written as its hexadecimal digits alone, as [Digest.Hex]
-// gives them.
-func FromHex(digits string) (Digest, error) {
-	return Parse(string(algorithm) + ":" + digits)
 }
 
 // Of is the digest of content.

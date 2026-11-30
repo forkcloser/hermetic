@@ -308,6 +308,11 @@ an approved name excepted (R7).
   written beside the tree as a listing; checking a tree re-hashes the files against
   the listing and the listing against the digest. Paths are confined to the tree;
   an entry that escapes it, or a link that points outside it, fails the unpack.
+- **D16b. One algorithm, SHA-256, named wherever a digest is written.** Blobs, trees
+  and the files of a tree use the same one, set in one place (`internal/digest`).
+  The lock, a store path, a verified mark and a listing line each carry the
+  algorithm's name, so another algorithm is a change of that one constant and
+  makes new entries beside the old ones, never an old entry read as a new one.
 - A `Put` writes to a private temporary file, checks digest and size, then renames
   into place. Readers only ever see committed entries. Entries and trees are made
   read-only.
