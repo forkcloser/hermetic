@@ -58,7 +58,7 @@ What is there, and holds:
 - A stale or missing lock stops `install` and `exec`, naming the tool and the
   command that resolves it.
 - The environment of a command is built, not inherited: `exec --explain` lists each
-  variable and the layer that let it in.
+  variable and the layer that let it in, without the values taken from the caller.
 - Every connection is TLS 1.3 with the post-quantum hybrid key exchange; a tool
   gives the hybrid up by name, and TLS 1.3 never.
 - An unknown `HERMETIC_` variable, an unknown manifest key, an archive entry that
