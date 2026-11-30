@@ -41,7 +41,9 @@ opt-out.authenticity = "this build verifies no evidence"
 opt-out.tls-pq = "github.com refuses the hybrid key exchange"
 ```
 
-`HERMETIC_HOME` names the root and has no default yet.
+`HERMETIC_HOME` names one directory for everything hermetic keeps. Unset, hermetic
+uses the operating system's own places for an application's configuration and
+data.
 
 What is there, and holds:
 
@@ -75,6 +77,8 @@ What is not there:
 - Nothing is ever removed from the store but what a dead writer left: no pruning.
 - An entry restored from elsewhere is checked, then recorded as checked, without
   being flushed to disk first.
+- On Linux, what hermetic records (what it verified and prepared) is in the data
+  directory and not under `XDG_STATE_HOME`: primordium names no state directory yet.
 - Windows: everything builds for it; nothing here was run on it.
 
 ## Layout

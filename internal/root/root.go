@@ -1,8 +1,13 @@
-// Package root reads hermetic's own variables and names every path under the one
-// directory hermetic reads and writes for a principal.
+// Package root reads hermetic's own variables and names every path hermetic reads
+// and writes for a principal.
 //
-// Nothing else in hermetic reads a HERMETIC_ variable or builds a path under the
-// root: a second principal is one variable, and a sandbox is one rule.
+// A principal that names a root has everything under that one directory: a
+// second principal is one variable, and a sandbox is one rule. One that names
+// none has it where its operating system puts an application's configuration,
+// data and state.
+//
+// Nothing else in hermetic reads a HERMETIC_ variable or builds one of these
+// paths.
 package root
 
 import (
@@ -39,7 +44,8 @@ var (
 
 // Settings is what the environment says to hermetic.
 type Settings struct {
-	// Root is the directory named by [HomeVariable].
+	// Root is the directory named by [HomeVariable], or the platform's
+	// locations when it is not set.
 	Root Root
 	// Project is the directory named by [ProjectVariable], or empty.
 	Project string
@@ -47,13 +53,28 @@ type Settings struct {
 	Offline bool
 }
 
+// Locations is the directories a root is made of when no single one is named.
+type Locations struct {
+	// Config holds what the principal wrote: host configuration, policy, the
+	// global manifest.
+	Config string
+	// Data holds what hermetic installed: the store, the links.
+	Data string
+	// State holds what hermetic recorded on this machine: what it verified, what
+	// was allowed, what it prepared for each project.
+	State string
+}
+
 // Read takes hermetic's settings from an environment, in the form of
-// [os.Environ]. It fails on a HERMETIC_ variable it does not know, on a value it
-// cannot use, and when the root is not named.
-func Read(environ []string) (Settings, error) {
+// [os.Environ]. It fails on a HERMETIC_ variable it does not know and on a value
+// it cannot use. platform is asked for the root's locations only when the
+// environment names no root, which is an error when platform is nil; [Platform]
+// is the one of this process.
+func Read(environ []string, platform func() (Locations, error)) (Settings, error) {
 	var (
 		settings Settings
 		home     string
+		named    bool
 	)
 
 	for _, entry := range environ {
@@ -64,7 +85,7 @@ func Read(environ []string) (Settings, error) {
 
 		switch name {
 		case HomeVariable:
-			home = value
+			home, named = value, true
 		case ProjectVariable:
 			if !filepath.IsAbs(value) {
 				return Settings{}, fmt.Errorf("%w: %s=%q is not an absolute path", ErrValue, name, value)
@@ -84,6 +105,17 @@ func Read(environ []string) (Settings, error) {
 		}
 	}
 
+	if !named {
+		found, err := under(platform)
+		if err != nil {
+			return Settings{}, err
+		}
+
+		settings.Root = found
+
+		return settings, nil
+	}
+
 	if !filepath.IsAbs(home) {
 		return Settings{}, fmt.Errorf(
 			"%w: %s=%q is not an absolute path; it names hermetic's root",
@@ -93,9 +125,38 @@ func Read(environ []string) (Settings, error) {
 		)
 	}
 
-	settings.Root = Root{dir: filepath.Clean(home)}
+	home = filepath.Clean(home)
+	settings.Root = Root{home: home, config: home, data: home, state: home}
 
 	return settings, nil
+}
+
+// under is the root at the locations platform gives.
+func under(platform func() (Locations, error)) (Root, error) {
+	if platform == nil {
+		return Root{}, fmt.Errorf("%w: %s is not set; it names hermetic's root", ErrValue, HomeVariable)
+	}
+
+	found, err := platform()
+	if err != nil {
+		return Root{}, fmt.Errorf("%s is not set, and this system gives no place for hermetic: %w", HomeVariable, err)
+	}
+
+	for _, dir := range []string{found.Config, found.Data, found.State} {
+		if !filepath.IsAbs(dir) {
+			return Root{}, fmt.Errorf(
+				"%w: %q, a place this system gives hermetic, is not an absolute path",
+				ErrValue,
+				dir,
+			)
+		}
+	}
+
+	return Root{
+		config: filepath.Clean(found.Config),
+		data:   filepath.Clean(found.Data),
+		state:  filepath.Clean(found.State),
+	}, nil
 }
 
 func known() string {
@@ -105,35 +166,44 @@ func known() string {
 	return strings.Join(names, ", ")
 }
 
-// Root is the directory holding everything hermetic reads or writes for one
-// principal. The zero value is no root; [Read] makes one.
+// Root is everything hermetic reads or writes for one principal. The zero value is
+// no root; [Read] makes one.
 type Root struct {
-	dir string
+	// home is the one directory, when one was named.
+	home                string
+	config, data, state string
 }
 
-// Dir is the root itself.
-func (r Root) Dir() string {
-	return r.dir
+// Home is the one directory that holds the whole root, and whether there is one:
+// there is none when the root is at the platform's locations.
+func (r Root) Home() (string, bool) {
+	return r.home, r.home != ""
+}
+
+// Config is where the principal's own files are: host configuration, policy, the
+// global manifest.
+func (r Root) Config() string {
+	return r.config
 }
 
 // Store is where packages are kept, by digest. It is the part of the root a CI
 // cache may hold.
 func (r Root) Store() string {
-	return filepath.Join(r.dir, "store")
+	return filepath.Join(r.data, "store")
 }
 
 // Verified is where the store records which of its entries this root checked
 // itself. It is outside [Root.Store] so that restoring a cached store brings no
 // such record with it.
 func (r Root) Verified() string {
-	return filepath.Join(r.dir, "verified")
+	return filepath.Join(r.state, "verified")
 }
 
 // Checkout is the directory holding what hermetic prepared for one working tree:
 // repository is the directory its approval is bound to, checkout the project
 // directory. Both are named by a digest of their path, which no project chooses.
 func (r Root) Checkout(repository, checkout string) string {
-	return filepath.Join(r.dir, "projects", key(repository), "checkouts", key(checkout))
+	return filepath.Join(r.state, "projects", key(repository), "checkouts", key(checkout))
 }
 
 func key(path string) string {

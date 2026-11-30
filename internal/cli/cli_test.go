@@ -257,6 +257,56 @@ func TestExplain(t *testing.T) {
 	}
 }
 
+func TestWithNoRootNamedTheRootIsWhereThePlatformSays(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	places := root.Locations{
+		Config: filepath.Join(rigged.home, "config"),
+		Data:   filepath.Join(rigged.home, "data"),
+		State:  filepath.Join(rigged.home, "state"),
+	}
+
+	run := func(args ...string) outcome {
+		var stdout, stderr bytes.Buffer
+
+		status := cli.App{
+			Args: args, Environ: []string{"HOME=" + rigged.home, "XDG_DATA_HOME=/somewhere"}, Dir: rigged.project,
+			Platform: func() (root.Locations, error) { return places, nil },
+			Stdout:   &stdout, Stderr: &stderr, Roots: rigged.publisher.Roots,
+		}.Run(t.Context())
+
+		return outcome{status, stdout.String(), stderr.String()}
+	}
+
+	if locked := run("lock"); locked.status != 0 {
+		t.Fatalf("lock: %+v", locked)
+	}
+
+	explained := run("exec", "--explain")
+	if explained.status != 0 {
+		t.Fatalf("exec --explain: %+v", explained)
+	}
+
+	// The command finds the root as its caller did: no one directory to hand it,
+	// the platform's own variable instead.
+	if strings.Contains(explained.stdout, root.HomeVariable+"=") ||
+		!strings.Contains(explained.stdout, "XDG_DATA_HOME=/somewhere\tos\n") ||
+		!strings.Contains(explained.stdout, "PATH="+places.State+string(filepath.Separator)) {
+		t.Errorf("exec --explain:\n%s", explained.stdout)
+	}
+
+	for _, dir := range []string{filepath.Join(places.Data, "store"), filepath.Join(places.State, "verified")} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Errorf("nothing at %s: %v", dir, err)
+		}
+	}
+
+	if _, err := os.Stat(places.Config); err == nil {
+		t.Errorf("%s was made, and nothing is kept there yet", places.Config)
+	}
+}
+
 func TestExec(t *testing.T) {
 	t.Parallel()
 
