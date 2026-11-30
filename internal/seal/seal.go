@@ -47,8 +47,9 @@ type Rules struct {
 	Pass []string
 	// Set is the variables the project sets, with their values.
 	Set map[string]string
-	// Home is hermetic's root, and Project the project's directory: a command
-	// that calls hermetic gets the same ones.
+	// Home is hermetic's root when it is one directory, and empty otherwise;
+	// Project is the project's directory. A command that calls hermetic gets
+	// the same ones.
 	Home, Project string
 	// Offline is whether hermetic runs offline, which such a command inherits.
 	Offline bool
@@ -75,7 +76,11 @@ func Environment(rules Rules, caller []string, goos string) []Variable {
 	}
 
 	sealed.put(pathVariable, path(rules.Tools, caller, goos), LayerHermetic)
-	sealed.put(homeVariable, rules.Home, LayerHermetic)
+
+	if rules.Home != "" {
+		sealed.put(homeVariable, rules.Home, LayerHermetic)
+	}
+
 	sealed.put(projectVariable, rules.Project, LayerHermetic)
 
 	if rules.Offline {
@@ -186,7 +191,12 @@ func osVariables(goos string) []string {
 		)
 	}
 
-	return append(common, "HOME", "USER", "LOGNAME")
+	// The XDG base directories are where a program's files are on this system,
+	// hermetic's own among them.
+	return append(common,
+		"HOME", "USER", "LOGNAME",
+		"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
+	)
 }
 
 // matches reports whether one of patterns names name.

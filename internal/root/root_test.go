@@ -9,6 +9,14 @@ import (
 	"github.com/forkcloser/hermetic/internal/root"
 )
 
+// nowhere is a platform that gives hermetic no place: a root that is named must
+// never ask it.
+func nowhere() (root.Locations, error) {
+	return root.Locations{}, errNowhere
+}
+
+var errNowhere = errors.New("asked for the platform's locations")
+
 func TestRead(t *testing.T) {
 	t.Parallel()
 
@@ -21,13 +29,13 @@ func TestRead(t *testing.T) {
 		root.HomeVariable + "=" + home + string(filepath.Separator),
 		root.ProjectVariable + "=" + project,
 		root.OfflineVariable + "=1",
-	})
+	}, nowhere)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if settings.Root.Dir() != home {
-		t.Errorf("root = %q, want %q", settings.Root.Dir(), home)
+	if named, one := settings.Root.Home(); named != home || !one || settings.Root.Config() != home {
+		t.Errorf("root = %q, %v, configuration in %q; want all of it in %q", named, one, settings.Root.Config(), home)
 	}
 
 	if settings.Project != project || !settings.Offline {
@@ -38,7 +46,7 @@ func TestRead(t *testing.T) {
 func TestReadDefaults(t *testing.T) {
 	t.Parallel()
 
-	settings, err := root.Read([]string{root.HomeVariable + "=" + t.TempDir(), root.OfflineVariable + "=0"})
+	settings, err := root.Read([]string{root.HomeVariable + "=" + t.TempDir(), root.OfflineVariable + "=0"}, nowhere)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +65,6 @@ func TestReadRefuses(t *testing.T) {
 		environ []string
 		want    error
 	}{
-		"no root":             {nil, root.ErrValue},
 		"an empty root":       {[]string{root.HomeVariable + "="}, root.ErrValue},
 		"a relative root":     {[]string{root.HomeVariable + "=relative/home"}, root.ErrValue},
 		"a relative project":  {[]string{home, root.ProjectVariable + "=project"}, root.ErrValue},
@@ -69,7 +76,7 @@ func TestReadRefuses(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			if _, err := root.Read(test.environ); !errors.Is(err, test.want) {
+			if _, err := root.Read(test.environ, nowhere); !errors.Is(err, test.want) {
 				t.Errorf("Read(%q) = %v, want %v", test.environ, err, test.want)
 			}
 		})
@@ -81,7 +88,7 @@ func TestPathsStayUnderTheRoot(t *testing.T) {
 
 	home := t.TempDir()
 
-	settings, err := root.Read([]string{root.HomeVariable + "=" + home})
+	settings, err := root.Read([]string{root.HomeVariable + "=" + home}, nowhere)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,5 +113,56 @@ func TestPathsStayUnderTheRoot(t *testing.T) {
 
 	if here == worktree || filepath.Dir(filepath.Dir(here)) == filepath.Dir(filepath.Dir(other)) {
 		t.Errorf("distinct checkouts or repositories share a directory:\n%s\n%s\n%s", here, worktree, other)
+	}
+}
+
+func TestAnUnnamedRootIsAtThePlatformsLocations(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	places := root.Locations{
+		Config: filepath.Join(base, "config") + string(filepath.Separator),
+		Data:   filepath.Join(base, "data"),
+		State:  filepath.Join(base, "state"),
+	}
+
+	settings, err := root.Read([]string{"PATH=/usr/bin"}, func() (root.Locations, error) { return places, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if named, one := settings.Root.Home(); one {
+		t.Errorf("the root has one directory, %q; want none", named)
+	}
+
+	for path, under := range map[string]string{
+		settings.Root.Config():             filepath.Join(base, "config"),
+		settings.Root.Store():              filepath.Join(base, "data"),
+		settings.Root.Verified():           filepath.Join(base, "state"),
+		settings.Root.Checkout("/r", "/r"): filepath.Join(base, "state"),
+	} {
+		if path != under && !strings.HasPrefix(path, under+string(filepath.Separator)) {
+			t.Errorf("%q is not under %q", path, under)
+		}
+	}
+}
+
+func TestAnUnnamedRootRefuses(t *testing.T) {
+	t.Parallel()
+
+	if _, err := root.Read(nil, nowhere); !errors.Is(err, errNowhere) {
+		t.Errorf("a platform with no place: Read = %v, want its error", err)
+	}
+
+	if _, err := root.Read(nil, nil); !errors.Is(err, root.ErrValue) {
+		t.Errorf("no platform at all: Read = %v, want ErrValue", err)
+	}
+
+	relative := func() (root.Locations, error) {
+		return root.Locations{Config: "/config", Data: "data", State: "/state"}, nil
+	}
+
+	if _, err := root.Read(nil, relative); !errors.Is(err, root.ErrValue) {
+		t.Errorf("a relative location: Read = %v, want ErrValue", err)
 	}
 }

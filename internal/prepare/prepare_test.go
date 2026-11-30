@@ -90,7 +90,7 @@ opt-out.authenticity = "not signed"
 	home := t.TempDir()
 	storetest.Writable(t, home)
 
-	settings, err := root.Read([]string{root.HomeVariable + "=" + home})
+	settings, err := root.Read([]string{root.HomeVariable + "=" + home}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

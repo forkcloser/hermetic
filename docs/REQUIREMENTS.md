@@ -317,9 +317,14 @@ already implies, asked before any typed name resolves to the project.
 
 ### Host and principal
 
-- **H1** Everything hermetic reads or writes lives under one root, `HERMETIC_HOME`:
-  global manifest, host configuration, policy, approvals, project state, shared
-  locations, store, links. Two principals on one machine set two roots.
+- **H1** Everything hermetic reads or writes belongs to one root: global manifest,
+  host configuration, policy, approvals, project state, shared locations, store,
+  links. `HERMETIC_HOME` names one directory that holds all of it; two principals
+  on one machine set two. With `HERMETIC_HOME` unset the root is where the
+  operating system puts an application's files, each kind in its place:
+  configuration, data and state under the XDG base directories on Linux,
+  `~/Library/Application Support` on macOS, `%AppData%` and `%LocalAppData%` on
+  Windows. `hermetic root` prints them.
 - **H2** hermetic is installed per machine, or by a CI step the workflow pins by
   digest. A project never chooses the binary that verifies it.
 - **H3** hermetic reads a forge with its own credential, one variable per forge host
@@ -502,9 +507,6 @@ Each needs a decision before the requirement it touches is built.
    runs both during the switch sets variables one of them refuses. Either the two
    binaries have different names and variable prefixes until the switch, or each
    tolerates the other's known variables.
-2. **The default root (H1).** One directory under the platform's per-user data
-   directory, or the platform's separate configuration, data and cache directories.
-   One directory is what "one root" says and what a sandbox can allow in one rule.
-3. **SBOM required for tools (V11).** Most third-party tools publish none, so most
+2. **SBOM required for tools (V11).** Most third-party tools publish none, so most
    entries carry `missing.sbom`. Kept as decided; listed because it shapes every
    manifest.

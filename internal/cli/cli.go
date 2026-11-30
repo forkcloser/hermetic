@@ -59,6 +59,8 @@ type App struct {
 	Args []string
 	// Environ is the caller's environment, in the form of [os.Environ].
 	Environ []string
+	// Platform gives the root's locations when Environ names no root.
+	Platform func() (root.Locations, error)
 	// Dir is the working directory.
 	Dir string
 	// Stdout receives what a command reports; Stderr, progress and errors.
@@ -77,7 +79,10 @@ func Main() int {
 		return ExitFailure
 	}
 
-	app := App{Args: os.Args[1:], Environ: os.Environ(), Dir: dir, Stdout: os.Stdout, Stderr: os.Stderr}
+	app := App{
+		Args: os.Args[1:], Environ: os.Environ(), Platform: root.Platform,
+		Dir: dir, Stdout: os.Stdout, Stderr: os.Stderr,
+	}
 
 	return app.Run(context.Background())
 }
@@ -170,7 +175,7 @@ type session struct {
 }
 
 func (a App) open() (session, error) {
-	settings, err := root.Read(a.Environ)
+	settings, err := root.Read(a.Environ, a.Platform)
 	if err != nil {
 		return session{}, err
 	}
@@ -297,11 +302,15 @@ func (a App) exec(ctx context.Context, arguments []string) error {
 		return err
 	}
 
+	// With no one directory to name, a command that calls hermetic finds the
+	// root as this process did: by the platform's own variables, which pass.
+	home, _ := opened.settings.Root.Home()
+
 	sealed := seal.Environment(seal.Rules{
 		Tools:   tools,
 		Pass:    opened.project.Manifest.PassEnv,
 		Set:     opened.project.Manifest.Environment(opened.project.Dir),
-		Home:    opened.settings.Root.Dir(),
+		Home:    home,
 		Project: opened.project.Dir,
 		Offline: opened.settings.Offline,
 	}, a.Environ, runtime.GOOS)
