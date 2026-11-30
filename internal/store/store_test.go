@@ -500,8 +500,8 @@ func TestATreesDigestIsItsListings(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	listing := "f\t-\t" + digest.Of([]byte("read me\n")).Hex() + "\t\"tool/README\"\n" +
-		"f\tx\t" + digest.Of([]byte("#!/bin/sh\necho tool\n")).Hex() + "\t\"tool/bin/tool\"\n" +
+	listing := "f\t-\t" + digest.Of([]byte("read me\n")).String() + "\t\"tool/README\"\n" +
+		"f\tx\t" + digest.Of([]byte("#!/bin/sh\necho tool\n")).String() + "\t\"tool/bin/tool\"\n" +
 		"l\t\"../bin/tool\"\t\"tool/libexec/tool\"\n"
 
 	if want := digest.Of([]byte(listing)); name != want {
@@ -790,7 +790,7 @@ func TestARestoredTreeIsCheckedBeforeUse(t *testing.T) {
 			rewrite(
 				t,
 				filepath.Join(filepath.Dir(tree), "listing"),
-				"f\t-\t"+digest.Of(nil).Hex()+"\t\"tool/README\"\n",
+				"f\t-\t"+digest.Of(nil).String()+"\t\"tool/README\"\n",
 				0o444,
 			)
 		},
