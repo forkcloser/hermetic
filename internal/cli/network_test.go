@@ -5,12 +5,14 @@ import (
 	"context"
 	"crypto/tls"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,10 +30,28 @@ const (
 
 	// rootDirVar names the binary's root.
 	rootDirVar = "HERMETIC_ROOT_DIR"
+
+	// coverDirVar names where a process built with -cover writes its data.
+	coverDirVar = "GOCOVERDIR"
 )
 
 func TestMain(m *testing.M) {
 	if os.Getenv(asBinary) == "1" {
+		// Every process built with -cover replaces covmeta.<hash> in its
+		// GOCOVERDIR at exit, the file there or not, and two children
+		// replacing it at once fail on Windows, on stderr. Each child writes
+		// into a directory of its own; asTheBinary collects the counters.
+		if shared := os.Getenv(coverDirVar); shared != "" {
+			own, err := os.MkdirTemp(shared, "")
+			if err != nil {
+				panic(err)
+			}
+
+			if err := os.Setenv(coverDirVar, own); err != nil {
+				panic(err)
+			}
+		}
+
 		cli.Main(binName, "")
 
 		return
@@ -46,32 +66,6 @@ func TestMain(m *testing.M) {
 			if err := os.Unsetenv(name); err != nil {
 				panic(err)
 			}
-		}
-	}
-	// Under coverage every child run as the binary writes the same meta-data
-	// file into GOCOVERDIR at exit, and two of them renaming onto it at once
-	// fail on Windows, on stderr. One child run alone first writes it; the
-	// rest find it there.
-	if testing.CoverMode() != "" {
-		scratch, err := os.MkdirTemp("", "")
-		if err != nil {
-			panic(err)
-		}
-
-		first := exec.CommandContext(context.Background(), os.Args[0], "--help")
-		first.Args[0] = binName
-		first.Dir = scratch
-		first.Env = append(os.Environ(), asBinary+"=1", rootDirVar+"="+scratch)
-
-		out, err := first.CombinedOutput()
-		_ = os.RemoveAll(scratch)
-
-		if err != nil {
-			panic(string(out) + err.Error())
-		}
-
-		if written, _ := filepath.Glob(filepath.Join(os.Getenv("GOCOVERDIR"), "covmeta.*")); len(written) == 0 {
-			panic("the first child wrote no coverage meta-data file in GOCOVERDIR")
 		}
 	}
 
@@ -122,7 +116,7 @@ func TestDownloadsRefuseTLS12(t *testing.T) {
 	write(t, filepath.Join(project, projectdir.Dir, projectdir.Policy),
 		"registries:\n  - name: local\n    type: local\n    path: registry.yaml\npackages:\n  - registry: local\n")
 
-	env := append(os.Environ(), asBinary+"=1", rootDirVar+"="+root)
+	env := asTheBinary(t, rootDirVar+"="+root)
 
 	allow := exec.CommandContext(
 		t.Context(),
@@ -183,6 +177,64 @@ func TestDownloadsRefuseTLS12(t *testing.T) {
 			strings.Join(seen, "\n"),
 		)
 	}
+}
+
+// asTheBinary is the environment that runs the test binary as the binary:
+// this process's, with extra after it. Under coverage, the children's
+// GOCOVERDIR is a directory of this test's, each child writing into its own
+// directory below it, and the counter files they leave are copied into this
+// process's GOCOVERDIR when the test ends, where the coverage report reads
+// them. A child run without it still writes its own directory, but below
+// the shared one, where the report never looks.
+func asTheBinary(t *testing.T, extra ...string) []string {
+	t.Helper()
+
+	env := append(slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		return strings.HasPrefix(entry, coverDirVar+"=")
+	}), asBinary+"=1")
+
+	shared := os.Getenv(coverDirVar)
+	if shared == "" {
+		return append(env, extra...)
+	}
+
+	staged := t.TempDir()
+
+	t.Cleanup(func() {
+		err := filepath.WalkDir(staged, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() || !strings.HasPrefix(entry.Name(), "covcounters.") {
+				return err
+			}
+
+			return copyNew(path, filepath.Join(shared, entry.Name()))
+		})
+		if err != nil {
+			t.Errorf("collect the children's coverage counters: %v", err)
+		}
+	})
+
+	return append(append(env, coverDirVar+"="+staged), extra...)
+}
+
+// copyNew copies the file at from to a new file at to.
+func copyNew(from, to string) error {
+	content, err := os.ReadFile(from)
+	if err != nil {
+		return err
+	}
+
+	file, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+
+	if _, err := file.Write(content); err != nil {
+		_ = file.Close()
+
+		return err
+	}
+
+	return file.Close()
 }
 
 // binaryNamed links the test binary under the binary's own name, which the

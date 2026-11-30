@@ -53,8 +53,8 @@ func TestDispatchPassesOverItsOwnLink(t *testing.T) {
 // one its link lives in: HERMETIC_ROOT_DIR names a root whose binary is another
 // file, so the link the dispatch came through is not that root's binary, and
 // the library's PATH fallback hands it back. The binary running is passed over
-// as the root's is, to the system's tool; before, the dispatch ran its own link
-// again, forever. The child is bounded, since the failure is a loop.
+// as the root's is, to the system's tool. The child is bounded, since the
+// failure is a loop.
 func TestDispatchPassesOverTheRunningBinary(t *testing.T) {
 	t.Parallel()
 
@@ -132,7 +132,7 @@ func TestWhichFromARootWithoutABinary(t *testing.T) {
 	}
 
 	path := strings.Join([]string{system, "/bin", "/usr/bin"}, string(os.PathListSeparator))
-	env := append(os.Environ(), asBinary+"=1", rootDirVar+"="+t.TempDir(), "PATH="+path)
+	env := asTheBinary(t, rootDirVar+"="+t.TempDir(), "PATH="+path)
 
 	run := exec.CommandContext(t.Context(), binaryNamed(t), "which", tool)
 	run.Dir, run.Env = t.TempDir(), env
@@ -254,7 +254,7 @@ func linkedRoot(t *testing.T) linkedRig {
 	// The PATH a shell has: the root's bin first, the decoys, then the system;
 	// sh for the script where the script needs it.
 	path := strings.Join(append(ahead, system, "/bin", "/usr/bin"), string(os.PathListSeparator))
-	env := append(os.Environ(), asBinary+"=1", rootDirVar+"="+string(root), "PATH="+path)
+	env := asTheBinary(t, rootDirVar+"="+string(root), "PATH="+path)
 
 	// Outside any project, as the scripts that met this ran: a project's policy
 	// would otherwise join the output with the gate's warning.
