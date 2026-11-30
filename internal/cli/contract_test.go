@@ -57,7 +57,7 @@ func TestEnvironmentAtTheBinary(t *testing.T) {
 	// filesystem, and a temporary directory may sit behind a symlink.
 	outside := canonical(t, t.TempDir())
 
-	base := append(os.Environ(), asBinary+"=1", rootDirVar+"="+root)
+	base := asTheBinary(t, rootDirVar+"="+root)
 
 	cases := []struct {
 		name   string
@@ -200,7 +200,7 @@ func TestPolicyRecordsAtTheBinary(t *testing.T) {
 	write(t, filepath.Join(project, projectdir.Dir, projectdir.Config), "packages: []\n")
 	write(t, policy, "registries:\n  - type: standard\n")
 
-	env := append(os.Environ(), asBinary+"=1", rootDirVar+"="+root)
+	env := asTheBinary(t, rootDirVar+"="+root)
 	record := filepath.Join(root, "store", "policies", strings.ReplaceAll(policy, ":", "_"))
 	denied := filepath.Join(root, "store", "policy-warnings", strings.ReplaceAll(policy, ":", "_"))
 	allow := "hermetic policy allow " + policy + "\n"
@@ -320,8 +320,8 @@ func TestDispatchedToolEnvironmentAtTheBinary(t *testing.T) {
 	link(t, root, "envdump")
 
 	path := strings.Join([]string{root.Bin(), system, "/bin", "/usr/bin"}, string(os.PathListSeparator))
-	env := append(os.Environ(),
-		asBinary+"=1", rootDirVar+"="+string(root), "PATH="+path,
+	env := asTheBinary(t,
+		rootDirVar+"="+string(root), "PATH="+path,
 		"AQUA_ROOT_DIR=/theirs", "AQUA_GLOBAL_CONFIG=/theirs.yaml", "AQUA_SOMETHING=x",
 		"COSIGN_PASSWORD=kept", "GITHUB_TOKEN=kept", "TUF_ROOT=/kept", "GH_TOKEN=kept",
 		"HERMETIC_GITHUB_TOKEN=ours",
