@@ -238,8 +238,8 @@ func TestExplain(t *testing.T) {
 	for _, want := range []string{
 		"MODE=plain\tproject (env)\n",
 		"WHERE=" + rigged.project + "\tproject (env)\n",
-		"TOKEN=secret\tproject (pass-env)\n",
-		"HOME=" + rigged.home + "\tos\n",
+		"TOKEN (value not shown)\tproject (pass-env)\n",
+		"HOME (value not shown)\tos\n",
 		"HERMETIC_HOME=" + rigged.home + "\thermetic\n",
 		"HERMETIC_PROJECT=" + rigged.project + "\thermetic\n",
 		"PATH=" + rigged.home + string(filepath.Separator),
@@ -250,7 +250,7 @@ func TestExplain(t *testing.T) {
 		}
 	}
 
-	for _, absent := range []string{"SECRET", "GOFLAGS", "/opt/elsewhere"} {
+	for _, absent := range []string{"SECRET", "secret", "GOFLAGS", "/opt/elsewhere"} {
 		if strings.Contains(explained.stdout, absent) {
 			t.Errorf("exec --explain lets %s through:\n%s", absent, explained.stdout)
 		}
@@ -291,7 +291,7 @@ func TestWithNoRootNamedTheRootIsWhereThePlatformSays(t *testing.T) {
 	// The command finds the root as its caller did: no one directory to hand it,
 	// the platform's own variable instead.
 	if strings.Contains(explained.stdout, root.HomeVariable+"=") ||
-		!strings.Contains(explained.stdout, "XDG_DATA_HOME=/somewhere\tos\n") ||
+		!strings.Contains(explained.stdout, "XDG_DATA_HOME (value not shown)\tos\n") ||
 		!strings.Contains(explained.stdout, "PATH="+places.State+string(filepath.Separator)) {
 		t.Errorf("exec --explain:\n%s", explained.stdout)
 	}
