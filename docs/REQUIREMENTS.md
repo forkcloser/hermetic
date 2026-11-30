@@ -257,7 +257,9 @@ already implies, asked before any typed name resolves to the project.
   process needs on its OS (built in); the host's pass-list from the host
   configuration, plus built-in profiles switched on by detection (GitHub Actions);
   the project's `pass-env` and `env`. Nothing else passes.
-- **R3** `exec --explain` lists each variable and the layer that let it in.
+- **R3** `exec --explain` lists each variable and the layer that let it in. It
+  shows the values the manifest and hermetic wrote; a value taken from the caller
+  (the OS layer, the pass-list, `pass-env`) may be a secret and is never printed.
   `hermetic env` exports the sealed environment for a shell or an editor.
 - **R4** Names resolve by directory, through links: the current directory's project,
   else the global manifest, else the next on `PATH`. From a shell, an editor, a

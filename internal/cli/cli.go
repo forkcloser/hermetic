@@ -317,6 +317,14 @@ func (a App) exec(ctx context.Context, arguments []string) error {
 
 	if explain {
 		for _, variable := range sealed {
+			// What the caller passes may be a secret, and this output is kept in
+			// logs.
+			if variable.Layer.FromCaller() {
+				fmt.Fprintf(a.Stdout, "%s (value not shown)\t%s\n", variable.Name, variable.Layer)
+
+				continue
+			}
+
 			fmt.Fprintf(a.Stdout, "%s=%s\t%s\n", variable.Name, variable.Value, variable.Layer)
 		}
 

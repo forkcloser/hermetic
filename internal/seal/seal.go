@@ -28,6 +28,13 @@ const (
 	LayerHermetic Layer = "hermetic"
 )
 
+// FromCaller reports whether a variable of the layer holds a value taken from the
+// caller's environment, which may be a secret, and not one a committed file or
+// hermetic wrote.
+func (l Layer) FromCaller() bool {
+	return l == LayerOS || l == LayerPass
+}
+
 // Names of the variables hermetic sets itself. A rule of another layer for one of
 // them has no effect.
 const (
