@@ -365,7 +365,8 @@ already implies, asked before any typed name resolves to the project.
 - **X2** `hermetic migrate` reads the aqua-based hermetic's project files and writes
   a manifest, reporting what it could not carry over. *(later)*
 - **X3** Both generations work in one repository during the switch: their project
-  files have different names.
+  files have different names. They do not share an environment: each refuses the
+  other's `HERMETIC_*` variables (H4), and a process runs one of them.
 
 ## The manifest and the lock
 
@@ -497,16 +498,3 @@ it before acting, and an error names the line.
 - A build daemon, trusted users, or a binary cache with its own keys.
 - Shell hooks: links work in every process, not only a shell that ran a hook.
 - Vulnerability auditing.
-
-## Open questions
-
-Each needs a decision before the requirement it touches is built.
-
-1. **Coexistence on one machine (X3).** The aqua-based hermetic refuses any
-   `HERMETIC_*` variable it does not know, and so does this one (H4). A machine that
-   runs both during the switch sets variables one of them refuses. Either the two
-   binaries have different names and variable prefixes until the switch, or each
-   tolerates the other's known variables.
-2. **SBOM required for tools (V11).** Most third-party tools publish none, so most
-   entries carry `missing.sbom`. Kept as decided; listed because it shapes every
-   manifest.

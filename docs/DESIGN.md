@@ -524,4 +524,3 @@ audit.
   need a launcher. Whether any fleet tool does is to be measured in slice 1.
 - **The index's exact form** (one file per name, or one per checkout): settled by
   the launcher benchmark in slice 3.
-- The three open questions of REQUIREMENTS.md.
