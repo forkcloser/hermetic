@@ -53,8 +53,8 @@ func TestDispatchPassesOverItsOwnLink(t *testing.T) {
 // one its link lives in: HERMETIC_ROOT_DIR names a root whose binary is another
 // file, so the link the dispatch came through is not that root's binary, and
 // the library's PATH fallback hands it back. The binary running is passed over
-// as the root's is, to the system's tool; before, the dispatch ran its own link
-// again, forever. The child is bounded, since the failure is a loop.
+// as the root's is, to the system's tool. The child is bounded, since the
+// failure is a loop.
 func TestDispatchPassesOverTheRunningBinary(t *testing.T) {
 	t.Parallel()
 
