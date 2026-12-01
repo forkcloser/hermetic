@@ -77,8 +77,6 @@ What is not there:
 - Nothing is ever removed from the store but what a dead writer left: no pruning.
 - An entry restored from elsewhere is checked, then recorded as checked, without
   being flushed to disk first.
-- On Linux, what hermetic records (what it verified and prepared) is in the data
-  directory and not under `XDG_STATE_HOME`: primordium names no state directory yet.
 - Windows: everything builds for it; nothing here was run on it.
 
 ## Layout
