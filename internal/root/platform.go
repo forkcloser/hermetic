@@ -27,7 +27,10 @@ func Platform() (Locations, error) {
 		return Locations{}, fmt.Errorf("the data directory: %w", err)
 	}
 
-	// dirs names no state directory: where the platform has one of its own
-	// (XDG_STATE_HOME), hermetic's state is with its data until dirs does.
-	return Locations{Config: config, Data: data, State: data}, nil
+	state, err := dirs.StateDir()
+	if err != nil {
+		return Locations{}, fmt.Errorf("the state directory: %w", err)
+	}
+
+	return Locations{Config: config, Data: data, State: state}, nil
 }
