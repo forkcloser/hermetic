@@ -75,8 +75,8 @@ What is not there:
 - Only `tar.gz` and single-file assets unpack. No host requirements are recorded.
 - No includes, locations, policy, host configuration, mirrors or global manifest.
 - Nothing is ever removed from the store but what a dead writer left: no pruning.
-- An entry restored from elsewhere is checked, then recorded as checked, without
-  being flushed to disk first.
+- On Windows, an entry restored from elsewhere is checked, then recorded as
+  checked, without being flushed to disk first: a read-only file cannot be.
 - Windows: everything builds for it; nothing here was run on it.
 
 ## Layout

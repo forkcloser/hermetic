@@ -2,7 +2,9 @@ package store
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 )
 
 // An entry is on disk before the store says it checked it: a mark that survived a
@@ -38,4 +40,36 @@ func flushDirectory(path string, flush func(*os.File) error) error {
 	}
 
 	return nil
+}
+
+// persist makes durable an entry this store did not write: one restored from
+// elsewhere may still be in memory alone when it is checked, and a mark must not
+// outlive the content it vouches for. It does nothing where a read-only file
+// cannot be flushed.
+func persist(path string) error {
+	if !flushesReadOnly {
+		return nil
+	}
+
+	err := filepath.WalkDir(path, func(visited string, item fs.DirEntry, err error) error {
+		// A link is a name in its directory, flushed with it.
+		if err != nil || !(item.Type().IsRegular() || (item.IsDir() && flushesDirectories)) {
+			return err
+		}
+
+		// #nosec G304 G122 -- flushed, neither read nor written: a swapped link loses nothing.
+		file, err := os.Open(visited)
+		if err != nil {
+			return err //nolint:wrapcheck // wrapped below, with the entry.
+		}
+
+		defer file.Close() //nolint:errcheck // read only: nothing to lose at close.
+
+		return handOver(file)
+	})
+	if err != nil {
+		return fmt.Errorf("flush %s: %w", path, err)
+	}
+
+	return settle(filepath.Dir(path))
 }
