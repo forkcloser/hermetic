@@ -11,6 +11,7 @@
 //	path = ["{project}/.build/bin"]
 //	env = { TMPDIR = "{project}/.build/tmp" }
 //	pass-env = ["GITHUB_TOKEN"]
+//	requires = { hermetic = ">= 1.2.0" }
 //
 //	[tools.fmt]
 //	source = "https://example.org/fmt/{version}/fmt_{os}_{arch}.tar.gz"
@@ -73,6 +74,9 @@ type Manifest struct {
 	PassEnv []string
 	// Path is the directories the project adds to PATH, as written.
 	Path []string
+	// Requires is the hermetic the project relies on, as written (">= 1.2.3"),
+	// or empty.
+	Requires string
 	// Tools is the project's tools, by name.
 	Tools map[string]Tool
 }
@@ -101,7 +105,12 @@ type file struct {
 	Env       map[string]string `toml:"env"`
 	PassEnv   []string          `toml:"pass-env"`
 	Path      []string          `toml:"path"`
+	Requires  requires          `toml:"requires"`
 	Tools     map[string]tool   `toml:"tools"`
+}
+
+type requires struct {
+	Hermetic string `toml:"hermetic"`
 }
 
 type tool struct {
@@ -163,8 +172,14 @@ func Parse(content []byte) (Manifest, error) {
 		return Manifest{}, err
 	}
 
+	if _, valid := parseRequirement(read.Requires.Hermetic); read.Requires.Hermetic != "" && !valid {
+		return Manifest{}, fmt.Errorf("%w: requires.hermetic = %q is not \">= <major>.<minor>.<patch>\"",
+			ErrInvalid, read.Requires.Hermetic)
+	}
+
 	parsed := Manifest{
-		Platforms: platforms, Env: read.Env, PassEnv: read.PassEnv, Path: read.Path, Tools: map[string]Tool{},
+		Platforms: platforms, Env: read.Env, PassEnv: read.PassEnv, Path: read.Path,
+		Requires: read.Requires.Hermetic, Tools: map[string]Tool{},
 	}
 
 	for name, entry := range read.Tools {

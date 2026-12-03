@@ -386,3 +386,53 @@ func TestVersion(t *testing.T) {
 		t.Error("version printed nothing")
 	}
 }
+
+func TestAManifestThatRequiresALaterHermeticIsRefused(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+
+	path := filepath.Join(rigged.project, manifest.Directory, manifest.File)
+
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	required := strings.Replace(
+		string(content),
+		"schema = 1\n",
+		"schema = 1\nrequires = { hermetic = \">= 2.0.0\" }\n",
+		1,
+	)
+	if err := os.WriteFile(path, []byte(required), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	run := func(version string, args ...string) outcome {
+		var stdout, stderr bytes.Buffer
+
+		status := cli.App{
+			Args: args, Environ: rigged.environ(), Dir: rigged.project, Version: version,
+			Stdout: &stdout, Stderr: &stderr, Roots: rigged.publisher.Roots,
+		}.Run(t.Context())
+
+		return outcome{status, stdout.String(), stderr.String()}
+	}
+
+	for _, args := range [][]string{{"lock"}, {"install"}, {"list"}, {"exec", "--explain"}} {
+		if ran := run("v1.9.0", args...); ran.status != cli.ExitFailure || ran.stdout != "" ||
+			!strings.Contains(ran.stderr, "2.0.0") || !strings.Contains(ran.stderr, "v1.9.0") {
+			t.Errorf("hermetic %v, by a hermetic older than required: %+v", args, ran)
+		}
+	}
+
+	if ran := run("v2.0.0", "lock"); ran.status != 0 {
+		t.Errorf("lock, by the hermetic required: %+v", ran)
+	}
+
+	// The commands that touch no project still work.
+	if ran := run("v1.9.0", "root"); ran.status != 0 {
+		t.Errorf("root, by a hermetic older than a project requires: %+v", ran)
+	}
+}
