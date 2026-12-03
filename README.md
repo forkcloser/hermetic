@@ -79,7 +79,11 @@ What is not there:
 - No links, no `allow`, no launcher: a tool runs through `hermetic exec`.
 - No registries, no forge client, no version listing: `source` is an https URL
   pattern, and `update`, `add` and the cooldown do not exist.
-- Only `tar.gz` and single-file assets unpack. No host requirements are recorded.
+- `tar.gz`, `tar.xz`, `tar.bz2`, `tar.zst`, `zip` and single-file assets unpack;
+  nothing else does. A hard link in an archive is refused. Unpacking is bounded in
+  bytes written and in entries, not in memory: an xz or zstd archive makes its
+  reader allocate the window it declares.
+- No host requirements are recorded.
 - No includes, locations, policy, host configuration, mirrors or global manifest.
 - Nothing is ever removed from the store but what a dead writer left: no pruning.
 - On Windows, an entry restored from elsewhere is checked, then recorded as

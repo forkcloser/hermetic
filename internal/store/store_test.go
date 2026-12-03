@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"errors"
@@ -13,6 +14,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/forkcloser/go-compress/xz"
+	"github.com/forkcloser/go-compress/zstd"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/store"
@@ -114,9 +118,20 @@ type item struct {
 func targz(t *testing.T, items ...item) string {
 	t.Helper()
 
+	return tarred(t, func(into io.Writer) (io.WriteCloser, error) { return gzip.NewWriter(into), nil }, items...)
+}
+
+// tarred is the items as a tar archive, compressed by compressor.
+func tarred(t *testing.T, compressor func(io.Writer) (io.WriteCloser, error), items ...item) string {
+	t.Helper()
+
 	var archive bytes.Buffer
 
-	compressed := gzip.NewWriter(&archive)
+	compressed, err := compressor(&archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	writer := tar.NewWriter(compressed)
 
 	for _, each := range items {
@@ -143,6 +158,52 @@ func targz(t *testing.T, items ...item) string {
 	}
 
 	if err := errors.Join(writer.Close(), compressed.Close()); err != nil {
+		t.Fatal(err)
+	}
+
+	return archive.String()
+}
+
+// zipped is the items as a zip archive, as a Unix zip writes one.
+func zipped(t *testing.T, items ...item) string {
+	t.Helper()
+
+	var archive bytes.Buffer
+
+	writer := zip.NewWriter(&archive)
+
+	for _, each := range items {
+		header := &zip.FileHeader{Name: each.name, Method: zip.Deflate}
+		body := each.body
+
+		mode := fs.FileMode(each.mode)
+		if mode == 0 {
+			mode = 0o644
+		}
+
+		switch each.kind {
+		case tar.TypeDir:
+			mode |= fs.ModeDir
+		case tar.TypeSymlink:
+			mode |= fs.ModeSymlink
+			body = each.target
+		case tar.TypeFifo:
+			mode |= fs.ModeNamedPipe
+		}
+
+		header.SetMode(mode)
+
+		entry, err := writer.CreateHeader(header)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := entry.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -484,6 +545,115 @@ func TestUnpack(t *testing.T) {
 
 	if left := held.leftovers(t); len(left) != 0 {
 		t.Errorf("Unpack left %v behind", left)
+	}
+}
+
+// A tree is what an archive holds, whatever the archive: the lock's tree digest
+// does not change when a publisher changes its packaging.
+func TestEveryFormatOfOneContentIsOneTree(t *testing.T) {
+	t.Parallel()
+
+	held := open(t)
+
+	want, err := held.Unpack(held.put(t, targz(t, tool()...)), store.FormatTarGz, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Go writes no bzip2: this is tool() as bzip2 wrote it.
+	bzipped, err := os.ReadFile(filepath.Join("testdata", "tool.tar.bz2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for format, archive := range map[store.Format]string{
+		store.FormatTarXz:  tarred(t, xz.NewWriter, tool()...),
+		store.FormatTarZst: tarred(t, zstd.NewWriter, tool()...),
+		store.FormatTarBz2: string(bzipped),
+		store.FormatZip:    zipped(t, tool()...),
+	} {
+		if !format.Known() {
+			t.Errorf("%s is not known", format)
+		}
+
+		got, err := held.Unpack(held.put(t, archive), format, "")
+		if err != nil || got != want {
+			t.Errorf("%s: Unpack = %s, %v; want the tree of the same content as tar.gz, %s", format, got, err, want)
+		}
+
+		// One format's bytes are not another's.
+		for _, other := range []store.Format{
+			store.FormatTarGz, store.FormatTarXz, store.FormatTarZst, store.FormatTarBz2, store.FormatZip,
+		} {
+			if other == format {
+				continue
+			}
+
+			if name, err := held.Unpack(held.put(t, archive), other, ""); !errors.Is(err, store.ErrUnsupported) {
+				t.Errorf("%s read as %s: Unpack = %s, %v; want ErrUnsupported", format, other, name, err)
+			}
+		}
+	}
+
+	if left := held.leftovers(t); len(left) != 0 {
+		t.Errorf("unpacking left %v behind", left)
+	}
+}
+
+func TestUnpackRefusesAZip(t *testing.T) {
+	t.Parallel()
+
+	for title, test := range map[string]struct {
+		items  []item
+		limits store.Limits
+		want   error
+	}{
+		"a path that climbs out":  {[]item{{name: "../outside"}}, store.Limits{}, store.ErrUnsafe},
+		"a path with a backslash": {[]item{{name: `tool\tool.exe`}}, store.Limits{}, store.ErrUnsafe},
+		"a link that climbs out": {
+			[]item{{name: "sh", kind: tar.TypeSymlink, target: "../sh"}}, store.Limits{}, store.ErrUnsafe,
+		},
+		"a file under a link": {
+			[]item{{name: "bin", kind: tar.TypeSymlink, target: "sbin"}, {name: "bin/tool"}},
+			store.Limits{},
+			store.ErrUnsafe,
+		},
+		"a pipe":              {[]item{{name: "pipe", kind: tar.TypeFifo}}, store.Limits{}, store.ErrUnsupported},
+		"the same file twice": {[]item{{name: "tool"}, {name: "tool"}}, store.Limits{}, store.ErrUnsupported},
+		"nothing at all":      {nil, store.Limits{}, store.ErrUnsupported},
+		"an entry too many":   {tool(), store.Limits{TreeEntries: len(tool()) - 1}, store.ErrTooLarge},
+		"more bytes than allowed": {
+			[]item{{name: "a", body: strings.Repeat("\x00", 1<<16)}, {name: "b", body: strings.Repeat("\x00", 1<<16)}},
+			store.Limits{TreeBytes: 1<<17 - 1},
+			store.ErrTooLarge,
+		},
+	} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+
+			held := openWithin(t, test.limits)
+
+			name, err := held.Unpack(held.put(t, zipped(t, test.items...)), store.FormatZip, "")
+			if !errors.Is(err, test.want) {
+				t.Fatalf("Unpack = %s, %v; want %v", name, err, test.want)
+			}
+
+			if left := held.leftovers(t); len(left) != 0 {
+				t.Errorf("the refused archive left %v behind", left)
+			}
+		})
+	}
+
+	// Exactly what it holds is allowed.
+	held := openWithin(t, store.Limits{TreeBytes: 1 << 17})
+
+	exact := zipped(
+		t,
+		item{name: "a", body: strings.Repeat("\x00", 1<<16)},
+		item{name: "b", body: strings.Repeat("\x00", 1<<16)},
+	)
+	if name, err := held.Unpack(held.put(t, exact), store.FormatZip, ""); err != nil {
+		t.Errorf("a zip of exactly the bytes allowed: Unpack = %s, %v", name, err)
 	}
 }
 

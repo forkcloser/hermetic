@@ -14,6 +14,8 @@ golangci:
               - github.com/forkcloser/go-toml
               # The fleet's digest type, file locks and atomic write.
               - github.com/mycophonic/primordium
+              # The fleet's xz and zstd readers: the standard library has neither.
+              - github.com/forkcloser/go-compress
       wrapcheck:
         ignore-package-globs:
           # This module's own packages: each error they return names its
