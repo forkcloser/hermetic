@@ -50,6 +50,9 @@ const windows = "windows"
 type Rules struct {
 	// Tools is the directory holding the project's tools, first on PATH.
 	Tools string
+	// Path is the directories the project adds to PATH, after its tools and
+	// before the operating system's.
+	Path []string
 	// Pass names the caller's variables the project asks for.
 	Pass []string
 	// Set is the variables the project sets, with their values.
@@ -82,7 +85,7 @@ func Environment(rules Rules, caller []string, goos string) []Variable {
 		sealed.put(name, value, LayerEnv)
 	}
 
-	sealed.put(pathVariable, path(rules.Tools, caller, goos), LayerHermetic)
+	sealed.put(pathVariable, path(rules.Tools, rules.Path, caller, goos), LayerHermetic)
 
 	if rules.Home != "" {
 		sealed.put(homeVariable, rules.Home, LayerHermetic)
@@ -145,15 +148,17 @@ func Strings(variables []Variable) []string {
 	return environ
 }
 
-// path is the sealed PATH: the project's tools, then the operating system's base
-// directories.
-func path(tools string, caller []string, goos string) string {
+// path is the sealed PATH: the project's tools, then the directories it adds,
+// then the operating system's base directories.
+func path(tools string, added, caller []string, goos string) string {
 	separator := ":"
 	if goos == windows {
 		separator = ";"
 	}
 
-	return strings.Join(append([]string{tools}, baseDirectories(caller, goos)...), separator)
+	directories := append([]string{tools}, added...)
+
+	return strings.Join(append(directories, baseDirectories(caller, goos)...), separator)
 }
 
 // baseDirectories is where the operating system keeps its own commands. On

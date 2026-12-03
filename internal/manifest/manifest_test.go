@@ -3,6 +3,7 @@ package manifest_test
 import (
 	"errors"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 const valid = `
 schema = 1
 platforms = ["darwin/arm64", "linux/amd64"]
+path = ["{project}/.build/bin", "{project}/scripts"]
 env = { TMPDIR = "{project}/.build/tmp", MODE = "plain" }
 pass-env = ["GITHUB_TOKEN"]
 
@@ -131,6 +133,11 @@ func TestParseRefuses(t *testing.T) {
 		"no platform":                 {with(`platforms = ["darwin/arm64", "linux/amd64"]`, "platforms = []"), manifest.ErrInvalid},
 		"an unknown platform":         {with(`"linux/amd64"]`, `"linux/riscv64"]`), manifest.ErrInvalid},
 		"a platform twice":            {with(`"linux/amd64"]`, `"darwin/arm64"]`), manifest.ErrInvalid},
+		"a path outside the project":  {with(`"{project}/scripts"`, `"/opt/homebrew/bin"`), manifest.ErrInvalid},
+		"a path that climbs out":      {with(`"{project}/scripts"`, `"{project}/../bin"`), manifest.ErrInvalid},
+		"a path that is two":          {with(`"{project}/scripts"`, `"{project}/a:/opt/bin"`), manifest.ErrInvalid},
+		"a path that is the project":  {with(`"{project}/scripts"`, `"{project}"`), manifest.ErrInvalid},
+		"a path twice":                {with(`"{project}/scripts"`, `"{project}/.build/bin"`), manifest.ErrInvalid},
 		"PATH set":                    {with(`MODE = "plain"`, `PATH = "/elsewhere"`), manifest.ErrInvalid},
 		"a hermetic variable set":     {with(`MODE = "plain"`, `HERMETIC_HOME = "/elsewhere"`), manifest.ErrInvalid},
 		"a hermetic variable passed":  {with(`["GITHUB_TOKEN"]`, `["HERMETIC_OFFLINE"]`), manifest.ErrInvalid},
@@ -195,5 +202,16 @@ func TestDecision(t *testing.T) {
 		if changed != reference {
 			t.Errorf("changing %s changed the decision", title)
 		}
+	}
+}
+
+func TestPaths(t *testing.T) {
+	t.Parallel()
+
+	project := filepath.Join(string(filepath.Separator)+"work", "project")
+	want := []string{filepath.Join(project, ".build", "bin"), filepath.Join(project, "scripts")}
+
+	if got := parse(t, valid).Paths(project); !slices.Equal(got, want) {
+		t.Errorf("Paths = %v, want %v", got, want)
 	}
 }

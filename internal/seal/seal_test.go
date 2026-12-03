@@ -2,6 +2,7 @@ package seal_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/forkcloser/hermetic/internal/seal"
@@ -206,5 +207,25 @@ func TestStrings(t *testing.T) {
 
 	if !slices.Equal(environ, want) {
 		t.Errorf("Strings:\n got %q\nwant %q", environ, want)
+	}
+}
+
+func TestTheProjectsDirectoriesComeAfterItsTools(t *testing.T) {
+	t.Parallel()
+
+	added := rules()
+	added.Path = []string{"/project/.build/bin", "/project/scripts"}
+
+	path, _ := find(seal.Environment(added, []string{"PATH=/opt/elsewhere"}, "linux"), "PATH")
+	if want := "/root/tools:/project/.build/bin:/project/scripts:/usr/bin:/bin:/usr/sbin:/sbin"; path.Value != want {
+		t.Errorf("PATH = %q, want %q", path.Value, want)
+	}
+
+	path, _ = find(seal.Environment(added, []string{`SystemRoot=C:\Windows`}, "windows"), "PATH")
+	if want := `/root/tools;/project/.build/bin;/project/scripts;C:\Windows\System32;`; !strings.HasPrefix(
+		path.Value,
+		want,
+	) {
+		t.Errorf("PATH on Windows = %q, want it to start with %q", path.Value, want)
 	}
 }
