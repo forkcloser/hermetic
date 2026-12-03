@@ -13,8 +13,10 @@ released hermetic, built on aqua, lives on `main`.
 
 ## What runs today
 
-A first cut through the design's first two slices: a manifest is resolved into a
-lock, the lock is installed by digest, and a command runs sealed.
+The design's first slice, and the part of its second that writes a lock from a URL
+pattern: a manifest is resolved into a lock, the lock is installed by digest, and a
+command runs sealed. It runs a project's recipes on macOS; Linux is built and
+linted for, and was not run.
 
 ```
 hermetic lock                      resolve the manifest into the lock
@@ -91,11 +93,21 @@ What is not there:
   bytes written and in entries, not in memory: an xz or zstd archive makes its
   reader allocate the window it declares.
 - No host requirements are recorded.
+- A description is one URL pattern for every platform: no `{ext}` or `{exe}`, no
+  per-platform override, no file that answers to several names. A tool whose
+  Windows asset is packed or named differently cannot list a Windows platform.
 - No includes, locations, policy, host configuration, mirrors or global manifest.
+  The caller's variables pass by the names in `pass-env` only: there is no host
+  pass-list and no profile for a CI system.
+- The operating system's directories are always on the sealed `PATH`.
+- One `hermetic lock` writes at a time; one that waits does not say for whom.
+- hermetic's own failures all exit 1: there is no status per kind of error yet.
+- No index is written: it is what the launcher reads, and there is none.
 - Nothing is ever removed from the store but what a dead writer left: no pruning.
 - On Windows, an entry restored from elsewhere is checked, then recorded as
   checked, without being flushed to disk first: a read-only file cannot be.
-- Windows: everything builds for it; nothing here was run on it.
+- Windows: everything builds for it; nothing here was run on it, and a name in the
+  tools directory has no `.exe`.
 
 ## Layout
 
