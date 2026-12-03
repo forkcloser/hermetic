@@ -110,6 +110,7 @@ $HERMETIC_HOME/
     checkouts/<checkout>/     keyed by the project directory
       index/<name>            what the name runs here (R10)
       env/<digest>/bin/       the sealed PATH's tool directory (R1)
+      writing                 locked by whoever writes the project's lock (M4)
       uses                    last use, for prune (S4)
   shared/                     {shared} (R12)
 ```
