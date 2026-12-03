@@ -1,0 +1,222 @@
+package cli_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/forkcloser/hermetic/internal/cli"
+	"github.com/forkcloser/hermetic/internal/digest"
+	"github.com/forkcloser/hermetic/internal/platform"
+)
+
+// decode reads what a command reported with --json.
+func decode[T any](t *testing.T, reported string) T {
+	t.Helper()
+
+	var into T
+
+	decoder := json.NewDecoder(strings.NewReader(reported))
+	decoder.DisallowUnknownFields()
+
+	if err := decoder.Decode(&into); err != nil {
+		t.Fatalf("not the JSON expected: %v\n%s", err, reported)
+	}
+
+	return into
+}
+
+type given struct {
+	Protection string `json:"protection"`
+	Reason     string `json:"reason"`
+}
+
+type listed struct {
+	Name     string   `json:"name"`
+	Version  string   `json:"version"`
+	GivesUp  []given  `json:"givesUp"`
+	Evidence []string `json:"evidence"`
+	Locked   bool     `json:"locked"`
+}
+
+func TestList(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+
+	want := "greet\tv1.0.0\tgives up authenticity\tvouched for by its digest alone"
+	if got := rigged.must("list"); got != want+"\tnot locked\n" {
+		t.Errorf("list before lock: %q", got)
+	}
+
+	rigged.must("lock")
+
+	if got := rigged.must("list"); got != want+"\n" {
+		t.Errorf("list: %q; want %q", got, want)
+	}
+
+	report := decode[struct {
+		Schema int      `json:"schema"`
+		Tools  []listed `json:"tools"`
+	}](t, rigged.must("list", "--json"))
+
+	if report.Schema != 1 || len(report.Tools) != 1 || !report.Tools[0].Locked ||
+		len(report.Tools[0].GivesUp) != 1 || report.Tools[0].GivesUp[0].Protection != "authenticity" ||
+		report.Tools[0].GivesUp[0].Reason != "a test's tool, signed by nobody" {
+		t.Errorf("list --json: %+v", report)
+	}
+
+	// A stale project still reports, and says which tool is at fault.
+	rigged.manifest(`version = "v1.0.1"`)
+
+	if got := rigged.must("list"); got != strings.Replace(want, "v1.0.0", "v1.0.1", 1)+"\tnot locked\n" {
+		t.Errorf("list on a stale project: %q", got)
+	}
+}
+
+type provided struct {
+	Name   string `json:"name"`
+	Path   string `json:"path"`
+	Digest string `json:"digest"`
+}
+
+type shownPlatform struct {
+	Platform  string     `json:"platform"`
+	Host      bool       `json:"host"`
+	URL       string     `json:"url"`
+	Digest    string     `json:"digest"`
+	Size      int64      `json:"size"`
+	Unpack    string     `json:"unpack"`
+	Tree      string     `json:"tree"`
+	Installed bool       `json:"installed"`
+	Provides  []provided `json:"provides"`
+}
+
+type shown struct {
+	Schema    int             `json:"schema"`
+	Tool      listed          `json:"tool"`
+	Source    string          `json:"source"`
+	Platforms []shownPlatform `json:"platforms"`
+}
+
+func TestShow(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	report := decode[shown](t, rigged.must("show", "--json", "greet"))
+
+	if report.Tool.Name != "greet" || report.Tool.Version != "v1.0.0" || !report.Tool.Locked ||
+		len(report.Platforms) != 1 {
+		t.Fatalf("show --json: %+v", report)
+	}
+
+	// The file is the one the publisher served, so its digest is that content's.
+	only := report.Platforms[0]
+	if only.Platform != host.String() || !only.Host || !only.Installed || only.Size != int64(len(greet)) ||
+		only.Digest != digest.Of([]byte(greet)).String() || len(only.Provides) != 1 ||
+		only.Provides[0].Digest != digest.Of([]byte(greet)).String() {
+		t.Errorf("show --json, the host's platform: %+v", only)
+	}
+
+	text := rigged.must("show", "greet")
+	for _, want := range []string{
+		"greet v1.0.0\n",
+		"gives up\tauthenticity: a test's tool, signed by nobody\n",
+		host.String() + " (this host)\n",
+		"\tin the store\n",
+		"  provides\tgreet\t",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("show does not say %q:\n%s", want, text)
+		}
+	}
+
+	unknown := rigged.hermetic(rigged.environ(), "show", "absent")
+	if unknown.status != cli.ExitFailure || !strings.Contains(unknown.stderr, `"absent"`) ||
+		!strings.Contains(unknown.stderr, "greet") {
+		t.Errorf("show of a tool the project does not have: %+v", unknown)
+	}
+}
+
+func TestWhichAndPath(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	file := strings.TrimSpace(rigged.must("which", "greet"))
+
+	content, err := os.ReadFile(file)
+	if err != nil || string(content) != greet {
+		t.Errorf("which greet names %q, which holds %q, %v", file, content, err)
+	}
+
+	tree := strings.TrimSpace(rigged.must("path", "greet"))
+	if filepath.Dir(file) != tree {
+		t.Errorf("path greet is %q, and which greet is %q, not in it", tree, file)
+	}
+
+	report := decode[struct {
+		Schema  int    `json:"schema"`
+		Name    string `json:"name"`
+		Tool    string `json:"tool"`
+		Version string `json:"version"`
+		Path    string `json:"path"`
+	}](t, rigged.must("which", "--json", "greet"))
+	if report.Path != file || report.Tool != "greet" || report.Version != "v1.0.0" {
+		t.Errorf("which --json: %+v", report)
+	}
+
+	for _, args := range [][]string{{"which", "absent"}, {"path", "absent"}} {
+		ran := rigged.hermetic(rigged.environ(), args...)
+		if ran.status != cli.ExitFailure || ran.stdout != "" || !strings.Contains(ran.stderr, `"absent"`) {
+			t.Errorf("hermetic %v: %+v; want a failure naming it", args, ran)
+		}
+	}
+
+	// A stale project provides nothing.
+	rigged.manifest(`version = "v1.0.1"`)
+
+	if stale := rigged.hermetic(rigged.environ(), "which", "greet"); stale.status != cli.ExitFailure ||
+		!strings.Contains(stale.stderr, "hermetic lock") {
+		t.Errorf("which on a stale project: %+v", stale)
+	}
+}
+
+func TestRoot(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+
+	want := "config\t" + rigged.home + "\ndata\t" + rigged.home + "\nstate\t" + rigged.home +
+		"\nstore\t" + filepath.Join(rigged.home, "store") + "\n"
+
+	// It needs no project.
+	elsewhere := rigged
+	elsewhere.project = t.TempDir()
+
+	if got := elsewhere.must("root"); got != want {
+		t.Errorf("root: %q; want %q", got, want)
+	}
+
+	report := decode[struct {
+		Schema int    `json:"schema"`
+		Home   string `json:"home"`
+		Config string `json:"config"`
+		Data   string `json:"data"`
+		State  string `json:"state"`
+		Store  string `json:"store"`
+	}](t, elsewhere.must("root", "--json"))
+	if report.Home != rigged.home || report.Store != filepath.Join(rigged.home, "store") {
+		t.Errorf("root --json: %+v", report)
+	}
+}

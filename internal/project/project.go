@@ -84,6 +84,21 @@ func Find(start, named string) (Project, error) {
 // Lock reads the project's lock, and checks that it was resolved for the
 // manifest: a project whose lock is stale is not usable until it is locked again.
 func (p Project) Lock() (lockfile.Lock, error) {
+	lock, err := p.LockAsWritten()
+	if err != nil {
+		return lockfile.Lock{}, err
+	}
+
+	if err := lock.Check(p.Manifest); err != nil {
+		return lockfile.Lock{}, fmt.Errorf("%s: %w", p.LockPath(), err)
+	}
+
+	return lock, nil
+}
+
+// LockAsWritten reads the project's lock, whatever manifest it was resolved for.
+// A project with none is [ErrNotLocked].
+func (p Project) LockAsWritten() (lockfile.Lock, error) {
 	content, err := os.ReadFile(p.LockPath()) // #nosec G304 -- the lock beside the project's manifest.
 	if errors.Is(err, fs.ErrNotExist) {
 		return lockfile.Lock{}, fmt.Errorf("%w: %s is missing; to make it: hermetic lock", ErrNotLocked, p.LockPath())
@@ -95,10 +110,6 @@ func (p Project) Lock() (lockfile.Lock, error) {
 
 	lock, err := lockfile.Parse(content)
 	if err != nil {
-		return lockfile.Lock{}, fmt.Errorf("%s: %w", p.LockPath(), err)
-	}
-
-	if err := lock.Check(p.Manifest); err != nil {
 		return lockfile.Lock{}, fmt.Errorf("%s: %w", p.LockPath(), err)
 	}
 

@@ -186,6 +186,17 @@ func (r Root) Config() string {
 	return r.config
 }
 
+// Data is where what hermetic installed is: the store, the links.
+func (r Root) Data() string {
+	return r.data
+}
+
+// State is where what hermetic recorded on this machine is: what it verified,
+// what it prepared for each project.
+func (r Root) State() string {
+	return r.state
+}
+
 // Store is where packages are kept, by digest. It is the part of the root a CI
 // cache may hold.
 func (r Root) Store() string {

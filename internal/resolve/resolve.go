@@ -72,7 +72,7 @@ func (r Resolver) Lock(ctx context.Context, from manifest.Manifest, previous loc
 // keep returns what was locked for a tool, for the manifest's platforms alone,
 // and whether it is still what the entry decides.
 func keep(locked lockfile.Tool, entry manifest.Tool, platforms []platform.Platform) (lockfile.Tool, bool) {
-	if locked.Decision != entry.Decision() || locked.Version != entry.Version {
+	if !locked.Resolves(entry, platforms) {
 		return lockfile.Tool{}, false
 	}
 
@@ -83,12 +83,7 @@ func keep(locked lockfile.Tool, entry manifest.Tool, platforms []platform.Platfo
 	}
 
 	for _, target := range platforms {
-		asset, resolved := locked.Assets[target]
-		if !resolved {
-			return lockfile.Tool{}, false
-		}
-
-		kept.Assets[target] = asset
+		kept.Assets[target] = locked.Assets[target]
 	}
 
 	return kept, true
