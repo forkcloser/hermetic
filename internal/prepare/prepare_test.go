@@ -265,6 +265,13 @@ func TestToolsRefuses(t *testing.T) {
 			asset.Provides = map[string]string{"fmt": "query-linux-amd64"}
 			rigged.lock.Tools["query"].Assets[rigged.linux] = asset
 		}, prepare.ErrConflict},
+		"a tool that provides hermetic's own name": {func(t *testing.T, rigged *rig) {
+			t.Helper()
+
+			asset := rigged.lock.Tools["query"].Assets[rigged.linux]
+			asset.Provides = map[string]string{"hermetic": "query-linux-amd64"}
+			rigged.lock.Tools["query"].Assets[rigged.linux] = asset
+		}, prepare.ErrConflict},
 	} {
 		t.Run(title, func(t *testing.T) {
 			t.Parallel()

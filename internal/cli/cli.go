@@ -75,6 +75,9 @@ type App struct {
 	Platform func() (root.Locations, error)
 	// Dir is the working directory.
 	Dir string
+	// Executable is the path of hermetic itself, which a sealed environment
+	// provides under hermetic's name. Empty, it provides none.
+	Executable string
 	// Stdout receives what a command reports; Stderr, progress and errors.
 	Stdout, Stderr io.Writer
 	// Roots is the certificate authorities trusted, the system's when nil.
@@ -91,9 +94,16 @@ func Main() int {
 		return ExitFailure
 	}
 
+	self, err := os.Executable()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+
+		return ExitFailure
+	}
+
 	app := App{
 		Args: os.Args[1:], Environ: os.Environ(), Platform: root.Platform,
-		Dir: dir, Stdout: os.Stdout, Stderr: os.Stderr,
+		Dir: dir, Executable: self, Stdout: os.Stdout, Stderr: os.Stderr,
 	}
 
 	return app.Run(context.Background())
@@ -306,7 +316,10 @@ func (a App) tools(ctx context.Context, opened session) (string, error) {
 		return "", err
 	}
 
-	preparer := prepare.Preparer{Root: opened.settings.Root, Store: opened.store, Fetch: opened.fetch, Report: a.report}
+	preparer := prepare.Preparer{
+		Root: opened.settings.Root, Store: opened.store, Fetch: opened.fetch,
+		Report: a.report, Self: a.Executable,
+	}
 
 	return preparer.Tools(ctx, opened.project, lock, host)
 }
