@@ -20,10 +20,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 
 	"github.com/mycophonic/primordium/filesystem"
+	"github.com/mycophonic/primordium/filesystem/flock"
 
 	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/lockfile"
@@ -277,6 +279,15 @@ func (a App) lock(ctx context.Context, arguments []string) error {
 		return err
 	}
 
+	// One writer of the lock at a time: a second waits, then finds what the first
+	// resolved and fetches nothing again.
+	done, err := writing(opened.settings.Root.Writing(opened.project.Repository, opened.project.Dir))
+	if err != nil {
+		return err
+	}
+
+	defer done()
+
 	resolver := resolve.Resolver{Store: opened.store, Fetch: opened.fetch, Report: a.report}
 
 	lock, err := resolver.Lock(ctx, opened.project.Manifest, previousLock(opened.project))
@@ -285,6 +296,33 @@ func (a App) lock(ctx context.Context, arguments []string) error {
 	}
 
 	return replace(opened.project.LockPath(), lock.Render())
+}
+
+// writing waits for the lock on the file at path, creating it, and returns what
+// gives the lock back.
+func writing(path string) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(path), stateDirectoryMode); err != nil {
+		return nil, fmt.Errorf("lock the project: %w", err)
+	}
+
+	// #nosec G304 -- a path under hermetic's root, of hermetic's own making.
+	file, err := os.OpenFile(path, os.O_RDONLY|os.O_CREATE, lockMode)
+	if err == nil {
+		err = file.Close()
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("lock the project: %w", err)
+	}
+
+	held, err := flock.Lock(path)
+	if err != nil {
+		return nil, fmt.Errorf("lock the project: %w", err)
+	}
+
+	return func() {
+		_ = flock.Unlock(held)
+	}, nil
 }
 
 // previousLock is the lock the project has, for what it still resolves; an absent
@@ -313,7 +351,10 @@ func replace(path string, content []byte) error {
 	return nil
 }
 
-const lockMode = 0o644
+const (
+	lockMode           = 0o644
+	stateDirectoryMode = 0o755
+)
 
 // tools makes the project ready for this host, and returns its tools directory.
 func (a App) tools(ctx context.Context, opened session) (string, error) {
