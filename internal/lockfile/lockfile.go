@@ -85,6 +85,22 @@ type Asset struct {
 	Provides map[string]string
 }
 
+// Resolves reports whether what was locked is what an entry of the manifest
+// decides today, for every one of platforms.
+func (t Tool) Resolves(entry manifest.Tool, platforms []platform.Platform) bool {
+	if t.Decision != entry.Decision() || t.Version != entry.Version {
+		return false
+	}
+
+	for _, target := range platforms {
+		if _, resolved := t.Assets[target]; !resolved {
+			return false
+		}
+	}
+
+	return true
+}
+
 // file, tool and asset are the lock as TOML holds it.
 type file struct {
 	Schema int             `toml:"schema"`
