@@ -2,6 +2,8 @@ package store
 
 import (
 	"archive/tar"
+	"archive/zip"
+	"compress/bzip2"
 	"compress/gzip"
 	"errors"
 	"fmt"
@@ -12,6 +14,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/forkcloser/go-compress/xz"
+	"github.com/forkcloser/go-compress/zstd"
+
 	"github.com/forkcloser/hermetic/internal/digest"
 )
 
@@ -21,6 +26,14 @@ type Format string
 const (
 	// FormatTarGz is a gzip-compressed tar archive.
 	FormatTarGz Format = "tar.gz"
+	// FormatTarXz is an xz-compressed tar archive.
+	FormatTarXz Format = "tar.xz"
+	// FormatTarBz2 is a bzip2-compressed tar archive.
+	FormatTarBz2 Format = "tar.bz2"
+	// FormatTarZst is a zstd-compressed tar archive.
+	FormatTarZst Format = "tar.zst"
+	// FormatZip is a zip archive.
+	FormatZip Format = "zip"
 	// FormatNone is a blob that is itself the one file of its tree, an
 	// executable.
 	FormatNone Format = "none"
@@ -28,15 +41,29 @@ const (
 
 // Known reports whether the store can unpack the format.
 func (f Format) Known() bool {
-	return f == FormatTarGz || f == FormatNone
+	switch f {
+	case FormatTarGz, FormatTarXz, FormatTarBz2, FormatTarZst, FormatZip, FormatNone:
+		return true
+	default:
+		return false
+	}
 }
 
 // unpack writes what a blob holds under into, and returns the entries it wrote.
 // file names the one file of a [FormatNone] tree.
-func unpack(format Format, blob io.Reader, into *os.Root, file string, limits Limits) ([]entry, error) {
+func unpack(format Format, blob *os.File, into *os.Root, file string, limits Limits) ([]entry, error) {
 	switch format {
-	case FormatTarGz:
-		return unpackTarGz(blob, into, limits)
+	case FormatTarGz, FormatTarXz, FormatTarBz2, FormatTarZst:
+		uncompressed, err := decompress(format, blob)
+		if err != nil {
+			return nil, err
+		}
+
+		defer uncompressed.Close() //nolint:errcheck // read only: nothing to lose at close.
+
+		return unpackTar(uncompressed, into, limits)
+	case FormatZip:
+		return unpackZip(blob, into, limits)
 	case FormatNone:
 		name, err := local(file)
 		if err != nil {
@@ -54,12 +81,34 @@ func unpack(format Format, blob io.Reader, into *os.Root, file string, limits Li
 	}
 }
 
-func unpackTarGz(blob io.Reader, into *os.Root, limits Limits) ([]entry, error) {
-	uncompressed, err := gzip.NewReader(blob)
-	if err != nil {
-		return nil, fmt.Errorf("%w: not gzip: %w", ErrUnsupported, err)
+// decompress reads a compressed tar archive's bytes as the tar they hold.
+func decompress(format Format, blob io.Reader) (io.ReadCloser, error) {
+	var (
+		uncompressed io.ReadCloser
+		err          = errors.ErrUnsupported
+	)
+
+	switch format {
+	case FormatTarGz:
+		uncompressed, err = gzip.NewReader(blob)
+	case FormatTarXz:
+		uncompressed, err = xz.NewReader(blob)
+	case FormatTarZst:
+		uncompressed, err = zstd.NewReader(blob)
+	case FormatTarBz2:
+		uncompressed, err = io.NopCloser(bzip2.NewReader(blob)), nil
+	case FormatZip, FormatNone:
+		// Not a compressed tar.
 	}
 
+	if err != nil {
+		return nil, fmt.Errorf("%w: not %s: %w", ErrUnsupported, format, err)
+	}
+
+	return uncompressed, nil
+}
+
+func unpackTar(uncompressed io.Reader, into *os.Root, limits Limits) ([]entry, error) {
 	var (
 		entries []entry
 		archive = tar.NewReader(bound(uncompressed, limits.TreeBytes))
@@ -88,6 +137,99 @@ func unpackTarGz(blob io.Reader, into *os.Root, limits Limits) ([]entry, error) 
 			entries = append(entries, *written)
 		}
 	}
+}
+
+// unpackZip writes what a zip archive holds. The sizes its directory declares
+// are the archive's own word: what is counted is what is read.
+func unpackZip(blob *os.File, into *os.Root, limits Limits) ([]entry, error) {
+	info, err := blob.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("read the blob: %w", err)
+	}
+
+	archive, err := zip.NewReader(blob, info.Size())
+	if err != nil {
+		return nil, fmt.Errorf("%w: not zip: %w", ErrUnsupported, err)
+	}
+
+	if len(archive.File) > limits.TreeEntries {
+		return nil, fmt.Errorf("%w: it holds more than %d entries", ErrTooLarge, limits.TreeEntries)
+	}
+
+	var (
+		entries []entry
+		left    = limits.TreeBytes
+	)
+
+	for _, each := range archive.File {
+		written, read, err := unpackZipEntry(each, into, left, limits.TreeBytes)
+		if err != nil {
+			return nil, err
+		}
+
+		left -= read
+
+		if written != nil {
+			entries = append(entries, *written)
+		}
+	}
+
+	return entries, nil
+}
+
+// unpackZipEntry writes one entry of a zip archive, reading at most left bytes of
+// it, and returns its line of the listing, or nil for a directory, and how many
+// bytes it read. limit is the archive's whole allowance, for the error.
+func unpackZipEntry(each *zip.File, into *os.Root, left, limit int64) (*entry, int64, error) {
+	name, err := local(each.Name)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	mode := each.Mode()
+
+	if mode.IsDir() {
+		return nil, 0, makeDirectories(into, name)
+	}
+
+	if !mode.IsRegular() && mode.Type() != fs.ModeSymlink {
+		return nil, 0, fmt.Errorf("%w: %q is neither a file, a directory nor a symbolic link (mode %v)",
+			ErrUnsupported, each.Name, mode)
+	}
+
+	content, err := each.Open()
+	if err != nil {
+		return nil, 0, fmt.Errorf("%w: not zip: %q: %w", ErrUnsupported, each.Name, err)
+	}
+
+	defer content.Close() //nolint:errcheck // read only: nothing to lose at close.
+
+	counted := &bounded{source: content, limit: limit, left: left}
+
+	var written entry
+
+	if mode.IsRegular() {
+		written, err = writeFile(into, name, counted, mode.Perm()&executableBits != 0)
+	} else {
+		// A link's content is its target.
+		var target []byte
+
+		target, err = io.ReadAll(counted)
+		if err == nil {
+			written, err = writeLink(into, name, string(target))
+		}
+	}
+
+	// What the archive itself got wrong, as against what failed while writing.
+	if errors.Is(err, zip.ErrChecksum) || errors.Is(err, zip.ErrFormat) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, 0, fmt.Errorf("%w: not zip: %w", ErrUnsupported, err)
+	}
+
+	if err != nil {
+		return nil, 0, err
+	}
+
+	return &written, left - counted.left, nil
 }
 
 // unpackTarEntry writes one entry of a tar archive, and returns its line of the
