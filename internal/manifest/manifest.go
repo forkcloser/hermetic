@@ -8,6 +8,7 @@
 //
 //	schema = 1
 //	platforms = ["darwin/arm64", "linux/amd64"]
+//	path = ["{project}/.build/bin"]
 //	env = { TMPDIR = "{project}/.build/tmp" }
 //	pass-env = ["GITHUB_TOKEN"]
 //
@@ -70,6 +71,8 @@ type Manifest struct {
 	Env map[string]string
 	// PassEnv names the caller's variables the project asks for.
 	PassEnv []string
+	// Path is the directories the project adds to PATH, as written.
+	Path []string
 	// Tools is the project's tools, by name.
 	Tools map[string]Tool
 }
@@ -97,6 +100,7 @@ type file struct {
 	Platforms []string          `toml:"platforms"`
 	Env       map[string]string `toml:"env"`
 	PassEnv   []string          `toml:"pass-env"`
+	Path      []string          `toml:"path"`
 	Tools     map[string]tool   `toml:"tools"`
 }
 
@@ -155,7 +159,13 @@ func Parse(content []byte) (Manifest, error) {
 		return Manifest{}, err
 	}
 
-	parsed := Manifest{Platforms: platforms, Env: read.Env, PassEnv: read.PassEnv, Tools: map[string]Tool{}}
+	if err := checkPath(read.Path); err != nil {
+		return Manifest{}, err
+	}
+
+	parsed := Manifest{
+		Platforms: platforms, Env: read.Env, PassEnv: read.PassEnv, Path: read.Path, Tools: map[string]Tool{},
+	}
 
 	for name, entry := range read.Tools {
 		checked, err := checkTool(name, entry)
@@ -214,6 +224,27 @@ func checkEnvironment(set map[string]string, pass []string) error {
 	for name, value := range set {
 		if err := checkPlaceholders("env."+name, value, projectPlaceholder); err != nil {
 			return err
+		}
+	}
+
+	return nil
+}
+
+// checkPath checks the directories the project adds to PATH: each is under the
+// project, since a directory anywhere else would bring in what nothing pins, and
+// none can be read as two.
+func checkPath(added []string) error {
+	for index, entry := range added {
+		under, inProject := strings.CutPrefix(entry, projectPlaceholder+"/")
+
+		switch {
+		case !inProject:
+			return fmt.Errorf("%w: path: %q is not under %s/", ErrInvalid, entry, projectPlaceholder)
+		case strings.ContainsAny(under, `{}\:;`) || path.Clean(under) != under ||
+			under == ".." || strings.HasPrefix(under, "../"):
+			return fmt.Errorf("%w: path: %q is not a directory of the project", ErrInvalid, entry)
+		case slices.Contains(added[:index], entry):
+			return fmt.Errorf("%w: path names %s twice", ErrInvalid, entry)
 		}
 	}
 

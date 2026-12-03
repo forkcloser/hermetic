@@ -32,6 +32,7 @@ hermetic version
 # .hermetic/hermetic.toml
 schema = 1
 platforms = ["darwin/arm64", "linux/amd64"]
+path = ["{project}/.build/bin"]
 env = { TMPDIR = "{project}/.build/tmp" }
 pass-env = ["GITHUB_TOKEN"]
 
@@ -66,6 +67,9 @@ What is there, and holds:
   command that resolves it.
 - The environment of a command is built, not inherited: `exec --explain` lists each
   variable and the layer that let it in, without the values taken from the caller.
+- `PATH` is the project's tools, then the directories of the project its manifest
+  adds, then the operating system's own. A directory outside the project cannot be
+  added.
 - Every connection is TLS 1.3 with the post-quantum hybrid key exchange; a tool
   gives the hybrid up by name, and TLS 1.3 never.
 - An unknown `HERMETIC_` variable, an unknown manifest key, an archive entry that

@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -53,6 +54,18 @@ func (m Manifest) Environment(project string) map[string]string {
 	}
 
 	return set
+}
+
+// Paths is the directories the project adds to PATH, for a project in the
+// directory project, in the manifest's order.
+func (m Manifest) Paths(project string) []string {
+	added := make([]string, len(m.Path))
+
+	for i, entry := range m.Path {
+		added[i] = filepath.Join(project, filepath.FromSlash(strings.TrimPrefix(entry, projectPlaceholder+"/")))
+	}
+
+	return added
 }
 
 // Asset is where the tool's file is for a platform, and where each name it
