@@ -217,6 +217,13 @@ func (r Root) Checkout(repository, checkout string) string {
 	return filepath.Join(r.state, "projects", key(repository), "checkouts", key(checkout))
 }
 
+// Writing is the file a command locks while it writes the lock of the project
+// in a working tree. It is in the root and not beside the lock, so that nothing
+// of it is ever committed.
+func (r Root) Writing(repository, checkout string) string {
+	return filepath.Join(r.Checkout(repository, checkout), "writing")
+}
+
 func key(path string) string {
 	return digest.Of([]byte(path)).Hex()
 }

@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/forkcloser/hermetic/internal/cli"
@@ -435,4 +436,29 @@ func TestAManifestThatRequiresALaterHermeticIsRefused(t *testing.T) {
 	if ran := run("v1.9.0", "root"); ran.status != 0 {
 		t.Errorf("root, by a hermetic older than a project requires: %+v", ran)
 	}
+}
+
+func TestLockingAtOnceResolvesOnce(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+
+	var locking sync.WaitGroup
+
+	for range 4 {
+		locking.Go(func() {
+			if ran := rigged.hermetic(rigged.environ(), "lock"); ran.status != 0 {
+				t.Errorf("lock, with others at once: %+v", ran)
+			}
+		})
+	}
+
+	locking.Wait()
+
+	// The second writer waits for the first, and finds its lock current.
+	if got := rigged.publisher.Requests(rigged.asset); got != 1 {
+		t.Errorf("the tool was fetched %d times by four lock commands at once; want once", got)
+	}
+
+	rigged.must("install")
 }
