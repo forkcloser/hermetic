@@ -369,6 +369,7 @@ func (a App) exec(ctx context.Context, arguments []string) error {
 
 	sealed := seal.Environment(seal.Rules{
 		Tools:   tools,
+		Path:    opened.project.Manifest.Paths(opened.project.Dir),
 		Pass:    opened.project.Manifest.PassEnv,
 		Set:     opened.project.Manifest.Environment(opened.project.Dir),
 		Home:    home,

@@ -86,6 +86,7 @@ func (r rig) manifest(version string) {
 
 	content := `schema = 1
 platforms = ["` + host.String() + `"]
+path = ["{project}/scripts"]
 env = { MODE = "plain", WHERE = "{project}" }
 pass-env = ["TOKEN", "STATUS", "` + asHermetic + `"]
 
@@ -243,7 +244,7 @@ func TestExplain(t *testing.T) {
 		"HERMETIC_HOME=" + rigged.home + "\thermetic\n",
 		"HERMETIC_PROJECT=" + rigged.project + "\thermetic\n",
 		"PATH=" + rigged.home + string(filepath.Separator),
-		"/bin:/usr/bin:/bin:/usr/sbin:/sbin\thermetic\n",
+		"/bin:" + filepath.Join(rigged.project, "scripts") + ":/usr/bin:/bin:/usr/sbin:/sbin\thermetic\n",
 	} {
 		if !strings.Contains(explained.stdout, want) {
 			t.Errorf("exec --explain does not say %q:\n%s", want, explained.stdout)
