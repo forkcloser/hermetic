@@ -75,6 +75,9 @@ type App struct {
 	Platform func() (root.Locations, error)
 	// Dir is the working directory.
 	Dir string
+	// Version is the version of this hermetic, which a manifest may require a
+	// minimum of.
+	Version string
 	// Executable is the path of hermetic itself, which a sealed environment
 	// provides under hermetic's name. Empty, it provides none.
 	Executable string
@@ -104,6 +107,10 @@ func Main() int {
 	app := App{
 		Args: os.Args[1:], Environ: os.Environ(), Platform: root.Platform,
 		Dir: dir, Executable: self, Stdout: os.Stdout, Stderr: os.Stderr,
+	}
+
+	if info, read := debug.ReadBuildInfo(); read {
+		app.Version = info.Main.Version
 	}
 
 	return app.Run(context.Background())
@@ -188,9 +195,9 @@ func (a App) version(arguments []string) error {
 		return errUsage
 	}
 
-	version := "unknown"
-	if info, read := debug.ReadBuildInfo(); read {
-		version = info.Main.Version
+	version := a.Version
+	if version == "" {
+		version = "unknown"
 	}
 
 	fmt.Fprintln(a.Stdout, version)
@@ -215,6 +222,10 @@ func (a App) locate() (root.Settings, project.Project, error) {
 
 	found, err := project.Find(a.Dir, settings.Project)
 	if err != nil {
+		return root.Settings{}, project.Project{}, err
+	}
+
+	if err := found.Manifest.CheckHermetic(a.Version); err != nil {
 		return root.Settings{}, project.Project{}, err
 	}
 

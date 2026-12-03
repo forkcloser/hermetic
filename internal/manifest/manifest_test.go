@@ -18,6 +18,7 @@ platforms = ["darwin/arm64", "linux/amd64"]
 path = ["{project}/.build/bin", "{project}/scripts"]
 env = { TMPDIR = "{project}/.build/tmp", MODE = "plain" }
 pass-env = ["GITHUB_TOKEN"]
+requires = { hermetic = ">= 1.2.0" }
 
 [tools.fmt]
 source = "https://example.org/fmt/{version}/fmt_{os}_{arch}.tar.gz"
@@ -138,6 +139,9 @@ func TestParseRefuses(t *testing.T) {
 		"a path that is two":          {with(`"{project}/scripts"`, `"{project}/a:/opt/bin"`), manifest.ErrInvalid},
 		"a path that is the project":  {with(`"{project}/scripts"`, `"{project}"`), manifest.ErrInvalid},
 		"a path twice":                {with(`"{project}/scripts"`, `"{project}/.build/bin"`), manifest.ErrInvalid},
+		"a requirement with no bound": {with(`">= 1.2.0"`, `"1.2.0"`), manifest.ErrInvalid},
+		"a requirement of a range":    {with(`">= 1.2.0"`, `">= 1.2.0, < 2"`), manifest.ErrInvalid},
+		"a requirement of something":  {with(`{ hermetic = ">= 1.2.0" }`, `{ just = ">= 1.2.0" }`), manifest.ErrInvalid},
 		"PATH set":                    {with(`MODE = "plain"`, `PATH = "/elsewhere"`), manifest.ErrInvalid},
 		"a hermetic variable set":     {with(`MODE = "plain"`, `HERMETIC_HOME = "/elsewhere"`), manifest.ErrInvalid},
 		"a hermetic variable passed":  {with(`["GITHUB_TOKEN"]`, `["HERMETIC_OFFLINE"]`), manifest.ErrInvalid},
@@ -213,5 +217,37 @@ func TestPaths(t *testing.T) {
 
 	if got := parse(t, valid).Paths(project); !slices.Equal(got, want) {
 		t.Errorf("Paths = %v, want %v", got, want)
+	}
+}
+
+func TestCheckHermetic(t *testing.T) {
+	t.Parallel()
+
+	requiring := parse(t, valid)
+
+	for version, admitted := range map[string]bool{
+		"v1.2.0":       true,
+		"1.2.0":        true,
+		"v1.2.1":       true,
+		"v1.10.0":      true,
+		"v2.0.0":       true,
+		"v1.2.0+dirty": true,
+		"v1.1.9":       false,
+		"v0.9.9":       false,
+		// A build made on the way to 1.2.0 is not 1.2.0 yet.
+		"v1.2.0-0.20261201181431-93ee6f06224c": false,
+		"v1.2.1-0.20261201181431-93ee6f06224c": true,
+		"(devel)":                              false,
+		"":                                     false,
+	} {
+		err := requiring.CheckHermetic(version)
+		if admitted != (err == nil) || (err != nil && !errors.Is(err, manifest.ErrRequires)) {
+			t.Errorf("a manifest that requires >= 1.2.0, read by %q: %v; want admitted %v", version, err, admitted)
+		}
+	}
+
+	free := parse(t, strings.Replace(valid, `requires = { hermetic = ">= 1.2.0" }`, "", 1))
+	if err := free.CheckHermetic("(devel)"); err != nil {
+		t.Errorf("a manifest that requires nothing: %v", err)
 	}
 }
