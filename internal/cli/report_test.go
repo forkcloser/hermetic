@@ -10,6 +10,7 @@ import (
 	"github.com/forkcloser/hermetic/internal/cli"
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/platform"
+	"github.com/forkcloser/hermetic/internal/root"
 )
 
 // decode reads what a command reported with --json.
@@ -218,5 +219,30 @@ func TestRoot(t *testing.T) {
 	}](t, elsewhere.must("root", "--json"))
 	if report.Home != rigged.home || report.Store != filepath.Join(rigged.home, "store") {
 		t.Errorf("root --json: %+v", report)
+	}
+}
+
+func TestHermeticIsANameInTheSealedEnvironment(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	outside := rigged.child(rigged.environ(), "which", "greet")
+	if outside.status != 0 {
+		t.Fatalf("which greet: %+v", outside)
+	}
+
+	// From another directory, and with nothing of the caller's but what the seal
+	// carries: the hermetic it reaches is the one that sealed it, for the same
+	// root and project.
+	inside := rigged.child(rigged.environ(), "exec", "--", "sh", "-c", "cd / && hermetic which greet")
+	if inside != outside {
+		t.Errorf("hermetic which greet under exec: %+v; want %+v", inside, outside)
+	}
+
+	offline := rigged.child(rigged.environ(), "exec", "--offline", "--", "sh", "-c", "echo $"+root.OfflineVariable)
+	if offline.status != 0 || offline.stdout != "1\n" {
+		t.Errorf("exec --offline does not carry offline into the seal: %+v", offline)
 	}
 }

@@ -50,7 +50,15 @@ type Preparer struct {
 	Fetch *fetch.Client
 	// Report is told what is being fetched, one line at a time.
 	Report func(line string)
+	// Self is the hermetic executable the tools directory provides under
+	// hermetic's own name, so that a command run there calls the hermetic that
+	// runs it. Empty, the directory provides none.
+	Self string
 }
+
+// selfName is the name hermetic is run by in a tools directory. No tool provides
+// it.
+const selfName = "hermetic"
 
 // Tools makes sure the store holds every tool of the project for a platform, and
 // returns the directory that holds one link per name those tools provide. The
@@ -76,8 +84,8 @@ func (p Preparer) Tools(
 		}
 
 		for provided, where := range asset.Provides {
-			if other, taken := owners[provided]; taken {
-				return "", fmt.Errorf("%w: %s, by %s and by %s", ErrConflict, provided, other, name)
+			if err := claim(owners, provided, name); err != nil {
+				return "", err
 			}
 
 			executable, err := p.Store.Executable(asset.Tree, where)
@@ -85,12 +93,31 @@ func (p Preparer) Tools(
 				return "", fmt.Errorf("%s: %s: %w", name, provided, err)
 			}
 
-			owners[provided] = name
 			links[provided] = executable
 		}
 	}
 
+	if p.Self != "" {
+		links[selfName] = p.Self
+	}
+
 	return p.link(owner, links)
+}
+
+// claim records that a tool provides a name, which no other may: hermetic's own
+// is taken before any tool's.
+func claim(owners map[string]string, provided, tool string) error {
+	if provided == selfName {
+		return fmt.Errorf("%w: %s, by %s: the name is hermetic's own", ErrConflict, provided, tool)
+	}
+
+	if other, taken := owners[provided]; taken {
+		return fmt.Errorf("%w: %s, by %s and by %s", ErrConflict, provided, other, tool)
+	}
+
+	owners[provided] = tool
+
+	return nil
 }
 
 // hold makes sure the store holds the tree of one tool, fetching and unpacking its

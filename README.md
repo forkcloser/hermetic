@@ -60,6 +60,8 @@ What is there, and holds:
   unpacks within a size and a count of entries.
 - Of several processes that want one missing tool, one fetches it. What a killed
   one leaves is removed the next time nobody is writing.
+- `hermetic` is a name in the environment it builds, for the same root and
+  project: a recipe run under `exec` calls `hermetic which`, `path` or `lock`.
 - A stale or missing lock stops `install` and `exec`, naming the tool and the
   command that resolves it.
 - The environment of a command is built, not inherited: `exec --explain` lists each

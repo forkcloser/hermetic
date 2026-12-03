@@ -87,7 +87,7 @@ func (r rig) manifest(version string) {
 	content := `schema = 1
 platforms = ["` + host.String() + `"]
 env = { MODE = "plain", WHERE = "{project}" }
-pass-env = ["TOKEN", "STATUS"]
+pass-env = ["TOKEN", "STATUS", "` + asHermetic + `"]
 
 [tools.greet]
 source = "` + r.publisher.URL + `/greet/{version}/greet-{os}-{arch}"

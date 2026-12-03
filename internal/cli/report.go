@@ -24,6 +24,9 @@ import (
 // change that breaks a reader of it is a new number.
 const reportSchema = 1
 
+// selfName is the name hermetic itself is run by in a sealed environment.
+const selfName = "hermetic"
+
 // ErrUnknown is the error for a tool or a name the project does not have.
 var ErrUnknown = errors.New("not in this project")
 
@@ -417,9 +420,10 @@ func (a App) hostAssets(ctx context.Context, opened session) (map[string]lockfil
 type whichReport struct {
 	Schema int    `json:"schema"`
 	Name   string `json:"name"`
-	// Tool and Version are the tool that provides the name.
-	Tool    string `json:"tool"`
-	Version string `json:"version"`
+	// Tool and Version are the tool that provides the name; hermetic's own name
+	// has neither.
+	Tool    string `json:"tool,omitempty"`
+	Version string `json:"version,omitempty"`
 	Path    string `json:"path"`
 }
 
@@ -445,6 +449,12 @@ func (a App) which(ctx context.Context, arguments []string) error {
 	}
 
 	report := whichReport{Schema: reportSchema, Name: rest[0]}
+
+	if report.Name == selfName && a.Executable != "" {
+		report.Path = a.Executable
+
+		return a.write(asJSON, report, report.Path)
+	}
 
 	for _, name := range slices.Sorted(maps.Keys(tools)) {
 		asset := tools[name].Assets[host]
