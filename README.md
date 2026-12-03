@@ -35,6 +35,7 @@ platforms = ["darwin/arm64", "linux/amd64"]
 path = ["{project}/.build/bin"]
 env = { TMPDIR = "{project}/.build/tmp" }
 pass-env = ["GITHUB_TOKEN"]
+requires = { hermetic = ">= 0.3.0" }
 
 [tools.just]
 source = "https://github.com/casey/just/releases/download/{version}/just-{version}-{arch}-{os}.tar.gz"
@@ -70,6 +71,8 @@ What is there, and holds:
 - `PATH` is the project's tools, then the directories of the project its manifest
   adds, then the operating system's own. A directory outside the project cannot be
   added.
+- A manifest that says `requires.hermetic` is refused by an earlier hermetic, which
+  names the release to install.
 - Every connection is TLS 1.3 with the post-quantum hybrid key exchange; a tool
   gives the hybrid up by name, and TLS 1.3 never.
 - An unknown `HERMETIC_` variable, an unknown manifest key, an archive entry that
