@@ -20,6 +20,11 @@ lock, the lock is installed by digest, and a command runs sealed.
 hermetic lock                      resolve the manifest into the lock
 hermetic install                   fetch what the lock names for this host
 hermetic exec [--explain] -- …     run a command in the sealed environment
+hermetic list                      the project's tools, and what each gives up
+hermetic show <tool>               everything the manifest and the lock say of one
+hermetic which <name>              the file a name runs
+hermetic path <tool>               the directory a tool is unpacked in
+hermetic root                      where hermetic keeps its files
 hermetic version
 ```
 

@@ -1,0 +1,513 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/forkcloser/hermetic/internal/digest"
+	"github.com/forkcloser/hermetic/internal/lockfile"
+	"github.com/forkcloser/hermetic/internal/manifest"
+	"github.com/forkcloser/hermetic/internal/platform"
+	"github.com/forkcloser/hermetic/internal/project"
+	"github.com/forkcloser/hermetic/internal/root"
+)
+
+// reportSchema is the shape of what the reporting commands write with --json. A
+// change that breaks a reader of it is a new number.
+const reportSchema = 1
+
+// ErrUnknown is the error for a tool or a name the project does not have.
+var ErrUnknown = errors.New("not in this project")
+
+// jsonFlag defines the flag every command that reports takes.
+func jsonFlag(set *flag.FlagSet, asJSON *bool) {
+	set.BoolVar(asJSON, "json", false, "report as JSON")
+}
+
+// write reports: as JSON when asked, as lines otherwise.
+func (a App) write(asJSON bool, report any, lines ...string) error {
+	if !asJSON {
+		for _, line := range lines {
+			fmt.Fprintln(a.Stdout, line)
+		}
+
+		return nil
+	}
+
+	encoder := json.NewEncoder(a.Stdout)
+	encoder.SetIndent("", "  ")
+
+	if err := encoder.Encode(report); err != nil {
+		return fmt.Errorf("report: %w", err)
+	}
+
+	return nil
+}
+
+type rootReport struct {
+	Schema int `json:"schema"`
+	// Home is the one directory that holds the whole root, when there is one.
+	Home   string `json:"home,omitempty"`
+	Config string `json:"config"`
+	Data   string `json:"data"`
+	State  string `json:"state"`
+	Store  string `json:"store"`
+}
+
+func (a App) root(arguments []string) error {
+	asJSON := false
+
+	rest, err := flags("root", arguments, func(set *flag.FlagSet) { jsonFlag(set, &asJSON) })
+	if err != nil || len(rest) != 0 {
+		return errUsage
+	}
+
+	settings, err := root.Read(a.Environ, a.Platform)
+	if err != nil {
+		return err
+	}
+
+	home, _ := settings.Root.Home()
+	report := rootReport{
+		Schema: reportSchema, Home: home,
+		Config: settings.Root.Config(), Data: settings.Root.Data(),
+		State: settings.Root.State(), Store: settings.Root.Store(),
+	}
+
+	return a.write(asJSON, report,
+		"config\t"+report.Config, "data\t"+report.Data, "state\t"+report.State, "store\t"+report.Store)
+}
+
+// givenUp is a protection a tool's entry gives up, and the reason it states.
+type givenUp struct {
+	Protection string `json:"protection"`
+	Reason     string `json:"reason"`
+}
+
+// summary is what list says of a tool, and what show starts with.
+type summary struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	// GivesUp is first: it is what a reader must not miss.
+	GivesUp []givenUp `json:"givesUp"`
+	// Evidence names what vouches for the tool beyond its digest.
+	Evidence []string `json:"evidence"`
+	// Locked is whether the lock resolves what the manifest decides today.
+	Locked bool `json:"locked"`
+}
+
+func summarise(name string, entry manifest.Tool, locked lockfile.Tool, platforms []platform.Platform) summary {
+	said := summary{
+		Name: name, Version: entry.Version, GivesUp: []givenUp{}, Evidence: []string{},
+		Locked: locked.Resolves(entry, platforms),
+	}
+
+	for _, protection := range slices.Sorted(maps.Keys(entry.OptOut)) {
+		said.GivesUp = append(said.GivesUp, givenUp{Protection: protection, Reason: entry.OptOut[protection]})
+	}
+
+	return said
+}
+
+// line is a tool in one line: what it gives up before what vouches for it.
+func (s summary) line() string {
+	fields := []string{s.Name, s.Version}
+
+	if len(s.GivesUp) > 0 {
+		protections := make([]string, len(s.GivesUp))
+		for i, each := range s.GivesUp {
+			protections[i] = each.Protection
+		}
+
+		fields = append(fields, "gives up "+strings.Join(protections, ", "))
+	} else {
+		fields = append(fields, "gives up nothing")
+	}
+
+	if len(s.Evidence) > 0 {
+		fields = append(fields, "vouched for by "+strings.Join(s.Evidence, ", "))
+	} else {
+		fields = append(fields, "vouched for by its digest alone")
+	}
+
+	if !s.Locked {
+		fields = append(fields, "not locked")
+	}
+
+	return strings.Join(fields, "\t")
+}
+
+// lockAsWritten is the project's lock whatever it was resolved for, and an empty
+// one for a project that has none: reporting works on a stale project.
+func lockAsWritten(of project.Project) (lockfile.Lock, error) {
+	lock, err := of.LockAsWritten()
+	if errors.Is(err, project.ErrNotLocked) {
+		return lockfile.Lock{}, nil
+	}
+
+	return lock, err
+}
+
+type listReport struct {
+	Schema int       `json:"schema"`
+	Tools  []summary `json:"tools"`
+}
+
+func (a App) list(arguments []string) error {
+	asJSON := false
+
+	rest, err := flags("list", arguments, func(set *flag.FlagSet) { jsonFlag(set, &asJSON) })
+	if err != nil || len(rest) != 0 {
+		return errUsage
+	}
+
+	_, found, err := a.locate()
+	if err != nil {
+		return err
+	}
+
+	lock, err := lockAsWritten(found)
+	if err != nil {
+		return err
+	}
+
+	report := listReport{Schema: reportSchema, Tools: []summary{}}
+
+	var lines []string
+
+	for _, name := range slices.Sorted(maps.Keys(found.Manifest.Tools)) {
+		said := summarise(name, found.Manifest.Tools[name], lock.Tools[name], found.Manifest.Platforms)
+		report.Tools = append(report.Tools, said)
+		lines = append(lines, said.line())
+	}
+
+	return a.write(asJSON, report, lines...)
+}
+
+type showReport struct {
+	Schema    int             `json:"schema"`
+	Tool      summary         `json:"tool"`
+	Source    string          `json:"source"`
+	Platforms []shownPlatform `json:"platforms"`
+}
+
+// shownPlatform is what the lock records of a tool for one platform.
+type shownPlatform struct {
+	Platform string `json:"platform"`
+	// Host is whether this is the platform of the system hermetic runs on.
+	Host   bool   `json:"host"`
+	URL    string `json:"url"`
+	Digest string `json:"digest"`
+	Size   int64  `json:"size"`
+	Unpack string `json:"unpack"`
+	Tree   string `json:"tree"`
+	// Installed is whether this root's store holds the tree.
+	Installed bool        `json:"installed"`
+	Provides  []shownName `json:"provides"`
+}
+
+// shownName is a name a tool is run by.
+type shownName struct {
+	Name string `json:"name"`
+	// Path is where the file is in the tool's tree.
+	Path string `json:"path"`
+	// Digest is the file's own, which is what to authorise it by: a path in the
+	// store is an address. Known once the tool is installed.
+	Digest string `json:"digest,omitempty"`
+}
+
+func (a App) show(arguments []string) error {
+	asJSON := false
+
+	rest, err := flags("show", arguments, func(set *flag.FlagSet) { jsonFlag(set, &asJSON) })
+	if err != nil || len(rest) != 1 {
+		return errUsage
+	}
+
+	opened, err := a.open(true)
+	if err != nil {
+		return err
+	}
+
+	name := rest[0]
+
+	entry, err := tool(opened.project, name)
+	if err != nil {
+		return err
+	}
+
+	lock, err := lockAsWritten(opened.project)
+	if err != nil {
+		return err
+	}
+
+	locked := lock.Tools[name]
+	report := showReport{
+		Schema: reportSchema,
+		Tool:   summarise(name, entry, locked, opened.project.Manifest.Platforms),
+		Source: entry.Source, Platforms: []shownPlatform{},
+	}
+
+	// On a system hermetic has no name for, no platform is the host's.
+	host, _ := platform.Host()
+
+	for _, target := range sortedPlatforms(locked.Assets) {
+		shown, err := opened.platform(target, locked.Assets[target], target == host)
+		if err != nil {
+			return err
+		}
+
+		report.Platforms = append(report.Platforms, shown)
+	}
+
+	return a.write(asJSON, report, report.lines()...)
+}
+
+// tool is the project's entry for a tool, or [ErrUnknown] naming those it has.
+func tool(of project.Project, name string) (manifest.Tool, error) {
+	entry, found := of.Manifest.Tools[name]
+	if !found {
+		return manifest.Tool{}, fmt.Errorf("%w: the tool %q (the project's tools: %s)",
+			ErrUnknown, name, strings.Join(slices.Sorted(maps.Keys(of.Manifest.Tools)), ", "))
+	}
+
+	return entry, nil
+}
+
+func sortedPlatforms(assets map[platform.Platform]lockfile.Asset) []platform.Platform {
+	return slices.SortedFunc(maps.Keys(assets), func(a, b platform.Platform) int {
+		return strings.Compare(a.String(), b.String())
+	})
+}
+
+// platform is what show says of one platform's file. The digests of the files it
+// provides are read from the store, for the host's platform alone and when the
+// store holds them.
+func (s session) platform(target platform.Platform, asset lockfile.Asset, host bool) (shownPlatform, error) {
+	shown := shownPlatform{
+		Platform: target.String(), Host: host,
+		URL: asset.URL, Digest: asset.Digest.String(), Size: asset.Size,
+		Unpack: string(asset.Unpack), Tree: asset.Tree.String(), Provides: []shownName{},
+	}
+
+	_, held, err := s.store.Tree(asset.Tree)
+	if err != nil {
+		return shownPlatform{}, err
+	}
+
+	shown.Installed = held
+
+	for _, name := range slices.Sorted(maps.Keys(asset.Provides)) {
+		provided := shownName{Name: name, Path: asset.Provides[name]}
+
+		if held && host {
+			file, err := s.store.Executable(asset.Tree, provided.Path)
+			if err != nil {
+				return shownPlatform{}, err
+			}
+
+			named, err := digestOf(file)
+			if err != nil {
+				return shownPlatform{}, err
+			}
+
+			provided.Digest = named.String()
+		}
+
+		shown.Provides = append(shown.Provides, provided)
+	}
+
+	return shown, nil
+}
+
+func digestOf(file string) (digest.Digest, error) {
+	opened, err := os.Open(file) // #nosec G304 -- a file of the store, named by the lock.
+	if err != nil {
+		return digest.Digest{}, fmt.Errorf("hash %s: %w", file, err)
+	}
+
+	defer opened.Close() //nolint:errcheck // read only: nothing to lose at close.
+
+	hashed := digest.NewHash()
+	if _, err := io.Copy(hashed, opened); err != nil {
+		return digest.Digest{}, fmt.Errorf("hash %s: %w", file, err)
+	}
+
+	return hashed.Digest(), nil
+}
+
+func (r showReport) lines() []string {
+	lines := []string{r.Tool.Name + " " + r.Tool.Version, "source\t" + r.Source}
+
+	for _, each := range r.Tool.GivesUp {
+		lines = append(lines, "gives up\t"+each.Protection+": "+each.Reason)
+	}
+
+	if len(r.Tool.Evidence) > 0 {
+		lines = append(lines, "vouched for by\t"+strings.Join(r.Tool.Evidence, ", "))
+	} else {
+		lines = append(lines, "vouched for by\tits digest alone")
+	}
+
+	if !r.Tool.Locked {
+		lines = append(lines, "not locked\tto resolve it: hermetic lock")
+	}
+
+	for _, each := range r.Platforms {
+		title := each.Platform
+		if each.Host {
+			title += " (this host)"
+		}
+
+		state := "not in the store"
+		if each.Installed {
+			state = "in the store"
+		}
+
+		lines = append(lines,
+			title,
+			"  url\t"+each.URL,
+			"  digest\t"+each.Digest,
+			fmt.Sprintf("  size\t%d", each.Size),
+			"  unpack\t"+each.Unpack,
+			"  tree\t"+each.Tree+"\t"+state,
+		)
+
+		for _, provided := range each.Provides {
+			line := "  provides\t" + provided.Name + "\t" + provided.Path
+			if provided.Digest != "" {
+				line += "\t" + provided.Digest
+			}
+
+			lines = append(lines, line)
+		}
+	}
+
+	return lines
+}
+
+// hostAsset is what the lock records of a tool for this host, in a project made
+// ready for it.
+func (a App) hostAssets(ctx context.Context, opened session) (map[string]lockfile.Tool, platform.Platform, error) {
+	if _, err := a.tools(ctx, opened); err != nil {
+		return nil, platform.Platform{}, err
+	}
+
+	lock, err := opened.project.Lock()
+	if err != nil {
+		return nil, platform.Platform{}, err
+	}
+
+	host, err := platform.Host()
+	if err != nil {
+		return nil, platform.Platform{}, err
+	}
+
+	return lock.Tools, host, nil
+}
+
+type whichReport struct {
+	Schema int    `json:"schema"`
+	Name   string `json:"name"`
+	// Tool and Version are the tool that provides the name.
+	Tool    string `json:"tool"`
+	Version string `json:"version"`
+	Path    string `json:"path"`
+}
+
+func (a App) which(ctx context.Context, arguments []string) error {
+	asJSON, offline := false, false
+
+	rest, err := flags("which", arguments, func(set *flag.FlagSet) {
+		jsonFlag(set, &asJSON)
+		offlineFlag(set, &offline)
+	})
+	if err != nil || len(rest) != 1 {
+		return errUsage
+	}
+
+	opened, err := a.open(offline)
+	if err != nil {
+		return err
+	}
+
+	tools, host, err := a.hostAssets(ctx, opened)
+	if err != nil {
+		return err
+	}
+
+	report := whichReport{Schema: reportSchema, Name: rest[0]}
+
+	for _, name := range slices.Sorted(maps.Keys(tools)) {
+		asset := tools[name].Assets[host]
+
+		where, provided := asset.Provides[report.Name]
+		if !provided {
+			continue
+		}
+
+		report.Tool, report.Version = name, tools[name].Version
+
+		report.Path, err = opened.store.Executable(asset.Tree, where)
+		if err != nil {
+			return err
+		}
+
+		return a.write(asJSON, report, report.Path)
+	}
+
+	return fmt.Errorf("%w: no tool provides the name %q", ErrUnknown, report.Name)
+}
+
+type pathReport struct {
+	Schema  int    `json:"schema"`
+	Tool    string `json:"tool"`
+	Version string `json:"version"`
+	Path    string `json:"path"`
+}
+
+func (a App) path(ctx context.Context, arguments []string) error {
+	asJSON, offline := false, false
+
+	rest, err := flags("path", arguments, func(set *flag.FlagSet) {
+		jsonFlag(set, &asJSON)
+		offlineFlag(set, &offline)
+	})
+	if err != nil || len(rest) != 1 {
+		return errUsage
+	}
+
+	opened, err := a.open(offline)
+	if err != nil {
+		return err
+	}
+
+	_, err = tool(opened.project, rest[0])
+	if err != nil {
+		return err
+	}
+
+	tools, host, err := a.hostAssets(ctx, opened)
+	if err != nil {
+		return err
+	}
+
+	locked := tools[rest[0]]
+
+	tree, _, err := opened.store.Tree(locked.Assets[host].Tree)
+	if err != nil {
+		return err
+	}
+
+	report := pathReport{Schema: reportSchema, Tool: rest[0], Version: locked.Version, Path: tree}
+
+	return a.write(asJSON, report, report.Path)
+}

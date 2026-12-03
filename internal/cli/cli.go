@@ -4,6 +4,11 @@
 //	hermetic lock                      resolve the manifest into the lock
 //	hermetic install                   fetch what the lock names for this host
 //	hermetic exec [--explain] -- …     run a command in the sealed environment
+//	hermetic list                      the project's tools, and what each gives up
+//	hermetic show <tool>               everything about one tool
+//	hermetic which <name>              the file a name runs
+//	hermetic path <tool>               the directory a tool is unpacked in
+//	hermetic root                      where hermetic keeps its files
 //	hermetic version
 package cli
 
@@ -44,10 +49,17 @@ const (
 )
 
 const usage = `usage:
-  hermetic lock                    resolve the manifest into the lock
-  hermetic install                 fetch what the lock names for this host
-  hermetic exec [--explain] -- <command> [<argument>…]
+  hermetic lock [--offline]        resolve the manifest into the lock
+  hermetic install [--offline]     fetch what the lock names for this host
+  hermetic exec [--offline] [--explain] -- <command> [<argument>…]
                                    run a command in the sealed environment
+  hermetic list [--json]           the project's tools, and what each gives up
+  hermetic show [--json] <tool>    everything about one tool
+  hermetic which [--offline] [--json] <name>
+                                   the file a name runs
+  hermetic path [--offline] [--json] <tool>
+                                   the directory a tool is unpacked in
+  hermetic root [--json]           where hermetic keeps its files
   hermetic version
 `
 
@@ -130,6 +142,16 @@ func (a App) dispatch(ctx context.Context) error {
 		return a.install(ctx, arguments)
 	case "exec":
 		return a.exec(ctx, arguments)
+	case "list":
+		return a.list(arguments)
+	case "show":
+		return a.show(arguments)
+	case "which":
+		return a.which(ctx, arguments)
+	case "path":
+		return a.path(ctx, arguments)
+	case "root":
+		return a.root(arguments)
 	default:
 		return errUsage
 	}
@@ -174,16 +196,30 @@ type session struct {
 	fetch    *fetch.Client
 }
 
-func (a App) open() (session, error) {
+// locate reads hermetic's settings and finds the project, and touches nothing.
+func (a App) locate() (root.Settings, project.Project, error) {
 	settings, err := root.Read(a.Environ, a.Platform)
 	if err != nil {
-		return session{}, err
+		return root.Settings{}, project.Project{}, err
 	}
 
 	found, err := project.Find(a.Dir, settings.Project)
 	if err != nil {
+		return root.Settings{}, project.Project{}, err
+	}
+
+	return settings, found, nil
+}
+
+// open is the project with the root's store; offline is what the command line
+// asked, besides what the environment says.
+func (a App) open(offline bool) (session, error) {
+	settings, found, err := a.locate()
+	if err != nil {
 		return session{}, err
 	}
+
+	settings.Offline = settings.Offline || offline
 
 	held, err := store.Open(settings.Root.Store(), settings.Root.Verified(), store.Limits{})
 	if err != nil {
@@ -198,16 +234,24 @@ func (a App) open() (session, error) {
 	}, nil
 }
 
+// offlineFlag defines the flag every command that may reach the network takes.
+func offlineFlag(set *flag.FlagSet, offline *bool) {
+	set.BoolVar(offline, "offline", false, "make any network access an error")
+}
+
 func (a App) report(line string) {
 	fmt.Fprintln(a.Stderr, line)
 }
 
 func (a App) lock(ctx context.Context, arguments []string) error {
-	if rest, err := flags("lock", arguments, nil); err != nil || len(rest) != 0 {
+	offline := false
+
+	rest, err := flags("lock", arguments, func(set *flag.FlagSet) { offlineFlag(set, &offline) })
+	if err != nil || len(rest) != 0 {
 		return errUsage
 	}
 
-	opened, err := a.open()
+	opened, err := a.open(offline)
 	if err != nil {
 		return err
 	}
@@ -268,11 +312,14 @@ func (a App) tools(ctx context.Context, opened session) (string, error) {
 }
 
 func (a App) install(ctx context.Context, arguments []string) error {
-	if rest, err := flags("install", arguments, nil); err != nil || len(rest) != 0 {
+	offline := false
+
+	rest, err := flags("install", arguments, func(set *flag.FlagSet) { offlineFlag(set, &offline) })
+	if err != nil || len(rest) != 0 {
 		return errUsage
 	}
 
-	opened, err := a.open()
+	opened, err := a.open(offline)
 	if err != nil {
 		return err
 	}
@@ -283,16 +330,17 @@ func (a App) install(ctx context.Context, arguments []string) error {
 }
 
 func (a App) exec(ctx context.Context, arguments []string) error {
-	explain := false
+	explain, offline := false, false
 
 	command, err := flags("exec", arguments, func(set *flag.FlagSet) {
+		offlineFlag(set, &offline)
 		set.BoolVar(&explain, "explain", false, "list each variable and the layer that let it in")
 	})
 	if err != nil || (len(command) == 0 && !explain) {
 		return errUsage
 	}
 
-	opened, err := a.open()
+	opened, err := a.open(offline)
 	if err != nil {
 		return err
 	}
