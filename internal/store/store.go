@@ -153,6 +153,10 @@ func (s *Store) held(kind string, name digest.Digest, check func(path string) er
 		return "", false, err
 	}
 
+	if err := persist(path); err != nil {
+		return "", false, err
+	}
+
 	if err := s.record(kind, name); err != nil {
 		return "", false, err
 	}
