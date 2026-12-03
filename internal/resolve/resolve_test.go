@@ -222,7 +222,7 @@ func TestLockRefuses(t *testing.T) {
 		},
 		"a name that is not in the archive": {[]string{`"fmt/bin/fmt"`, `"fmt/bin/other"`}, resolve.ErrDescription},
 		"a name that is not executable":     {[]string{`"fmt/bin/fmt"`, `"fmt/README"`}, resolve.ErrDescription},
-		"a format hermetic does not unpack": {[]string{`unpack = "tar.gz"`, `unpack = "zip"`}, resolve.ErrDescription},
+		"a format hermetic does not unpack": {[]string{`unpack = "tar.gz"`, `unpack = "rar"`}, resolve.ErrDescription},
 		"a file that is not the format":     {[]string{`unpack = "none"`, `unpack = "tar.gz"`}, store.ErrUnsupported},
 		"a version nobody published":        {[]string{`version = "v0.9.0"`, `version = "v0.9.9"`}, fetch.ErrStatus},
 	} {
