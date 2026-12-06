@@ -14,12 +14,17 @@
 //	requires = { hermetic = ">= 1.2.0" }
 //
 //	[tools.fmt]
-//	source = "https://example.org/fmt/{version}/fmt_{os}_{arch}.tar.gz"
-//	version = "v1.4.2"
-//	unpack = "tar.gz"
-//	provides = { fmt = "fmt_{os}_{arch}/bin/fmt" }
+//	source = "https://example.org/fmt/{tag}/fmt_{version}_{os}_{arch}.{ext}"
+//	version = "1.4.2"
+//	tag = "v{version}"
+//	ext = { default = "tar.gz", windows = "zip" }
+//	provides = { fmt = "fmt_{os}_{arch}/bin/fmt{exe}" }
 //	names.os = { darwin = "macOS" }
 //	opt-out.authenticity = "not signed, no provenance"
+//
+//	[tools.fmt.platform."darwin/arm64"]
+//	source = "https://example.org/fmt/{tag}/fmt_{version}_macOS_universal.zip"
+//	unpack = "zip"
 package manifest
 
 import (
@@ -87,8 +92,17 @@ type Tool struct {
 	Source string
 	// Version is the version the project uses.
 	Version string
-	// Unpack is how the file becomes a tree.
+	// Tag is the publisher's name for the release of a version, with
+	// {version}: "v{version}". Empty, it is the version.
+	Tag string
+	// Unpack is how the file becomes a tree, on every platform; empty, it is
+	// the platform's extension.
 	Unpack string
+	// Ext is the file's extension by operating system, and under "default" for
+	// the others.
+	Ext map[string]string
+	// Platform is what differs for one platform, by platform.
+	Platform map[platform.Platform]Override
 	// Provides maps each name the tool is run by to its path in the tree, with
 	// placeholders.
 	Provides map[string]string
@@ -116,13 +130,16 @@ type requires struct {
 }
 
 type tool struct {
-	Source       string            `toml:"source"`
-	Version      string            `toml:"version"`
-	Unpack       string            `toml:"unpack"`
-	Provides     map[string]string `toml:"provides"`
-	Names        names             `toml:"names"`
-	OptOut       map[string]string `toml:"opt-out"`
-	Authenticity authenticity      `toml:"authenticity"`
+	Source       string              `toml:"source"`
+	Version      string              `toml:"version"`
+	Tag          string              `toml:"tag"`
+	Unpack       string              `toml:"unpack"`
+	Ext          map[string]string   `toml:"ext"`
+	Provides     map[string]string   `toml:"provides"`
+	Platform     map[string]override `toml:"platform"`
+	Names        names               `toml:"names"`
+	OptOut       map[string]string   `toml:"opt-out"`
+	Authenticity authenticity        `toml:"authenticity"`
 }
 
 type names struct {
@@ -283,13 +300,18 @@ func checkTool(name string, entry tool) (Tool, error) {
 		return Tool{}, invalid("source = %q is not an https URL", entry.Source)
 	case !version.MatchString(entry.Version):
 		return Tool{}, invalid("version = %q is not a version", entry.Version)
-	case entry.Unpack == "":
-		return Tool{}, invalid("unpack is required")
+	case entry.Unpack == "" && entry.Ext[extDefault] == "":
+		return Tool{}, invalid("unpack is required, or ext with a default")
 	case len(entry.Provides) == 0:
 		return Tool{}, invalid("provides names nothing to run")
 	}
 
-	err := errors.Join(
+	overrides, err := checkDescription(table, entry)
+	if err != nil {
+		return Tool{}, err
+	}
+
+	err = errors.Join(
 		checkPlaceholders(table+".source", entry.Source, assetPlaceholders()...),
 		checkProvides(table, entry.Provides),
 		checkNames(table+".names.os", "os", entry.Names.OS),
@@ -306,8 +328,13 @@ func checkTool(name string, entry tool) (Tool, error) {
 	}
 
 	checked := Tool{
-		Source: entry.Source, Version: entry.Version, Unpack: entry.Unpack, Provides: entry.Provides,
+		Source: entry.Source, Version: entry.Version, Tag: entry.Tag, Unpack: entry.Unpack, Ext: entry.Ext,
+		Provides: entry.Provides, Platform: overrides,
 		OS: entry.Names.OS, Arch: entry.Names.Arch, OptOut: entry.OptOut, Authenticity: evidence,
+	}
+
+	if err := checked.checkExt(table); err != nil {
+		return Tool{}, err
 	}
 
 	if _, givenUp := entry.OptOut[OptOutAuthenticity]; givenUp && len(checked.Evidence()) > 0 {
@@ -403,6 +430,7 @@ func (t Tool) Decision() digest.Digest {
 	}
 
 	lines = append(lines, t.Authenticity.decisions()...)
+	lines = append(lines, t.described()...)
 
 	slices.Sort(lines)
 
