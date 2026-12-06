@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-
-	"github.com/forkcloser/hermetic/internal/platform"
 )
 
 // The placeholders a value may hold. There is no other syntax in braces, and no
@@ -16,11 +14,16 @@ const (
 	versionPlaceholder = "{version}"
 	osPlaceholder      = "{os}"
 	archPlaceholder    = "{arch}"
+	tagPlaceholder     = "{tag}"
+	extPlaceholder     = "{ext}"
+	exePlaceholder     = "{exe}"
 )
 
 // assetPlaceholders is what a tool's source and the paths it provides may hold.
 func assetPlaceholders() []string {
-	return []string{versionPlaceholder, osPlaceholder, archPlaceholder}
+	return []string{
+		versionPlaceholder, tagPlaceholder, osPlaceholder, archPlaceholder, extPlaceholder, exePlaceholder,
+	}
 }
 
 // checkPlaceholders refuses a value holding braces that are not one of allowed;
@@ -66,23 +69,6 @@ func (m Manifest) Paths(project string) []string {
 	}
 
 	return added
-}
-
-// Asset is where the tool's file is for a platform, and where each name it
-// provides is in the tree that file unpacks to.
-func (t Tool) Asset(target platform.Platform) (string, map[string]string) {
-	expand := strings.NewReplacer(
-		versionPlaceholder, t.Version,
-		osPlaceholder, named(t.OS, target.OS()),
-		archPlaceholder, named(t.Arch, target.Arch()),
-	)
-
-	provides := make(map[string]string, len(t.Provides))
-	for name, where := range t.Provides {
-		provides[name] = expand.Replace(where)
-	}
-
-	return expand.Replace(t.Source), provides
 }
 
 // named is the publisher's name for what hermetic calls ours.

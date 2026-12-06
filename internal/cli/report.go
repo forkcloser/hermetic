@@ -128,11 +128,11 @@ func summarise(name string, entry manifest.Tool, locked lockfile.Tool, platforms
 	}
 
 	if who := entry.Authenticity.Attestation; who != nil {
-		said.Trusts = append(said.Trusts, trust(manifest.EvidenceAttestation, *who, entry.Version))
+		said.Trusts = append(said.Trusts, trust(manifest.EvidenceAttestation, *who, entry.Ref(who.Source)))
 	}
 
 	if signed := entry.Authenticity.Sigstore; signed != nil {
-		said.Trusts = append(said.Trusts, trust(manifest.EvidenceSigstore, signed.Identity, entry.Version))
+		said.Trusts = append(said.Trusts, trust(manifest.EvidenceSigstore, signed.Identity, entry.Ref(signed.Source)))
 	}
 
 	return said
@@ -154,7 +154,7 @@ type trusted struct {
 	Runners      string `json:"runners,omitempty"`
 }
 
-func trust(kind string, who manifest.Identity, version string) trusted {
+func trust(kind string, who manifest.Identity, ref string) trusted {
 	if who.Signer.Issuer != "" {
 		return trusted{Evidence: kind, Signer: who.Signer.Subject, Issuer: who.Signer.Issuer}
 	}
@@ -162,7 +162,7 @@ func trust(kind string, who manifest.Identity, version string) trusted {
 	return trusted{
 		Evidence: kind, Signer: who.Signer.Workflow,
 		Repository: who.Source.Repository, RepositoryID: who.Source.ID, OwnerID: who.Source.OwnerID,
-		Ref: who.Source.RefFor(version), Runners: who.Signer.Runners,
+		Ref: ref, Runners: who.Signer.Runners,
 	}
 }
 

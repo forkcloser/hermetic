@@ -101,9 +101,9 @@ func TestAsset(t *testing.T) {
 			map[string]string{"fmt": "fmt_linux_x86_64/bin/fmt", "fmt-lsp": "fmt_linux_x86_64/bin/lsp"},
 		},
 	} {
-		url, provides := fmt.Asset(platformNamed(t, name))
-		if url != want.url || !maps.Equal(provides, want.provides) {
-			t.Errorf("Asset(%s) = %q, %v", name, url, provides)
+		described := fmt.Asset(platformNamed(t, name))
+		if described.URL != want.url || !maps.Equal(described.Provides, want.provides) || described.Unpack != "tar.gz" {
+			t.Errorf("Asset(%s) = %+v", name, described)
 		}
 	}
 }

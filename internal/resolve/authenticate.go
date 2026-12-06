@@ -32,7 +32,7 @@ func (r Resolver) authenticate(
 	provenance := false
 
 	if who := entry.Authenticity.Attestation; who != nil {
-		built, err := r.attested(ctx, identity(*who, entry.Version), blob, exchange)
+		built, err := r.attested(ctx, identity(*who, entry.Ref(who.Source)), blob, exchange)
 		if err != nil {
 			return false, fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceAttestation, err)
 		}
@@ -45,7 +45,7 @@ func (r Resolver) authenticate(
 
 		statement, err := r.signed(
 			ctx,
-			identity(signed.Identity, entry.Version),
+			identity(signed.Identity, entry.Ref(signed.Source)),
 			bundle,
 			checksums,
 			file,
@@ -166,12 +166,12 @@ func listed(checksums []byte, file string, content digest.Digest) error {
 	return nil
 }
 
-// identity is whom the project trusts, for one version of the tool.
-func identity(who manifest.Identity, version string) verify.Identity {
+// identity is whom the project trusts, building from a ref.
+func identity(who manifest.Identity, ref string) verify.Identity {
 	return verify.Identity{
 		Source: verify.Source{
 			Repository: who.Source.Repository, ID: who.Source.ID, OwnerID: who.Source.OwnerID,
-			Ref: who.Source.RefFor(version),
+			Ref: ref,
 		},
 		Workflow:  who.Signer.Workflow,
 		AnyRunner: who.Signer.Runners == manifest.RunnersAny,

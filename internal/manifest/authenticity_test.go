@@ -38,7 +38,7 @@ func TestParseAuthenticity(t *testing.T) {
 	}
 
 	attested := fmt.Authenticity.Attestation
-	if attested.Source.RefFor(fmt.Version) != "refs/tags/v1.4.2" || attested.Signer.Runners != manifest.RunnersHosted ||
+	if fmt.Ref(attested.Source) != "refs/tags/v1.4.2" || attested.Signer.Runners != manifest.RunnersHosted ||
 		attested.Source.ID != 81234567 || attested.Source.OwnerID != 9876543 {
 		t.Errorf("attestation: %+v", attested)
 	}
@@ -73,7 +73,7 @@ func TestParseRefusesAuthenticity(t *testing.T) {
 		"no bundle":                    {`bundle = "{url}.sigstore.json"`, ``},
 		"a bundle that is not a URL":   {`"{url}.sigstore.json"`, `"fmt.sigstore.json"`},
 		"a bundle over http":           {`"{url}.sigstore.json"`, `"http://example.org/fmt.sigstore.json"`},
-		"checksums with a placeholder": {`{version}/checksums.txt`, `{tag}/checksums.txt`},
+		"checksums with a placeholder": {`{version}/checksums.txt`, `{release}/checksums.txt`},
 		"an unknown kind of evidence":  {`[tools.fmt.authenticity.sigstore]`, `[tools.fmt.authenticity.notary]`},
 		"evidence, and it given up":    {`provides = { fmt = "fmt" }`, "provides = { fmt = \"fmt\" }\nopt-out.authenticity = \"why\""},
 	} {

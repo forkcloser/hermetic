@@ -50,7 +50,7 @@ type Source struct {
 	Repository  string
 	ID, OwnerID int64
 	// Ref is the git ref a release is built from, where {version} is the
-	// tool's version and * any run of characters.
+	// tool's version, {tag} its release's tag and * any run of characters.
 	Ref string
 }
 
@@ -92,21 +92,14 @@ func (t Tool) Evidence() []string {
 // Signed is where the tool's sigstore bundle is for a platform, and the file of
 // checksums it signs, or empty when it signs the tool's file.
 func (t Tool) Signed(target platform.Platform) (bundle, checksums string) {
-	address, _ := t.Asset(target)
-
-	expand := strings.NewReplacer(
-		urlPlaceholder, address,
-		versionPlaceholder, t.Version,
-		osPlaceholder, named(t.OS, target.OS()),
-		archPlaceholder, named(t.Arch, target.Arch()),
-	)
+	expand := strings.NewReplacer(append(t.expansions(target), urlPlaceholder, t.Asset(target).URL)...)
 
 	return expand.Replace(t.Authenticity.Sigstore.Bundle), expand.Replace(t.Authenticity.Sigstore.Checksums)
 }
 
-// RefFor is the source's ref for a version of the tool.
-func (s Source) RefFor(version string) string {
-	return strings.ReplaceAll(s.Ref, versionPlaceholder, version)
+// Ref is the ref a source of the tool is built from, for the tool's version.
+func (t Tool) Ref(from Source) string {
+	return strings.NewReplacer(versionPlaceholder, t.Version, tagPlaceholder, t.Release()).Replace(from.Ref)
 }
 
 // authenticity, identity and the rest are the manifest as TOML holds it.
@@ -233,14 +226,14 @@ func checkIdentity(where string, from *source, signedBy signer) (Identity, error
 			"which a rename or a new owner of the name does not keep (gh api repos/%s --jq '.id, .owner.id')",
 			from.Repository, from.Repository)
 	case !refPattern.MatchString(from.Ref):
-		return invalid("source.ref = %q is not a branch or a tag (refs/tags/%s)", from.Ref, versionPlaceholder)
+		return invalid("source.ref = %q is not a branch or a tag (refs/tags/%s)", from.Ref, tagPlaceholder)
 	case !workflowPath.MatchString(signedBy.Workflow):
 		return invalid("signer.workflow = %q is not owner/repository/.github/workflows/<file>", signedBy.Workflow)
 	case signedBy.Runners != "" && signedBy.Runners != RunnersHosted && signedBy.Runners != RunnersAny:
 		return invalid("signer.runners = %q is neither %s nor %s", signedBy.Runners, RunnersHosted, RunnersAny)
 	}
 
-	if err := checkPlaceholders(where+".source.ref", from.Ref, versionPlaceholder); err != nil {
+	if err := checkPlaceholders(where+".source.ref", from.Ref, versionPlaceholder, tagPlaceholder); err != nil {
 		return Identity{}, err
 	}
 
