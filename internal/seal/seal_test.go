@@ -229,3 +229,74 @@ func TestTheProjectsDirectoriesComeAfterItsTools(t *testing.T) {
 		t.Errorf("PATH on Windows = %q, want it to start with %q", path.Value, want)
 	}
 }
+
+func TestTheHostPassesWhatItNamesToEveryProject(t *testing.T) {
+	t.Parallel()
+
+	with := rules()
+	with.Host = []string{"SSH_AUTH_SOCK", "AWS_*", "GITHUB_TOKEN"}
+
+	sealed := seal.Environment(with, []string{
+		"SSH_AUTH_SOCK=/tmp/agent", "AWS_PROFILE=dev", "AWS=not AWS_", "GITHUB_TOKEN=secret", "GOFLAGS=-mod=mod",
+	}, "linux")
+
+	for name, layer := range map[string]seal.Layer{
+		"SSH_AUTH_SOCK": seal.LayerHost,
+		"AWS_PROFILE":   seal.LayerHost,
+		// The project asks for it as well, and the later layer names it.
+		"GITHUB_TOKEN": seal.LayerPass,
+	} {
+		if found, passed := find(sealed, name); !passed || found.Layer != layer || !found.Layer.FromCaller() {
+			t.Errorf("%s: %+v, passed %v; want it from %s", name, found, passed, layer)
+		}
+	}
+
+	for _, name := range []string{"AWS", "GOFLAGS"} {
+		if _, passed := find(sealed, name); passed {
+			t.Errorf("%s passed, and nothing names it", name)
+		}
+	}
+}
+
+func TestAStepOfGitHubActionsGetsWhatTheJobIs(t *testing.T) {
+	t.Parallel()
+
+	job := []string{
+		"CI=true", "GITHUB_SHA=0123abcd", "GITHUB_OUTPUT=/runner/output", "RUNNER_TEMP=/runner/tmp",
+		"ACTIONS_ID_TOKEN_REQUEST_TOKEN=a-secret", "ACTIONS_RUNTIME_TOKEN=another", "GH_TOKEN=a-third",
+		"GITHUB_SECRET_OF_MINE=a-fourth",
+	}
+
+	without := rules()
+	without.Pass = nil
+
+	sealed := seal.Environment(without, append([]string{"GITHUB_ACTIONS=true", "GITHUB_TOKEN=secret"}, job...), "linux")
+
+	for _, name := range []string{"CI", "GITHUB_ACTIONS", "GITHUB_SHA", "GITHUB_OUTPUT", "RUNNER_TEMP"} {
+		if found, passed := find(
+			sealed,
+			name,
+		); !passed || found.Layer != seal.LayerActions ||
+			!found.Layer.FromCaller() {
+			t.Errorf("%s: %+v, passed %v; want it from the profile", name, found, passed)
+		}
+	}
+
+	// A credential is the project's to ask for, by name.
+	for _, name := range []string{
+		"GITHUB_TOKEN", "GH_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_RUNTIME_TOKEN", "GITHUB_SECRET_OF_MINE",
+	} {
+		if _, passed := find(sealed, name); passed {
+			t.Errorf("%s passed, and the profile holds no credential", name)
+		}
+	}
+
+	// Elsewhere, the same names are nobody's.
+	for _, caller := range [][]string{job, append([]string{"GITHUB_ACTIONS=false"}, job...)} {
+		for _, variable := range seal.Environment(without, caller, "linux") {
+			if variable.Layer == seal.LayerActions {
+				t.Errorf("%s passed by the profile, outside GitHub Actions", variable.Name)
+			}
+		}
+	}
+}
