@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -189,5 +190,91 @@ func TestGetRefuses(t *testing.T) {
 		if err == nil || (test.want != nil && !errors.Is(err, test.want)) {
 			t.Errorf("%s: Get = %q, %v; want %v", title, read, err, test.want)
 		}
+	}
+}
+
+func TestACredentialGoesToItsHostAlone(t *testing.T) {
+	t.Parallel()
+
+	var mutex sync.Mutex
+
+	presented := map[string]string{}
+
+	record := func(name string) http.HandlerFunc {
+		return func(writer http.ResponseWriter, request *http.Request) {
+			mutex.Lock()
+			presented[name] = request.Header.Get("Authorization")
+			mutex.Unlock()
+
+			content(writer, request)
+		}
+	}
+
+	other := serve(t, record("other"), nil)
+
+	forge := serve(t, func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/elsewhere" {
+			http.Redirect(writer, request, other.URL+"/", http.StatusFound)
+
+			return
+		}
+
+		record("forge")(writer, request)
+	}, nil)
+
+	roots := forge.roots()
+	roots.AddCert(other.Certificate())
+
+	client := fetch.New(fetch.Options{
+		Roots:       roots,
+		Credentials: map[string]string{strings.TrimPrefix(forge.URL, "https://"): "a-secret"},
+	})
+
+	for _, address := range []string{forge.URL + "/", other.URL + "/"} {
+		if _, err := get(t, client, address, fetch.HybridOnly); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if presented["forge"] != "Bearer a-secret" || presented["other"] != "" {
+		t.Errorf("presented: %q", presented)
+	}
+
+	// Where the forge sends the client is not the forge.
+	if _, err := get(t, client, forge.URL+"/elsewhere", fetch.HybridOnly); err != nil {
+		t.Fatal(err)
+	}
+
+	if presented["other"] != "" {
+		t.Errorf("a redirect carried the credential to another host: %q", presented["other"])
+	}
+}
+
+func TestReadHoldsContentToALength(t *testing.T) {
+	t.Parallel()
+
+	served := serve(t, func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/absent" {
+			http.NotFound(writer, request)
+
+			return
+		}
+
+		content(writer, request)
+	}, nil)
+	client := fetch.New(fetch.Options{Roots: served.roots()})
+
+	read, err := client.Read(t.Context(), served.URL+"/", fetch.HybridOnly, int64(len("the content")))
+	if err != nil || string(read) != "the content" {
+		t.Fatalf("got %q, %v", read, err)
+	}
+
+	if _, err = client.Read(t.Context(), served.URL+"/", fetch.HybridOnly, 3); !errors.Is(err, fetch.ErrTooLong) {
+		t.Errorf("got %v, want content too long", err)
+	}
+
+	_, err = client.Read(t.Context(), served.URL+"/absent", fetch.HybridOnly, 100)
+	if !errors.Is(err, fs.ErrNotExist) || !errors.Is(err, fetch.ErrStatus) {
+		t.Errorf("got %v, want a status that says the server does not have it", err)
 	}
 }
