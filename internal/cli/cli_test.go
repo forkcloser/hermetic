@@ -19,6 +19,7 @@ import (
 	"github.com/forkcloser/hermetic/internal/releasetest"
 	"github.com/forkcloser/hermetic/internal/root"
 	"github.com/forkcloser/hermetic/internal/store/storetest"
+	"github.com/forkcloser/hermetic/internal/verify/verifytest"
 )
 
 // asHermetic, set in a child's environment, makes the test binary be hermetic.
@@ -127,6 +128,7 @@ func (r rig) hermetic(environ []string, args ...string) outcome {
 	status := cli.App{
 		Args: args, Environ: environ, Dir: r.project,
 		Stdout: &stdout, Stderr: &stderr, Roots: r.publisher.Roots,
+		GitHub: r.publisher.URL, TrustRoot: verifytest.Read(r.t, verifytest.TrustRoot),
 	}.Run(r.t.Context())
 
 	return outcome{status, stdout.String(), stderr.String()}

@@ -101,15 +101,19 @@ type summary struct {
 	Version string `json:"version"`
 	// GivesUp is first: it is what a reader must not miss.
 	GivesUp []givenUp `json:"givesUp"`
-	// Evidence names what vouches for the tool beyond its digest.
-	Evidence []string `json:"evidence"`
+	// Evidence names what was verified to vouch for the tool beyond its digest,
+	// when it was locked; Provenance, whether that says how it was built.
+	Evidence   []string `json:"evidence"`
+	Provenance bool     `json:"provenance"`
+	// Trusts is whom the manifest says each piece of evidence must be from.
+	Trusts []trusted `json:"trusts"`
 	// Locked is whether the lock resolves what the manifest decides today.
 	Locked bool `json:"locked"`
 }
 
 func summarise(name string, entry manifest.Tool, locked lockfile.Tool, platforms []platform.Platform) summary {
 	said := summary{
-		Name: name, Version: entry.Version, GivesUp: []givenUp{}, Evidence: []string{},
+		Name: name, Version: entry.Version, GivesUp: []givenUp{}, Evidence: []string{}, Trusts: []trusted{},
 		Locked: locked.Resolves(entry, platforms),
 	}
 
@@ -117,7 +121,74 @@ func summarise(name string, entry manifest.Tool, locked lockfile.Tool, platforms
 		said.GivesUp = append(said.GivesUp, givenUp{Protection: protection, Reason: entry.OptOut[protection]})
 	}
 
+	// What the lock says was verified counts only for the decision it was
+	// verified for.
+	if said.Locked && len(locked.Evidence) > 0 {
+		said.Evidence, said.Provenance = locked.Evidence, locked.Provenance
+	}
+
+	if who := entry.Authenticity.Attestation; who != nil {
+		said.Trusts = append(said.Trusts, trust(manifest.EvidenceAttestation, *who, entry.Version))
+	}
+
+	if signed := entry.Authenticity.Sigstore; signed != nil {
+		said.Trusts = append(said.Trusts, trust(manifest.EvidenceSigstore, signed.Identity, entry.Version))
+	}
+
 	return said
+}
+
+// trusted is whom one kind of evidence must be from.
+type trusted struct {
+	Evidence string `json:"evidence"`
+	// Signer is the workflow that signs, or the account's subject; Issuer, who
+	// vouches for an account.
+	Signer string `json:"signer"`
+	Issuer string `json:"issuer,omitempty"`
+	// The source the workflow builds: its repository, GitHub's numbers for it
+	// and its owner, and the ref.
+	Repository   string `json:"repository,omitempty"`
+	RepositoryID int64  `json:"repositoryId,omitempty"`
+	OwnerID      int64  `json:"ownerId,omitempty"`
+	Ref          string `json:"ref,omitempty"`
+	Runners      string `json:"runners,omitempty"`
+}
+
+func trust(kind string, who manifest.Identity, version string) trusted {
+	if who.Signer.Issuer != "" {
+		return trusted{Evidence: kind, Signer: who.Signer.Subject, Issuer: who.Signer.Issuer}
+	}
+
+	return trusted{
+		Evidence: kind, Signer: who.Signer.Workflow,
+		Repository: who.Source.Repository, RepositoryID: who.Source.ID, OwnerID: who.Source.OwnerID,
+		Ref: who.Source.RefFor(version), Runners: who.Signer.Runners,
+	}
+}
+
+func (t trusted) line() string {
+	if t.Issuer != "" {
+		return fmt.Sprintf("%s by the account %s, vouched for by %s", t.Evidence, t.Signer, t.Issuer)
+	}
+
+	return fmt.Sprintf("%s by %s, building %s (id %d, owner %d) at %s, on %s runners",
+		t.Evidence, t.Signer, t.Repository, t.RepositoryID, t.OwnerID, t.Ref, t.Runners)
+}
+
+// vouched says what vouches for the tool beyond its digest.
+func (s summary) vouched() string {
+	switch {
+	case len(s.Evidence) == 0 && len(s.Trusts) > 0:
+		// Evidence the manifest names vouches for nothing until a lock says it
+		// was verified.
+		return "vouched for by nothing verified yet"
+	case len(s.Evidence) == 0:
+		return "vouched for by its digest alone"
+	case s.Provenance:
+		return "vouched for by " + strings.Join(s.Evidence, ", ") + ", with provenance"
+	default:
+		return "vouched for by " + strings.Join(s.Evidence, ", ")
+	}
 }
 
 // line is a tool in one line: what it gives up before what vouches for it.
@@ -135,11 +206,7 @@ func (s summary) line() string {
 		fields = append(fields, "gives up nothing")
 	}
 
-	if len(s.Evidence) > 0 {
-		fields = append(fields, "vouched for by "+strings.Join(s.Evidence, ", "))
-	} else {
-		fields = append(fields, "vouched for by its digest alone")
-	}
+	fields = append(fields, s.vouched())
 
 	if !s.Locked {
 		fields = append(fields, "not locked")
@@ -354,10 +421,10 @@ func (r showReport) lines() []string {
 		lines = append(lines, "gives up\t"+each.Protection+": "+each.Reason)
 	}
 
-	if len(r.Tool.Evidence) > 0 {
-		lines = append(lines, "vouched for by\t"+strings.Join(r.Tool.Evidence, ", "))
-	} else {
-		lines = append(lines, "vouched for by\tits digest alone")
+	lines = append(lines, strings.Replace(r.Tool.vouched(), "vouched for by ", "vouched for by\t", 1))
+
+	for _, each := range r.Tool.Trusts {
+		lines = append(lines, "trusts\t"+each.line())
 	}
 
 	if !r.Tool.Locked {

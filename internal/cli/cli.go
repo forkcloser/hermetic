@@ -19,6 +19,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -28,6 +29,7 @@ import (
 	"github.com/mycophonic/primordium/filesystem/flock"
 
 	"github.com/forkcloser/hermetic/internal/fetch"
+	"github.com/forkcloser/hermetic/internal/github"
 	"github.com/forkcloser/hermetic/internal/lockfile"
 	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/prepare"
@@ -37,6 +39,7 @@ import (
 	"github.com/forkcloser/hermetic/internal/run"
 	"github.com/forkcloser/hermetic/internal/seal"
 	"github.com/forkcloser/hermetic/internal/store"
+	"github.com/forkcloser/hermetic/internal/verify"
 )
 
 // Exit statuses of hermetic itself. A command run by exec exits with its own.
@@ -87,6 +90,11 @@ type App struct {
 	Stdout, Stderr io.Writer
 	// Roots is the certificate authorities trusted, the system's when nil.
 	Roots *x509.CertPool
+	// GitHub is where GitHub's API answers, github.com's when empty.
+	GitHub string
+	// TrustRoot is the sigstore trust root evidence is verified against, as
+	// sigstore's trusted_root.json; the public one, kept fresh, when nil.
+	TrustRoot []byte
 }
 
 // Main runs the command line of this process, and returns the status to exit
@@ -213,6 +221,8 @@ type session struct {
 	project  project.Project
 	store    *store.Store
 	fetch    *fetch.Client
+	// github is where GitHub's API answers.
+	github string
 }
 
 // locate reads hermetic's settings and finds the project, and touches nothing.
@@ -249,12 +259,44 @@ func (a App) open(offline bool) (session, error) {
 		return session{}, err
 	}
 
+	api := a.GitHub
+	if api == "" {
+		api = github.API
+	}
+
+	credentials := map[string]string{}
+
+	// The token goes to the API's host, and to no host an answer of the API
+	// names.
+	if parsed, err := url.Parse(api); err == nil && settings.GitHubToken != "" {
+		credentials[parsed.Host] = settings.GitHubToken
+	}
+
 	return session{
 		settings: settings,
 		project:  found,
 		store:    held,
-		fetch:    fetch.New(fetch.Options{Offline: settings.Offline, Roots: a.Roots}),
+		fetch:    fetch.New(fetch.Options{Offline: settings.Offline, Roots: a.Roots, Credentials: credentials}),
+		github:   api,
 	}, nil
+}
+
+// resolver is what writes a lock: the store, the network, and a verifier whose
+// trust root is kept in the root and refreshed unless offline.
+func (a App) resolver(opened session) resolve.Resolver {
+	trust := verify.Trust{Root: a.TrustRoot, Dir: opened.settings.Root.Trust()}
+
+	if !opened.settings.Offline {
+		trust.Get = func(ctx context.Context, address string, limit int64) ([]byte, error) {
+			return opened.fetch.Read(ctx, address, fetch.HybridOnly, limit)
+		}
+	}
+
+	return resolve.Resolver{
+		Store: opened.store, Fetch: opened.fetch, Report: a.report,
+		GitHub: github.Client{Fetch: opened.fetch, API: opened.github},
+		Verify: &verify.Verifier{Trust: trust},
+	}
 }
 
 // offlineFlag defines the flag every command that may reach the network takes.
@@ -288,9 +330,7 @@ func (a App) lock(ctx context.Context, arguments []string) error {
 
 	defer done()
 
-	resolver := resolve.Resolver{Store: opened.store, Fetch: opened.fetch, Report: a.report}
-
-	lock, err := resolver.Lock(ctx, opened.project.Manifest, previousLock(opened.project))
+	lock, err := a.resolver(opened).Lock(ctx, opened.project.Manifest, previousLock(opened.project))
 	if err != nil {
 		return err
 	}
