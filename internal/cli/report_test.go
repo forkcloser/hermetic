@@ -156,7 +156,7 @@ func TestShow(t *testing.T) {
 	}
 
 	unknown := rigged.hermetic(rigged.environ(), "show", "absent")
-	if unknown.status != cli.ExitFailure || !strings.Contains(unknown.stderr, `"absent"`) ||
+	if unknown.status != cli.ExitUnknown || !strings.Contains(unknown.stderr, `"absent"`) ||
 		!strings.Contains(unknown.stderr, "greet") {
 		t.Errorf("show of a tool the project does not have: %+v", unknown)
 	}
@@ -193,7 +193,7 @@ func TestWhichAndPath(t *testing.T) {
 
 	for _, args := range [][]string{{"which", "absent"}, {"path", "absent"}} {
 		ran := rigged.hermetic(rigged.environ(), args...)
-		if ran.status != cli.ExitFailure || ran.stdout != "" || !strings.Contains(ran.stderr, `"absent"`) {
+		if ran.status != cli.ExitUnknown || ran.stdout != "" || !strings.Contains(ran.stderr, `"absent"`) {
 			t.Errorf("hermetic %v: %+v; want a failure naming it", args, ran)
 		}
 	}
@@ -201,7 +201,7 @@ func TestWhichAndPath(t *testing.T) {
 	// A stale project provides nothing.
 	rigged.manifest(`version = "v1.0.1"`)
 
-	if stale := rigged.hermetic(rigged.environ(), "which", "greet"); stale.status != cli.ExitFailure ||
+	if stale := rigged.hermetic(rigged.environ(), "which", "greet"); stale.status != cli.ExitStale ||
 		!strings.Contains(stale.stderr, "hermetic lock") {
 		t.Errorf("which on a stale project: %+v", stale)
 	}

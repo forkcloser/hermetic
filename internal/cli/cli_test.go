@@ -177,7 +177,7 @@ func TestLockThenInstall(t *testing.T) {
 	lockPath := filepath.Join(rigged.project, manifest.Directory, lockfile.File)
 
 	early := rigged.hermetic(rigged.environ(), "install")
-	if early.status != cli.ExitFailure || !strings.Contains(early.stderr, "hermetic lock") {
+	if early.status != cli.ExitStale || !strings.Contains(early.stderr, "hermetic lock") {
 		t.Errorf("install before lock: %+v; want a failure that names hermetic lock", early)
 	}
 
@@ -215,7 +215,7 @@ func TestAStaleProjectIsRefused(t *testing.T) {
 
 	for _, args := range [][]string{{"install"}, {"exec", "--", "greet"}, {"exec", "--explain"}} {
 		ran := rigged.hermetic(rigged.environ(), args...)
-		if ran.status != cli.ExitFailure || ran.stdout != "" ||
+		if ran.status != cli.ExitStale || ran.stdout != "" ||
 			!strings.Contains(
 				ran.stderr,
 				"greet changed in the manifest",
@@ -363,8 +363,8 @@ func TestRefusals(t *testing.T) {
 		"exec with no command":  {rigged.environ(), rigged.project, []string{"exec", "--"}, cli.ExitUsage, "usage:"},
 		"no root":               {[]string{"HOME=" + rigged.home}, rigged.project, []string{"install"}, cli.ExitFailure, root.HomeVariable},
 		"the old root variable": {rigged.environ("HERMETIC_ROOT_DIR=/elsewhere"), rigged.project, []string{"install"}, cli.ExitFailure, "HERMETIC_ROOT_DIR"},
-		"no project":            {rigged.environ(), elsewhere, []string{"install"}, cli.ExitFailure, "no project here"},
-		"offline, not fetched":  {rigged.environ(root.OfflineVariable + "=1"), rigged.project, []string{"lock"}, cli.ExitFailure, "offline"},
+		"no project":            {rigged.environ(), elsewhere, []string{"install"}, cli.ExitUnknown, "no project here"},
+		"offline, not fetched":  {rigged.environ(root.OfflineVariable + "=1"), rigged.project, []string{"lock"}, cli.ExitOffline, "offline"},
 	} {
 		var stdout, stderr bytes.Buffer
 

@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 
 	"github.com/mycophonic/primordium/filesystem"
 	"github.com/mycophonic/primordium/filesystem/flock"
@@ -49,6 +50,21 @@ const (
 	ExitFailure = 1
 	// ExitUsage is the status of a command line hermetic does not understand.
 	ExitUsage = 2
+	// ExitStale is the status of a command stopped by a lock that is missing
+	// or was not resolved for the manifest: hermetic lock resolves it.
+	ExitStale = 10
+	// ExitUnverified is the status of a command stopped by a file that is not
+	// what was locked, or that nothing authenticates.
+	ExitUnverified = 11
+	// ExitOffline is the status of a command that needed the network while
+	// offline.
+	ExitOffline = 12
+	// ExitNetwork is the status of a command a server did not answer, or
+	// answered under less than the transport requires.
+	ExitNetwork = 13
+	// ExitUnknown is the status of a command that names what there is not: no
+	// project here, or no such tool or name in it.
+	ExitUnknown = 14
 	// ExitNotFound is the status of exec for a command the environment does not
 	// provide, as a shell's.
 	ExitNotFound = 127
@@ -67,6 +83,10 @@ const usage = `usage:
                                    the directory a tool is unpacked in
   hermetic root [--json]           where hermetic keeps its files
   hermetic version
+
+exit status, of hermetic's own failures (exec exits with its command's):
+  1 failed   2 usage   10 not locked, or stale   11 not verified   12 offline
+  13 network   14 no such project, tool or name   127 command not found
 `
 
 var errUsage = errors.New("usage")
@@ -147,11 +167,34 @@ func (a App) Run(ctx context.Context) int {
 
 	fmt.Fprintf(a.Stderr, "error: %v\n", err)
 
-	if errors.Is(err, run.ErrNotFound) {
-		return ExitNotFound
+	return status(err)
+}
+
+// status is the exit status of a failure of hermetic's own: one per thing a
+// caller acts on. The network comes before verification: evidence that could
+// not be fetched is a failure to retry, not a verdict.
+func status(err error) int {
+	among := func(targets ...error) bool {
+		return slices.ContainsFunc(targets, func(target error) bool { return errors.Is(err, target) })
 	}
 
-	return ExitFailure
+	switch {
+	case among(run.ErrNotFound):
+		return ExitNotFound
+	case among(lockfile.ErrStale, project.ErrNotLocked):
+		return ExitStale
+	case among(fetch.ErrOffline):
+		return ExitOffline
+	case among(fetch.ErrTransport, fetch.ErrStatus):
+		return ExitNetwork
+	case among(resolve.ErrUnverified, verify.ErrEvidence, verify.ErrIdentity, verify.ErrTrust,
+		store.ErrMismatch, store.ErrCorrupt, prepare.ErrTree):
+		return ExitUnverified
+	case among(ErrUnknown, project.ErrNone):
+		return ExitUnknown
+	default:
+		return ExitFailure
+	}
 }
 
 func (a App) dispatch(ctx context.Context) error {

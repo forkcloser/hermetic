@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/forkcloser/hermetic/internal/cli"
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
@@ -161,14 +162,17 @@ func TestLockRefusesEvidenceThatDoesNotHold(t *testing.T) {
 		authenticity func(rig) string
 		serve        func(*testing.T, *releasetest.Server)
 		says         string
+		status       int
 	}{
 		"no evidence named, and none given up": {
 			authenticity: func(rig) string { return "" },
 			says:         "names no evidence",
+			status:       cli.ExitUnverified,
 		},
 		"an attestation from another repository id": {
 			authenticity: func(rig) string { return "\n[tools.sbom.authenticity.attestation]\n" + another },
 			says:         `the source repository's id is "1368697612", and "42" is named`,
+			status:       cli.ExitUnverified,
 		},
 		"no attestation at GitHub": {
 			authenticity: attested,
@@ -176,7 +180,8 @@ func TestLockRefusesEvidenceThatDoesNotHold(t *testing.T) {
 				t.Helper()
 				publisher.Set(attestationsPath(t), nil)
 			},
-			says: "no attestation",
+			says:   "no attestation",
+			status: cli.ExitUnverified,
 		},
 		"an attestation of another file": {
 			authenticity: attested,
@@ -187,7 +192,8 @@ func TestLockRefusesEvidenceThatDoesNotHold(t *testing.T) {
 					digest.Of([]byte("not what was released")).String(),
 					[]byte(`{"attestations":[{"bundle":`+string(verifytest.Read(t, verifytest.Attestation))+`}]}`))
 			},
-			says: "the evidence does not hold",
+			says:   "the evidence does not hold",
+			status: cli.ExitUnverified,
 		},
 		"checksums that list another digest": {
 			authenticity: sigstore,
@@ -195,7 +201,8 @@ func TestLockRefusesEvidenceThatDoesNotHold(t *testing.T) {
 				t.Helper()
 				publisher.Set(filePath, []byte("not what was released"))
 			},
-			says: "it lists " + verifytest.File,
+			says:   "it lists " + verifytest.File,
+			status: cli.ExitUnverified,
 		},
 		"checksums that are not the ones signed": {
 			authenticity: sigstore,
@@ -206,11 +213,21 @@ func TestLockRefusesEvidenceThatDoesNotHold(t *testing.T) {
 				publisher.Set(filePath, content)
 				publisher.Set(checksumsPath, []byte(digest.Of(content).Hex()+"  "+verifytest.File+"\n"))
 			},
-			says: "the evidence does not hold",
+			says:   "the evidence does not hold",
+			status: cli.ExitUnverified,
+		},
+		"a bundle the publisher does not serve": {
+			authenticity: sigstore,
+			serve: func(_ *testing.T, publisher *releasetest.Server) {
+				publisher.Set(signaturePath, nil)
+			},
+			says:   "404",
+			status: cli.ExitNetwork,
 		},
 		"evidence named, and given up": {
 			authenticity: func(r rig) string { return "opt-out.authenticity = \"why not\"\n" + attested(r) },
 			says:         "one or the other",
+			status:       cli.ExitFailure,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -224,8 +241,9 @@ func TestLockRefusesEvidenceThatDoesNotHold(t *testing.T) {
 			}
 
 			ran := rigged.hermetic(rigged.environ(), "lock")
-			if ran.status == 0 || !strings.Contains(ran.stderr, test.says) {
-				t.Fatalf("lock exited %d, saying:\n%s\nwant a refusal that says %q", ran.status, ran.stderr, test.says)
+			if ran.status != test.status || !strings.Contains(ran.stderr, test.says) {
+				t.Fatalf("lock exited %d, saying:\n%s\nwant exit %d and a refusal that says %q",
+					ran.status, ran.stderr, test.status, test.says)
 			}
 
 			if _, err := os.Stat(filepath.Join(rigged.project, manifest.Directory, "hermetic.lock")); err == nil {
