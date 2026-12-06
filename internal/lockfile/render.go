@@ -33,6 +33,8 @@ func (l Lock) Render() []byte {
 			quote(entry.Decision.String()),
 		)
 
+		out.WriteString(vouched(entry))
+
 		for _, target := range platform.All() {
 			found, resolved := entry.Assets[target]
 			if !resolved {
@@ -56,6 +58,26 @@ func (l Lock) Render() []byte {
 	}
 
 	return []byte(out.String())
+}
+
+// vouched is the lines that say what was verified for a tool, when anything was.
+func vouched(entry Tool) string {
+	if len(entry.Evidence) == 0 {
+		return ""
+	}
+
+	kinds := make([]string, len(entry.Evidence))
+	for i, kind := range entry.Evidence {
+		kinds[i] = quote(kind)
+	}
+
+	lines := fmt.Sprintf("evidence = [%s]\n", strings.Join(kinds, ", "))
+
+	if entry.Provenance {
+		lines += "provenance = true\n"
+	}
+
+	return lines
 }
 
 var bareKey = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)

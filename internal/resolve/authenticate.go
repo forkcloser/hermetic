@@ -1,0 +1,181 @@
+package resolve
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/forkcloser/hermetic/internal/digest"
+	"github.com/forkcloser/hermetic/internal/fetch"
+	"github.com/forkcloser/hermetic/internal/manifest"
+	"github.com/forkcloser/hermetic/internal/platform"
+	"github.com/forkcloser/hermetic/internal/verify"
+)
+
+// The longest bundle, and the longest file of checksums, read.
+const maxEvidence = 16 << 20
+
+// authenticate verifies every piece of evidence a tool's entry names for one
+// platform's file, named file and held in the store as blob. It reports whether
+// some of it says how the file was built.
+func (r Resolver) authenticate(
+	ctx context.Context,
+	entry manifest.Tool,
+	target platform.Platform,
+	file string,
+	blob digest.Digest,
+	exchange fetch.KeyExchange,
+) (bool, error) {
+	provenance := false
+
+	if who := entry.Authenticity.Attestation; who != nil {
+		built, err := r.attested(ctx, identity(*who, entry.Version), blob, exchange)
+		if err != nil {
+			return false, fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceAttestation, err)
+		}
+
+		provenance = provenance || built
+	}
+
+	if signed := entry.Authenticity.Sigstore; signed != nil {
+		bundle, checksums := entry.Signed(target)
+
+		statement, err := r.signed(
+			ctx,
+			identity(signed.Identity, entry.Version),
+			bundle,
+			checksums,
+			file,
+			blob,
+			exchange,
+		)
+		if err != nil {
+			return false, fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceSigstore, err)
+		}
+
+		provenance = provenance || statement.Provenance()
+	}
+
+	return provenance, nil
+}
+
+// attested verifies the attestations GitHub holds for a file. GitHub holds
+// whatever anyone with write access to the repository attested, so one that
+// holds for the identity is enough, and the others are not held against the
+// file. It reports whether one that holds says how the file was built.
+func (r Resolver) attested(
+	ctx context.Context,
+	who verify.Identity,
+	blob digest.Digest,
+	exchange fetch.KeyExchange,
+) (bool, error) {
+	bundles, err := r.GitHub.Attestations(ctx, who.Source.Repository, blob, exchange)
+	if err != nil {
+		return false, err
+	}
+
+	var (
+		held, built bool
+		refused     []error
+	)
+
+	for _, bundle := range bundles {
+		statement, err := r.Verify.Bundle(ctx, bundle, blob, who)
+		if err != nil {
+			refused = append(refused, err)
+
+			continue
+		}
+
+		held, built = true, built || statement.Provenance()
+	}
+
+	if !held {
+		return false, fmt.Errorf("of the %d GitHub holds for %s in %s, none holds: %w",
+			len(bundles), blob, who.Source.Repository, errors.Join(refused...))
+	}
+
+	return built, nil
+}
+
+// signed verifies a bundle the publisher serves: over the file, or over a file
+// of checksums that lists the file under its name with its digest.
+func (r Resolver) signed(
+	ctx context.Context,
+	who verify.Identity,
+	bundleAddress, checksumsAddress, file string,
+	blob digest.Digest,
+	exchange fetch.KeyExchange,
+) (verify.Statement, error) {
+	bundle, err := r.Fetch.Read(ctx, bundleAddress, exchange, maxEvidence)
+	if err != nil {
+		return verify.Statement{}, err
+	}
+
+	covered := blob
+
+	if checksumsAddress != "" {
+		checksums, err := r.Fetch.Read(ctx, checksumsAddress, exchange, maxEvidence)
+		if err != nil {
+			return verify.Statement{}, err
+		}
+
+		if err := listed(checksums, file, blob); err != nil {
+			return verify.Statement{}, fmt.Errorf("%s: %w", checksumsAddress, err)
+		}
+
+		covered = digest.Of(checksums)
+	}
+
+	return r.Verify.Bundle(ctx, bundle, covered, who)
+}
+
+// listed reports whether a file of checksums, in the form sha256sum writes,
+// lists a file under its name with its digest, once.
+func listed(checksums []byte, file string, content digest.Digest) error {
+	found := false
+
+	lines := bufio.NewScanner(bytes.NewReader(checksums))
+	for lines.Scan() {
+		sum, name, two := strings.Cut(strings.TrimSpace(lines.Text()), " ")
+		if !two {
+			continue
+		}
+
+		// Two spaces for a file read as text, a space and a star as binary.
+		name = strings.TrimPrefix(strings.TrimPrefix(name, " "), "*")
+		if name != file {
+			continue
+		}
+
+		if found || !strings.EqualFold(sum, content.Hex()) {
+			return fmt.Errorf("%w: it lists %s with %s, and the file is %s, or lists it twice",
+				verify.ErrEvidence, file, sum, content)
+		}
+
+		found = true
+	}
+
+	if err := lines.Err(); err != nil || !found {
+		return fmt.Errorf("%w: it does not list %s", verify.ErrEvidence, file)
+	}
+
+	return nil
+}
+
+// identity is whom the project trusts, for one version of the tool.
+func identity(who manifest.Identity, version string) verify.Identity {
+	return verify.Identity{
+		Source: verify.Source{
+			Repository: who.Source.Repository, ID: who.Source.ID, OwnerID: who.Source.OwnerID,
+			Ref: who.Source.RefFor(version),
+		},
+		Workflow:  who.Signer.Workflow,
+		AnyRunner: who.Signer.Runners == manifest.RunnersAny,
+		Issuer:    who.Signer.Issuer,
+		Subject:   who.Signer.Subject,
+	}
+}

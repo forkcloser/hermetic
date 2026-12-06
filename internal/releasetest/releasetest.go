@@ -68,9 +68,10 @@ type Server struct {
 	// Roots trusts the server's certificate, and nothing else.
 	Roots *x509.CertPool
 
-	mutex    sync.Mutex
-	assets   map[string][]byte
-	requests map[string]int
+	mutex          sync.Mutex
+	assets         map[string][]byte
+	requests       map[string]int
+	authorizations map[string]string
 }
 
 // Serve starts a server that answers each path of assets with its content, and
@@ -78,7 +79,10 @@ type Server struct {
 func Serve(t *testing.T, assets map[string][]byte) *Server {
 	t.Helper()
 
-	served := &Server{assets: maps.Clone(assets), requests: map[string]int{}, Roots: x509.NewCertPool()}
+	served := &Server{
+		assets: maps.Clone(assets), requests: map[string]int{}, authorizations: map[string]string{},
+		Roots: x509.NewCertPool(),
+	}
 
 	server := httptest.NewUnstartedServer(http.HandlerFunc(served.answer))
 	server.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)
@@ -113,9 +117,18 @@ func (s *Server) Requests(path string) int {
 	return s.requests[path]
 }
 
+// Authorization is the credential a path was last asked for with, or empty.
+func (s *Server) Authorization(path string) string {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+
+	return s.authorizations[path]
+}
+
 func (s *Server) answer(writer http.ResponseWriter, request *http.Request) {
 	s.mutex.Lock()
 	s.requests[request.URL.Path]++
+	s.authorizations[request.URL.Path] = request.Header.Get("Authorization")
 	content, found := s.assets[request.URL.Path]
 	s.mutex.Unlock()
 

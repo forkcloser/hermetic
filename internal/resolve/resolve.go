@@ -1,12 +1,13 @@
 // Package resolve turns what a manifest decides into what a lock records: for each
-// tool and each platform, it fetches the file the manifest's entry describes, and
-// records what that file is, what it unpacks to, and where each name it provides is
-// in that tree.
+// tool and each platform, it fetches the file the manifest's entry describes,
+// verifies every piece of evidence the entry names against the identity the
+// entry names, and records what that file is, what it unpacks to, and where each
+// name it provides is in that tree.
 //
-// Nothing here verifies who published a file: this build has no verifier yet. So a
-// tool is resolved only when its entry gives authenticity up, by name and with a
-// reason, and any other is refused. Resolving never makes that decision for the
-// manifest.
+// A tool is resolved only when its evidence holds, for every platform, or when
+// its entry gives authenticity up, by name and with a reason. Resolving never
+// makes that decision for the manifest, and a file is unpacked only once it is
+// authenticated.
 package resolve
 
 import (
@@ -18,15 +19,18 @@ import (
 	"slices"
 
 	"github.com/forkcloser/hermetic/internal/fetch"
+	"github.com/forkcloser/hermetic/internal/github"
 	"github.com/forkcloser/hermetic/internal/lockfile"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/store"
+	"github.com/forkcloser/hermetic/internal/verify"
 )
 
 var (
-	// ErrUnverified is the error for a tool nothing can authenticate, whose
-	// entry does not give authenticity up.
+	// ErrUnverified is the error for a tool nothing authenticates: its entry
+	// names no evidence and does not give authenticity up, or the evidence it
+	// names does not hold.
 	ErrUnverified = errors.New("nothing authenticates the tool")
 	// ErrDescription is the error for an entry that does not describe what the
 	// publisher serves.
@@ -39,6 +43,10 @@ type Resolver struct {
 	Store *store.Store
 	// Fetch gets the files.
 	Fetch *fetch.Client
+	// GitHub is asked for the attestations it holds.
+	GitHub github.Client
+	// Verify verifies the evidence.
+	Verify *verify.Verifier
 	// Report is told what is being fetched, one line at a time.
 	Report func(line string)
 }
@@ -77,9 +85,11 @@ func keep(locked lockfile.Tool, entry manifest.Tool, platforms []platform.Platfo
 	}
 
 	kept := lockfile.Tool{
-		Version:  locked.Version,
-		Decision: locked.Decision,
-		Assets:   map[platform.Platform]lockfile.Asset{},
+		Version:    locked.Version,
+		Decision:   locked.Decision,
+		Evidence:   locked.Evidence,
+		Provenance: locked.Provenance,
+		Assets:     map[platform.Platform]lockfile.Asset{},
 	}
 
 	for _, target := range platforms {
@@ -95,11 +105,12 @@ func (r Resolver) tool(
 	entry manifest.Tool,
 	platforms []platform.Platform,
 ) (lockfile.Tool, error) {
-	if _, optedOut := entry.OptOut[manifest.OptOutAuthenticity]; !optedOut {
+	if _, optedOut := entry.OptOut[manifest.OptOutAuthenticity]; !optedOut && len(entry.Evidence()) == 0 {
 		return lockfile.Tool{}, fmt.Errorf(
-			"%w: %s: this hermetic verifies no evidence yet, and locks a tool only on its digest; "+
-				"to accept that for this tool: opt-out.%s = \"<why>\"",
-			ErrUnverified, name, manifest.OptOutAuthenticity,
+			"%w: %s names no evidence that its publisher released it; "+
+				"name it under [tools.%s.authenticity], or accept the tool on its digest alone: "+
+				"opt-out.%s = \"<why>\"",
+			ErrUnverified, name, name, manifest.OptOutAuthenticity,
 		)
 	}
 
@@ -115,41 +126,46 @@ func (r Resolver) tool(
 	}
 
 	resolved := lockfile.Tool{
-		Version: entry.Version, Decision: entry.Decision(), Assets: map[platform.Platform]lockfile.Asset{},
+		Version: entry.Version, Decision: entry.Decision(), Evidence: entry.Evidence(),
+		Provenance: len(entry.Evidence()) > 0, Assets: map[platform.Platform]lockfile.Asset{},
 	}
 
 	for _, target := range platforms {
 		address, provides := entry.Asset(target)
 		r.Report(fmt.Sprintf("resolving %s %s (%s)", name, entry.Version, target))
 
-		asset, err := r.asset(ctx, address, format, provides, exchange)
+		asset, provenance, err := r.asset(ctx, entry, target, address, format, provides, exchange)
 		if err != nil {
 			return lockfile.Tool{}, fmt.Errorf("%s %s (%s): %w", name, entry.Version, target, err)
 		}
 
 		resolved.Assets[target] = asset
+		resolved.Provenance = resolved.Provenance && provenance
 	}
 
 	return resolved, nil
 }
 
-// asset fetches one platform's file into the store, unpacks it, and checks that
-// every name it should provide is an executable of the tree.
+// asset fetches one platform's file into the store, authenticates it, unpacks
+// it, and checks that every name it should provide is an executable of the tree.
+// It also reports whether the evidence says how the file was built.
 func (r Resolver) asset(
 	ctx context.Context,
+	entry manifest.Tool,
+	target platform.Platform,
 	address string,
 	format store.Format,
 	provides map[string]string,
 	exchange fetch.KeyExchange,
-) (lockfile.Asset, error) {
+) (lockfile.Asset, bool, error) {
 	file, err := lockfile.FileName(address)
 	if err != nil {
-		return lockfile.Asset{}, fmt.Errorf("%w: %w", ErrDescription, err)
+		return lockfile.Asset{}, false, fmt.Errorf("%w: %w", ErrDescription, err)
 	}
 
 	content, err := r.Fetch.Get(ctx, address, exchange)
 	if err != nil {
-		return lockfile.Asset{}, err
+		return lockfile.Asset{}, false, err
 	}
 
 	blob, size, err := r.Store.AddBlob(content)
@@ -159,20 +175,27 @@ func (r Resolver) asset(
 	}
 
 	if err != nil {
-		return lockfile.Asset{}, err
+		return lockfile.Asset{}, false, err
+	}
+
+	provenance, err := r.authenticate(ctx, entry, target, file, blob, exchange)
+	if err != nil {
+		return lockfile.Asset{}, false, err
 	}
 
 	tree, err := r.Store.Unpack(blob, format, file)
 	if err != nil {
-		return lockfile.Asset{}, err
+		return lockfile.Asset{}, false, err
 	}
 
 	for _, provided := range slices.Sorted(maps.Keys(provides)) {
 		if _, err := r.Store.Executable(tree, provides[provided]); err != nil {
-			return lockfile.Asset{}, fmt.Errorf("%w: %s is not at %q in what %s unpacks to: %w",
+			return lockfile.Asset{}, false, fmt.Errorf("%w: %s is not at %q in what %s unpacks to: %w",
 				ErrDescription, provided, provides[provided], address, err)
 		}
 	}
 
-	return lockfile.Asset{URL: address, Digest: blob, Size: size, Unpack: format, Tree: tree, Provides: provides}, nil
+	return lockfile.Asset{
+		URL: address, Digest: blob, Size: size, Unpack: format, Tree: tree, Provides: provides,
+	}, provenance, nil
 }

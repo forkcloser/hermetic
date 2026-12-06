@@ -96,6 +96,8 @@ type Tool struct {
 	OS, Arch map[string]string
 	// OptOut is the protections given up, each with its reason.
 	OptOut map[string]string
+	// Authenticity is the evidence the publisher offers, and whom from.
+	Authenticity Authenticity
 }
 
 // file and tool are the manifest as TOML holds it.
@@ -114,12 +116,13 @@ type requires struct {
 }
 
 type tool struct {
-	Source   string            `toml:"source"`
-	Version  string            `toml:"version"`
-	Unpack   string            `toml:"unpack"`
-	Provides map[string]string `toml:"provides"`
-	Names    names             `toml:"names"`
-	OptOut   map[string]string `toml:"opt-out"`
+	Source       string            `toml:"source"`
+	Version      string            `toml:"version"`
+	Unpack       string            `toml:"unpack"`
+	Provides     map[string]string `toml:"provides"`
+	Names        names             `toml:"names"`
+	OptOut       map[string]string `toml:"opt-out"`
+	Authenticity authenticity      `toml:"authenticity"`
 }
 
 type names struct {
@@ -297,10 +300,22 @@ func checkTool(name string, entry tool) (Tool, error) {
 		return Tool{}, err
 	}
 
-	return Tool{
+	evidence, err := checkAuthenticity(table, entry.Authenticity)
+	if err != nil {
+		return Tool{}, err
+	}
+
+	checked := Tool{
 		Source: entry.Source, Version: entry.Version, Unpack: entry.Unpack, Provides: entry.Provides,
-		OS: entry.Names.OS, Arch: entry.Names.Arch, OptOut: entry.OptOut,
-	}, nil
+		OS: entry.Names.OS, Arch: entry.Names.Arch, OptOut: entry.OptOut, Authenticity: evidence,
+	}
+
+	if _, givenUp := entry.OptOut[OptOutAuthenticity]; givenUp && len(checked.Evidence()) > 0 {
+		return Tool{}, invalid("authenticity names evidence, and opt-out.%s gives it up: one or the other",
+			OptOutAuthenticity)
+	}
+
+	return checked, nil
 }
 
 // checkProvides checks the names a tool is run by and where each is.
@@ -386,6 +401,8 @@ func (t Tool) Decision() digest.Digest {
 	for protection := range t.OptOut {
 		lines = append(lines, line("opt-out."+protection, ""))
 	}
+
+	lines = append(lines, t.Authenticity.decisions()...)
 
 	slices.Sort(lines)
 

@@ -3,6 +3,14 @@
 # changes or takes out. `just do lint go` renders the two on every run
 # (book/linting-go.md, "one baseline, per-project carve-outs"). Seeded once;
 # the file is the project's own.
+licenses:
+  ignore:
+    # Apache-2.0, read at the versions go.mod requires: each ships a LICENSE
+    # that is the license's short notice and not its text, which go-licenses
+    # does not classify. sigstore-go brings them in.
+    - github.com/cyberphone/json-canonicalization
+    - github.com/in-toto/attestation
+    - github.com/in-toto/in-toto-golang
 golangci:
   linters:
     settings:
@@ -16,6 +24,13 @@ golangci:
               - github.com/mycophonic/primordium
               # The fleet's xz and zstd readers: the standard library has neither.
               - github.com/forkcloser/go-compress
+              # The reference verifier of sigstore bundles, and the TUF client
+              # its trust root is refreshed with: internal/verify alone.
+              - github.com/sigstore/sigstore-go
+              - github.com/theupdateframework/go-tuf/v2
+              # GitHub serves an attestation compressed with snappy, which the
+              # standard library does not read: internal/github alone.
+              - github.com/klauspost/compress/snappy
       wrapcheck:
         ignore-package-globs:
           # This module's own packages: each error they return names its

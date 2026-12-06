@@ -40,6 +40,20 @@ type listed struct {
 	GivesUp  []given  `json:"givesUp"`
 	Evidence []string `json:"evidence"`
 	Locked   bool     `json:"locked"`
+
+	Provenance bool      `json:"provenance"`
+	Trusts     []trusted `json:"trusts"`
+}
+
+type trusted struct {
+	Evidence     string `json:"evidence"`
+	Signer       string `json:"signer"`
+	Issuer       string `json:"issuer"`
+	Repository   string `json:"repository"`
+	RepositoryID int64  `json:"repositoryId"`
+	OwnerID      int64  `json:"ownerId"`
+	Ref          string `json:"ref"`
+	Runners      string `json:"runners"`
 }
 
 func TestList(t *testing.T) {
