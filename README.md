@@ -13,16 +13,19 @@ released hermetic, built on aqua, lives on `main`.
 
 ## What runs today
 
-The design's first slice, and the part of its second that writes a lock from a URL
-pattern: a manifest is resolved into a lock, the lock is installed by digest, and a
-command runs sealed. It runs a project's recipes on macOS; Linux is built and
-linted for, and was not run.
+The design's first slice, and the heart of its second: a manifest is resolved into
+a lock, every piece of evidence it names is verified against the identity it
+names, the lock is installed by digest, and a command runs sealed.
+
+It was run on macOS: a copy of this repository, with Go, just, golangci-lint and
+limen pinned in a manifest, builds, passes its whole test suite and lints under
+`hermetic exec`. Linux and Windows are built and linted for, and were not run.
 
 ```
-hermetic lock                      resolve the manifest into the lock
+hermetic lock                      resolve the manifest into the lock, verifying
 hermetic install                   fetch what the lock names for this host
 hermetic exec [--explain] -- …     run a command in the sealed environment
-hermetic list                      the project's tools, and what each gives up
+hermetic list                      the project's tools: what each gives up, what vouches for it
 hermetic show <tool>               everything the manifest and the lock say of one
 hermetic which <name>              the file a name runs
 hermetic path <tool>               the directory a tool is unpacked in
@@ -33,12 +36,32 @@ hermetic version
 ```toml
 # .hermetic/hermetic.toml
 schema = 1
-platforms = ["darwin/arm64", "linux/amd64"]
+platforms = ["darwin/arm64", "linux/amd64", "windows/amd64"]
 path = ["{project}/.build/bin"]
-env = { TMPDIR = "{project}/.build/tmp" }
-pass-env = ["GITHUB_TOKEN"]
+env = { GOFLAGS = "-mod=readonly" }
+pass-env = ["TMPDIR"]
 requires = { hermetic = ">= 0.3.0" }
 
+# Signed: the entry says what the publisher offers, and whom it must be from.
+[tools.curl]
+source = "https://github.com/packcloser/curl/releases/download/{tag}/curl_{version}_{os}_{arch}.{ext}"
+version = "8.23.0.5"
+tag = "v{version}"
+ext = { default = "tar.gz" }
+provides = { curl = "curl_{version}_{os}_{arch}/curl{exe}" }
+opt-out.tls-pq = "github.com and api.github.com refuse the hybrid key exchange"
+
+[tools.curl.authenticity.attestation]
+source = { repository = "packcloser/curl", id = 1368697612, owner-id = 361740014, ref = "refs/tags/{tag}" }
+signer = { workflow = "farcloser/limen/.github/workflows/limen-release-matrix.yaml" }
+
+[tools.curl.authenticity.sigstore]
+bundle = "https://github.com/packcloser/curl/releases/download/{tag}/checksums.txt.sigstore.json"
+checksums = "https://github.com/packcloser/curl/releases/download/{tag}/checksums.txt"
+source = { repository = "packcloser/curl", id = 1368697612, owner-id = 361740014, ref = "refs/tags/{tag}" }
+signer = { workflow = "farcloser/limen/.github/workflows/limen-release-matrix.yaml" }
+
+# Unsigned: the entry says so, and why.
 [tools.just]
 source = "https://github.com/casey/just/releases/download/{version}/just-{version}-{arch}-{os}.tar.gz"
 version = "1.59.0"
@@ -46,18 +69,43 @@ unpack = "tar.gz"
 provides = { just = "just" }
 names.os = { darwin = "apple-darwin", linux = "unknown-linux-musl" }
 names.arch = { arm64 = "aarch64", amd64 = "x86_64" }
-opt-out.authenticity = "this build verifies no evidence"
+opt-out.authenticity = "just publishes checksums and no signature"
 opt-out.tls-pq = "github.com refuses the hybrid key exchange"
+
+# What differs for one platform.
+[tools.just.platform."windows/amd64"]
+source = "https://github.com/casey/just/releases/download/{version}/just-{version}-x86_64-pc-windows-msvc.zip"
+unpack = "zip"
+provides = { just = "just.exe" }
 ```
 
 `HERMETIC_HOME` names one directory for everything hermetic keeps. Unset, hermetic
-uses the operating system's own places for an application's configuration and
-data.
+uses the operating system's own places for an application's configuration, data
+and state. `HERMETIC_GITHUB_TOKEN` is the token hermetic presents to GitHub's
+API, and to nothing else; without one, GitHub answers a few dozen requests an
+hour.
 
 What is there, and holds:
 
 - A lock records, per tool and platform, the URL, digest, size, the digest of the
-  unpacked tree and the path of each name. Installing and running compute nothing.
+  unpacked tree and the path of each name; per tool, the kinds of evidence that
+  were verified and whether they say how it was built. Installing and running
+  compute nothing.
+- **Evidence is verified when the lock is written**, for every platform, before a
+  file is unpacked. Two kinds, both sigstore bundles: the attestation GitHub holds
+  for the file, and a bundle the publisher serves over the file or over a file of
+  checksums that lists it. A bundle holds when its signature does, its certificate
+  comes from sigstore's authority and is logged, and its signature is in the
+  transparency log.
+- **An identity is a source and a signer**, each matched against its own field of
+  the certificate: the repository by name and by GitHub's numbers for it and its
+  owner, the ref it was built from, the signing workflow, hosted runners. The
+  signer may be another repository's workflow, a release lane several share: the
+  source's ref is what ties its signature to this release. A refusal names each
+  field that differs, with both values.
+- A tool with no evidence says so: `opt-out.authenticity`, with a reason. `list`
+  shows what each tool gives up before what vouches for it, and evidence named and
+  not yet verified vouches for nothing.
 - A file is held to its digest and size; a tree to its digest. A store restored
   from elsewhere is checked against its names before use.
 - An entry of the store is on disk before the store records it, and an archive
@@ -68,46 +116,62 @@ What is there, and holds:
   project: a recipe run under `exec` calls `hermetic which`, `path` or `lock`.
 - A stale or missing lock stops `install` and `exec`, naming the tool and the
   command that resolves it.
-- The environment of a command is built, not inherited: `exec --explain` lists each
-  variable and the layer that let it in, without the values taken from the caller.
+- The environment of a command is built, not inherited, from five layers: what a
+  process needs on its system; what the host configuration passes
+  (`config.toml` in the root: `pass-env`); what a job of GitHub Actions is, when
+  the caller is one (the variables GitHub sets by default, none a credential); the
+  project's `pass-env`; the project's `env`. `exec --explain` lists each variable
+  and its layer, without the values taken from the caller.
 - `PATH` is the project's tools, then the directories of the project its manifest
   adds, then the operating system's own. A directory outside the project cannot be
   added.
+- A description says what a release's files are called without a template
+  language: `{version}`, `{tag}`, `{os}`, `{arch}`, `{ext}`, `{exe}`, the
+  publisher's names for systems and architectures, an extension by system, and a
+  table for the platform that differs.
 - A manifest that says `requires.hermetic` is refused by an earlier hermetic, which
   names the release to install.
 - Every connection is TLS 1.3 with the post-quantum hybrid key exchange; a tool
   gives the hybrid up by name, and TLS 1.3 never.
 - An unknown `HERMETIC_` variable, an unknown manifest key, an archive entry that
   leaves its tree: refused.
+- hermetic's own failures exit with a status per kind: 10 not locked or stale, 11
+  not verified, 12 offline, 13 network, 14 no such project, tool or name.
 
 What is not there:
 
-- **No evidence is verified.** A tool is locked only when its entry says
-  `opt-out.authenticity`, and refused otherwise. Signatures, attestations and
-  provenance are the next thing to build.
+- Evidence: no minisign, no OpenPGP, no release attestation, no sigstore signature
+  that is not a bundle. Only sigstore's public trust root: GitHub's own, which
+  signs for private repositories, is not there. Nothing the publisher offers is
+  discovered: the manifest names it. Bundles are not kept, so nothing is verified
+  again offline, and there is no `verify` command.
+- The refresh of the trust root over TUF has no test of its own; it was run
+  against sigstore's repository.
+- No `add`, `update`, `outdated` or `remove`: an identity's numbers are written by
+  hand (`gh api repos/<owner>/<repository> --jq '.id, .owner.id'`), a bump is a
+  `version` edit followed by `hermetic lock`, and nothing enforces a cooldown or
+  refuses a downgrade.
 - No links, no `allow`, no launcher: a tool runs through `hermetic exec`.
-- No registries, no forge client, no version listing: `source` is an https URL
-  pattern, and `update`, `add` and the cooldown do not exist.
+- No registries and no version listing: `source` is an https URL pattern.
 - `tar.gz`, `tar.xz`, `tar.bz2`, `tar.zst`, `zip` and single-file assets unpack;
   nothing else does. A hard link in an archive is refused. Unpacking is bounded in
   bytes written and in entries, not in memory: an xz or zstd archive makes its
   reader allocate the window it declares.
-- No host requirements are recorded.
-- A description is one URL pattern for every platform: no `{ext}` or `{exe}`, no
-  per-platform override, no file that answers to several names. A tool whose
-  Windows asset is packed or named differently cannot list a Windows platform.
-- No includes, locations, policy, host configuration, mirrors or global manifest.
-  The caller's variables pass by the names in `pass-env` only: there is no host
-  pass-list and no profile for a CI system.
+- No host requirements are recorded, and no SBOM.
+- One file answers to the names `provides` lists, each at its path: nothing says a
+  platform runs another's build.
+- No includes, locations, policy, mirrors or global manifest. A directory a
+  variable names (`TMPDIR`) is not made by hermetic.
 - The operating system's directories are always on the sealed `PATH`.
+- A `lock` that fails writes nothing, and fetches every file of the stale tools
+  again the next time.
 - One `hermetic lock` writes at a time; one that waits does not say for whom.
-- hermetic's own failures all exit 1: there is no status per kind of error yet.
 - No index is written: it is what the launcher reads, and there is none.
 - Nothing is ever removed from the store but what a dead writer left: no pruning.
 - On Windows, an entry restored from elsewhere is checked, then recorded as
   checked, without being flushed to disk first: a read-only file cannot be.
-- Windows: everything builds for it; nothing here was run on it, and a name in the
-  tools directory has no `.exe`.
+- Windows: everything builds for it and a Windows platform locks; nothing here was
+  run on it, and a name in the tools directory has no `.exe`.
 
 ## Layout
 
@@ -115,7 +179,9 @@ What is not there:
 cmd/hermetic         the executable
 internal/cli         the command line; the only package that prints
 internal/prepare     a lock and a host to a directory of tools
-internal/resolve     a manifest to a lock
+internal/resolve     a manifest to a lock, authenticated
+internal/verify      evidence against an identity; the trust root
+internal/github      the attestations GitHub holds for a file
 internal/project     a directory's project, within its repository
 internal/run         hand the process over to a command
 internal/fetch       the one door to the network
@@ -123,6 +189,7 @@ internal/lockfile    the lock: read, write, stale or not
 internal/manifest    the manifest: read, strictly
 internal/store       blobs and trees by digest
 internal/seal        the sealed environment, a pure function
+internal/host        the host configuration
 internal/root        hermetic's variables, and every path under the root
 internal/platform    what a package is built for
 internal/digest      how content is named
