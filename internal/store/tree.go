@@ -349,3 +349,36 @@ func discard(work string) {
 	})
 	_ = os.RemoveAll(work)
 }
+
+// Executables returns the paths, in a tree the store holds, of its files marked
+// executable, in order: what a tool can be run by.
+func (s *Store) Executables(name digest.Digest) ([]string, error) {
+	tree, held, err := s.Tree(name)
+	if err != nil {
+		return nil, err
+	}
+
+	if !held {
+		return nil, fmt.Errorf("the tree %s: %w", name, fs.ErrNotExist)
+	}
+
+	listing, err := os.ReadFile(filepath.Join(filepath.Dir(tree), listingName))
+	if err != nil {
+		return nil, fmt.Errorf("the tree %s: %w", name, err)
+	}
+
+	listed, err := parse(listing)
+	if err != nil {
+		return nil, err
+	}
+
+	var executables []string
+
+	for _, each := range listed {
+		if each.executable {
+			executables = append(executables, each.path)
+		}
+	}
+
+	return executables, nil
+}
