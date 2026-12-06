@@ -10,6 +10,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1097,5 +1099,43 @@ func TestExecutable(t *testing.T) {
 
 	if path, err := held.Executable(digest.Of([]byte("no such tree")), "tool"); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("Executable of a tree the store does not hold = %q, %v", path, err)
+	}
+
+	// An archive made on Windows marks nothing executable: a file of a tree
+	// for Windows runs without the mark, and nothing else of it does.
+	if path, err := held.Runnable(name, "tool/README", "windows"); err != nil {
+		t.Errorf("Runnable(tool/README) for Windows = %q, %v", path, err)
+	}
+
+	for _, file := range []string{"tool/bin", "tool/missing", "tool/escape"} {
+		if path, err := held.Runnable(name, file, "windows"); err == nil {
+			t.Errorf("Runnable(%q) for Windows = %q, want an error", file, path)
+		}
+	}
+
+	if runtime.GOOS != "windows" {
+		if path, err := held.Runnable(name, "tool/README", "linux"); err == nil {
+			t.Errorf("Runnable(tool/README) for Linux = %q, want an error", path)
+		}
+	}
+}
+
+func TestExecutablesAreTheFilesMarkedSo(t *testing.T) {
+	t.Parallel()
+
+	held := open(t)
+
+	name, err := held.Unpack(held.put(t, targz(t, tool()...)), store.FormatTarGz, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	marked, err := held.Executables(name)
+	if err != nil || !slices.Equal(marked, []string{"tool/bin/tool"}) {
+		t.Errorf("Executables = %q, %v", marked, err)
+	}
+
+	if _, err := held.Executables(digest.Of([]byte("no such tree"))); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Executables of a tree the store does not hold: %v", err)
 	}
 }

@@ -209,7 +209,7 @@ func (r Resolver) asset(
 	}
 
 	for _, provided := range slices.Sorted(maps.Keys(provides)) {
-		if _, err := r.Store.Executable(tree, provides[provided]); err != nil {
+		if _, err := r.Store.Runnable(tree, provides[provided], target.OS()); err != nil {
 			return lockfile.Asset{}, false, fmt.Errorf("%w: %s is not at %q in what %s unpacks to (%s): %w",
 				ErrDescription, provided, provides[provided], address, r.executables(tree), err)
 		}
