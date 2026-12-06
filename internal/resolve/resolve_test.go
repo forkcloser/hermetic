@@ -261,3 +261,18 @@ func TestLockFetchesNothingForAToolItRefuses(t *testing.T) {
 		t.Errorf("the refused tool was fetched %d times", got)
 	}
 }
+
+func TestAnEntryThatNamesNoExecutableIsToldWhichThereAre(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+
+	_, err := rigged.resolver.Lock(
+		t.Context(),
+		rigged.manifestFor(t, `"fmt/bin/fmt"`, `"fmt/bin/other"`),
+		lockfile.Lock{},
+	)
+	if !errors.Is(err, resolve.ErrDescription) || !strings.Contains(err.Error(), "its executable files: fmt/bin/fmt") {
+		t.Fatalf("Lock = %v, want the executable the archive holds named", err)
+	}
+}
