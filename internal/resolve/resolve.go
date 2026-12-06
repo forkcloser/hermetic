@@ -17,7 +17,9 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strings"
 
+	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/github"
 	"github.com/forkcloser/hermetic/internal/lockfile"
@@ -75,6 +77,25 @@ func (r Resolver) Lock(ctx context.Context, from manifest.Manifest, previous loc
 	}
 
 	return lock, nil
+}
+
+// mostExecutables is how many of a tree's executables an error names.
+const mostExecutables = 20
+
+// executables says which files of a tree are executable, for the error of an
+// entry that names another.
+func (r Resolver) executables(tree digest.Digest) string {
+	found, err := r.Store.Executables(tree)
+
+	switch {
+	case err != nil || len(found) == 0:
+		return "it holds no executable file"
+	case len(found) > mostExecutables:
+		return fmt.Sprintf("its executable files, the first %d of %d: %s",
+			mostExecutables, len(found), strings.Join(found[:mostExecutables], ", "))
+	default:
+		return "its executable files: " + strings.Join(found, ", ")
+	}
 }
 
 // keep returns what was locked for a tool, for the manifest's platforms alone,
@@ -189,8 +210,8 @@ func (r Resolver) asset(
 
 	for _, provided := range slices.Sorted(maps.Keys(provides)) {
 		if _, err := r.Store.Executable(tree, provides[provided]); err != nil {
-			return lockfile.Asset{}, false, fmt.Errorf("%w: %s is not at %q in what %s unpacks to: %w",
-				ErrDescription, provided, provides[provided], address, err)
+			return lockfile.Asset{}, false, fmt.Errorf("%w: %s is not at %q in what %s unpacks to (%s): %w",
+				ErrDescription, provided, provides[provided], address, r.executables(tree), err)
 		}
 	}
 
