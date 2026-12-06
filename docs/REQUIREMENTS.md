@@ -400,6 +400,13 @@ registry = "aqua"
 source = { repository = "acme/fmt", id = 81234567, owner-id = 9876543, ref = "refs/tags/{version}" }
 signer = { workflow = "acme/fmt/.github/workflows/release.yaml", runners = "hosted" }
 
+# The same publisher also signs its file of checksums: every piece named is verified.
+[tools.fmt.authenticity.sigstore]
+bundle = "https://github.com/acme/fmt/releases/download/{tag}/checksums.txt.sigstore.json"
+checksums = "https://github.com/acme/fmt/releases/download/{tag}/checksums.txt"
+source = { repository = "acme/fmt", id = 81234567, owner-id = 9876543, ref = "refs/tags/{version}" }
+signer = { workflow = "acme/fmt/.github/workflows/release.yaml" }
+
 # Described here, served from the publisher's site, unsigned: the manifest says why.
 [tools.lang]
 source = "https://dl.acme.example/lang/lang{version}.{os}-{arch}.{ext}"
@@ -461,7 +468,11 @@ provides = { fmt = "fmt" }
   lock. A change of whom the project trusts is always a manifest diff.
 - `source = "github:acme/fmt"` is a forge and a repository, not a URL. The lock's
   `url` is where the publisher serves the file; a mirror rewrites it at fetch time.
-- Placeholders in descriptions: `{version}`, `{os}`, `{arch}`, `{ext}`, `{exe}`.
+- Placeholders in descriptions: `{version}`, `{tag}`, `{os}`, `{arch}`, `{ext}`,
+  `{exe}`. `tag = "v{version}"` names a release whose tag carries a prefix;
+  `[tools.<name>.platform."<platform>"]` says what differs for one platform:
+  `source`, `unpack`, `provides`. A sigstore bundle's `bundle` and `checksums` may
+  also write `{url}`, the file's own address.
   References in locations, `path` and `env`: `{project}`, `{state}`, `{shared}`,
   `{home}`, `{location:<name>}`, `{path:<package>}`, `{version:<package>}`.
 
