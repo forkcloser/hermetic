@@ -464,3 +464,49 @@ func TestLockingAtOnceResolvesOnce(t *testing.T) {
 
 	rigged.must("install")
 }
+
+func TestTheHostConfigurationPassesVariablesToEveryProject(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	configuration := filepath.Join(rigged.home, "config.toml")
+	if err := os.WriteFile(configuration, []byte("schema = 1\npass-env = [\"SECRET\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	explained := rigged.hermetic(rigged.environ("SECRET=hunter2", "GOFLAGS=-mod=mod"), "exec", "--explain")
+	if explained.status != 0 || !strings.Contains(explained.stdout, "SECRET (value not shown)\thost (pass-env)\n") ||
+		strings.Contains(explained.stdout, "hunter2") || strings.Contains(explained.stdout, "GOFLAGS") {
+		t.Errorf("exec --explain: %+v", explained)
+	}
+
+	// A configuration that cannot be read as written stops the command: what
+	// it says is not guessed.
+	if err := os.WriteFile(configuration, []byte("schema = 1\npass = [\"SECRET\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if ran := rigged.hermetic(rigged.environ(), "exec", "--explain"); ran.status != cli.ExitFailure ||
+		!strings.Contains(ran.stderr, "config.toml") {
+		t.Errorf("with a host configuration that is not one: %+v", ran)
+	}
+}
+
+func TestAJobOfGitHubActionsIsDetected(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	explained := rigged.hermetic(
+		rigged.environ("GITHUB_ACTIONS=true", "GITHUB_SHA=0123abcd", "ACTIONS_RUNTIME_TOKEN=secret"),
+		"exec", "--explain",
+	)
+	if explained.status != 0 ||
+		!strings.Contains(explained.stdout, "GITHUB_SHA (value not shown)\tprofile (GitHub Actions)\n") ||
+		strings.Contains(explained.stdout, "ACTIONS_RUNTIME_TOKEN") {
+		t.Errorf("exec --explain: %+v", explained)
+	}
+}

@@ -204,6 +204,12 @@ func (r Root) State() string {
 	return r.state
 }
 
+// HostConfiguration is the one file in which the principal says what holds for
+// every project.
+func (r Root) HostConfiguration() string {
+	return filepath.Join(r.config, "config.toml")
+}
+
 // Store is where packages are kept, by digest. It is the part of the root a CI
 // cache may hold.
 func (r Root) Store() string {

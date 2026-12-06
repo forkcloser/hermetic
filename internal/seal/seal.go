@@ -8,6 +8,7 @@
 package seal
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
@@ -18,6 +19,12 @@ type Layer string
 const (
 	// LayerOS is what a process needs on its operating system: a built-in list.
 	LayerOS Layer = "os"
+	// LayerHost is a variable of the caller that the host configuration passes
+	// to every project.
+	LayerHost Layer = "host (pass-env)"
+	// LayerActions is a variable GitHub Actions sets for every step of a job,
+	// passed when the caller is one.
+	LayerActions Layer = "profile (GitHub Actions)"
 	// LayerPass is a variable of the caller that the project's manifest asks for
 	// by name.
 	LayerPass Layer = "project (pass-env)"
@@ -32,7 +39,7 @@ const (
 // caller's environment, which may be a secret, and not one a committed file or
 // hermetic wrote.
 func (l Layer) FromCaller() bool {
-	return l == LayerOS || l == LayerPass
+	return l == LayerOS || l == LayerHost || l == LayerActions || l == LayerPass
 }
 
 // Names of the variables hermetic sets itself. A rule of another layer for one of
@@ -53,6 +60,9 @@ type Rules struct {
 	// Path is the directories the project adds to PATH, after its tools and
 	// before the operating system's.
 	Path []string
+	// Host names the caller's variables the host configuration passes; a name
+	// ending in "*" stands for every name that starts with what precedes it.
+	Host []string
 	// Pass names the caller's variables the project asks for.
 	Pass []string
 	// Set is the variables the project sets, with their values.
@@ -74,11 +84,18 @@ type Variable struct {
 // Environment is the sealed environment for rules, given the caller's environment
 // in the form of [os.Environ] and the operating system as Go names it. The result
 // is sorted by name and holds each name once. Later layers win: [LayerOS], then
-// [LayerPass], then [LayerEnv], then [LayerHermetic].
+// [LayerHost], then [LayerActions], then [LayerPass], then [LayerEnv], then
+// [LayerHermetic].
 func Environment(rules Rules, caller []string, goos string) []Variable {
 	sealed := building{variables: map[string]Variable{}, same: sameName(goos)}
 
 	sealed.pass(caller, osVariables(goos), LayerOS)
+	sealed.pass(caller, rules.Host, LayerHost)
+
+	if inActions(caller) {
+		sealed.pass(caller, actionsVariables(), LayerActions)
+	}
+
 	sealed.pass(caller, rules.Pass, LayerPass)
 
 	for name, value := range rules.Set {
@@ -209,6 +226,32 @@ func osVariables(goos string) []string {
 		"HOME", "USER", "LOGNAME",
 		"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
 	)
+}
+
+// inActions reports whether the caller is a step of a GitHub Actions job, as
+// GitHub says it is told.
+func inActions(caller []string) bool {
+	return slices.Contains(caller, "GITHUB_ACTIONS=true")
+}
+
+// actionsVariables is the variables GitHub Actions sets by default for every
+// step: what the job is, never a credential. A token reaches a command only by
+// the project's own pass-env.
+func actionsVariables() []string {
+	return []string{
+		"CI",
+		"GITHUB_ACTION", "GITHUB_ACTIONS", "GITHUB_ACTION_PATH", "GITHUB_ACTION_REPOSITORY",
+		"GITHUB_ACTOR", "GITHUB_ACTOR_ID", "GITHUB_API_URL", "GITHUB_ARTIFACTS", "GITHUB_ARTIFACTS_LIST",
+		"GITHUB_BASE_REF", "GITHUB_ENV", "GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH", "GITHUB_GRAPHQL_URL",
+		"GITHUB_HEAD_REF", "GITHUB_JOB", "GITHUB_OUTPUT", "GITHUB_PATH",
+		"GITHUB_REF", "GITHUB_REF_NAME", "GITHUB_REF_PROTECTED", "GITHUB_REF_TYPE",
+		"GITHUB_REPOSITORY", "GITHUB_REPOSITORY_ID", "GITHUB_REPOSITORY_OWNER", "GITHUB_REPOSITORY_OWNER_ID",
+		"GITHUB_RETENTION_DAYS", "GITHUB_RUN_ATTEMPT", "GITHUB_RUN_ID", "GITHUB_RUN_NUMBER",
+		"GITHUB_SERVER_URL", "GITHUB_SHA", "GITHUB_STEP_SUMMARY", "GITHUB_TRIGGERING_ACTOR",
+		"GITHUB_WORKFLOW", "GITHUB_WORKFLOW_REF", "GITHUB_WORKFLOW_SHA", "GITHUB_WORKSPACE",
+		"RUNNER_ARCH", "RUNNER_DEBUG", "RUNNER_ENVIRONMENT", "RUNNER_NAME", "RUNNER_OS", "RUNNER_TEMP",
+		"RUNNER_TOOL_CACHE",
+	}
 }
 
 // matches reports whether one of patterns names name.

@@ -30,6 +30,7 @@ import (
 
 	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/github"
+	hostconfig "github.com/forkcloser/hermetic/internal/host"
 	"github.com/forkcloser/hermetic/internal/lockfile"
 	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/prepare"
@@ -450,6 +451,11 @@ func (a App) exec(ctx context.Context, arguments []string) error {
 		return err
 	}
 
+	configured, err := hostconfig.Read(opened.settings.Root.HostConfiguration())
+	if err != nil {
+		return err
+	}
+
 	tools, err := a.tools(ctx, opened)
 	if err != nil {
 		return err
@@ -462,6 +468,7 @@ func (a App) exec(ctx context.Context, arguments []string) error {
 	sealed := seal.Environment(seal.Rules{
 		Tools:   tools,
 		Path:    opened.project.Manifest.Paths(opened.project.Dir),
+		Host:    configured.PassEnv,
 		Pass:    opened.project.Manifest.PassEnv,
 		Set:     opened.project.Manifest.Environment(opened.project.Dir),
 		Home:    home,
