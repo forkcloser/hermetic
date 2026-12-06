@@ -31,6 +31,9 @@ const (
 	ProjectVariable = Prefix + "PROJECT"
 	// OfflineVariable, set to "1", turns any network access into an error.
 	OfflineVariable = Prefix + "OFFLINE"
+	// GitHubTokenVariable holds the token hermetic presents to GitHub. It is
+	// hermetic's own: the ambient GITHUB_TOKEN is another program's.
+	GitHubTokenVariable = Prefix + "GITHUB_TOKEN"
 )
 
 var (
@@ -51,6 +54,8 @@ type Settings struct {
 	Project string
 	// Offline is whether [OfflineVariable] is set.
 	Offline bool
+	// GitHubToken is the value of [GitHubTokenVariable], or empty.
+	GitHubToken string
 }
 
 // Locations is the directories a root is made of when no single one is named.
@@ -100,6 +105,8 @@ func Read(environ []string, platform func() (Locations, error)) (Settings, error
 			default:
 				return Settings{}, fmt.Errorf("%w: %s=%q is neither 1 nor 0", ErrValue, name, value)
 			}
+		case GitHubTokenVariable:
+			settings.GitHubToken = value
 		default:
 			return Settings{}, fmt.Errorf("%w: %s (hermetic reads %s)", ErrUnknownVariable, name, known())
 		}
@@ -160,7 +167,7 @@ func under(platform func() (Locations, error)) (Root, error) {
 }
 
 func known() string {
-	names := []string{HomeVariable, ProjectVariable, OfflineVariable}
+	names := []string{HomeVariable, ProjectVariable, OfflineVariable, GitHubTokenVariable}
 	slices.Sort(names)
 
 	return strings.Join(names, ", ")
@@ -208,6 +215,12 @@ func (r Root) Store() string {
 // such record with it.
 func (r Root) Verified() string {
 	return filepath.Join(r.state, "verified")
+}
+
+// Trust is where the trust roots evidence is verified against are kept between
+// runs, as last refreshed.
+func (r Root) Trust() string {
+	return filepath.Join(r.state, "trust")
 }
 
 // Checkout is the directory holding what hermetic prepared for one working tree:

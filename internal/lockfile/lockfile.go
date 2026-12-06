@@ -12,6 +12,8 @@
 //	[tools.fmt]
 //	version = "v1.4.2"
 //	decision = "sha256:…"
+//	evidence = ["attestation"]
+//	provenance = true
 //
 //	[tools.fmt.platforms."linux/amd64"]
 //	url = "https://example.org/fmt/v1.4.2/fmt_linux_amd64.tar.gz"
@@ -67,6 +69,12 @@ type Tool struct {
 	Version string
 	// Decision is the [manifest.Tool.Decision] this was resolved for.
 	Decision digest.Digest
+	// Evidence is the kinds of evidence that were verified, for every platform,
+	// when the tool was resolved; none when its entry gives authenticity up.
+	Evidence []string
+	// Provenance is whether that evidence says, for every platform, how the
+	// file was built: by which workflow, from which source.
+	Provenance bool
 	// Assets is the tool's file, by platform.
 	Assets map[platform.Platform]Asset
 }
@@ -108,9 +116,11 @@ type file struct {
 }
 
 type tool struct {
-	Version   string           `toml:"version"`
-	Decision  digest.Digest    `toml:"decision"`
-	Platforms map[string]asset `toml:"platforms"`
+	Version    string           `toml:"version"`
+	Decision   digest.Digest    `toml:"decision"`
+	Evidence   []string         `toml:"evidence"`
+	Provenance bool             `toml:"provenance"`
+	Platforms  map[string]asset `toml:"platforms"`
 }
 
 type asset struct {
@@ -140,30 +150,53 @@ func Parse(content []byte) (Lock, error) {
 	parsed := Lock{Tools: map[string]Tool{}}
 
 	for name, entry := range read.Tools {
-		if entry.Version == "" || entry.Decision.IsZero() {
-			return Lock{}, fmt.Errorf("%w: tools.%s has no version or no decision", ErrInvalid, name)
+		checked, err := checkTool(name, entry)
+		if err != nil {
+			return Lock{}, err
 		}
 
-		assets := map[platform.Platform]Asset{}
-
-		for target, found := range entry.Platforms {
-			checked, err := checkAsset(found, "tools."+name+", "+target)
-			if err != nil {
-				return Lock{}, err
-			}
-
-			parsedTarget, err := platform.Parse(target)
-			if err != nil {
-				return Lock{}, fmt.Errorf("%w: tools.%s: %w", ErrInvalid, name, err)
-			}
-
-			assets[parsedTarget] = checked
-		}
-
-		parsed.Tools[name] = Tool{Version: entry.Version, Decision: entry.Decision, Assets: assets}
+		parsed.Tools[name] = checked
 	}
 
 	return parsed, nil
+}
+
+// checkTool checks one tool's entry.
+func checkTool(name string, entry tool) (Tool, error) {
+	if entry.Version == "" || entry.Decision.IsZero() {
+		return Tool{}, fmt.Errorf("%w: tools.%s has no version or no decision", ErrInvalid, name)
+	}
+
+	for _, kind := range entry.Evidence {
+		if kind != manifest.EvidenceAttestation && kind != manifest.EvidenceSigstore {
+			return Tool{}, fmt.Errorf("%w: tools.%s: %q is not a kind of evidence", ErrInvalid, name, kind)
+		}
+	}
+
+	if entry.Provenance && len(entry.Evidence) == 0 {
+		return Tool{}, fmt.Errorf("%w: tools.%s has provenance and no evidence", ErrInvalid, name)
+	}
+
+	assets := map[platform.Platform]Asset{}
+
+	for target, found := range entry.Platforms {
+		checked, err := checkAsset(found, "tools."+name+", "+target)
+		if err != nil {
+			return Tool{}, err
+		}
+
+		parsedTarget, err := platform.Parse(target)
+		if err != nil {
+			return Tool{}, fmt.Errorf("%w: tools.%s: %w", ErrInvalid, name, err)
+		}
+
+		assets[parsedTarget] = checked
+	}
+
+	return Tool{
+		Version: entry.Version, Decision: entry.Decision,
+		Evidence: entry.Evidence, Provenance: entry.Provenance, Assets: assets,
+	}, nil
 }
 
 // checkAsset checks one platform's entry; where names it in an error.

@@ -123,6 +123,31 @@ func TestParseReadsWhatRenderWrites(t *testing.T) {
 	}
 }
 
+func TestEvidenceIsRecorded(t *testing.T) {
+	t.Parallel()
+
+	lock := locked(t, parseManifest(t, project))
+
+	vouched := lock.Tools["fmt"]
+	vouched.Evidence, vouched.Provenance = []string{"attestation", "sigstore"}, true
+	lock.Tools["fmt"] = vouched
+
+	rendered := string(lock.Render())
+	if !strings.Contains(rendered, "evidence = [\"attestation\", \"sigstore\"]\nprovenance = true\n") {
+		t.Fatalf("the lock does not say what was verified:\n%s", rendered)
+	}
+
+	read, err := lockfile.Parse(lock.Render())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := read.Tools["fmt"]; len(got.Evidence) != 2 || !got.Provenance ||
+		!bytes.Equal(read.Render(), lock.Render()) {
+		t.Errorf("read back: %+v", got)
+	}
+}
+
 func TestParseRefuses(t *testing.T) {
 	t.Parallel()
 
@@ -137,22 +162,24 @@ func TestParseRefuses(t *testing.T) {
 	}
 
 	for title, content := range map[string]string{
-		"not TOML":                   "schema = ",
-		"another schema":             replaced("schema = 1", "schema = 2"),
-		"an unknown key":             replaced("schema = 1", "schema = 1\nextra = true"),
-		"no version":                 replaced(`version = "v1.4.2"`, `version = ""`),
-		"a malformed decision":       replaced(`decision = "sha256:`, `decision = "sha512:`),
-		"an unknown platform":        replaced(`platforms."darwin/arm64"`, `platforms."darwin/riscv64"`),
-		"a URL over http":            replaced(`url = "https://`, `url = "http://`),
-		"a malformed digest":         replaced(`digest = "sha256:`, `digest = "`),
-		"no size":                    replaced("size = 54", "size = 0"),
-		"an unknown format":          replaced(`unpack = "tar.gz"`, `unpack = "rar"`),
-		"a malformed tree":           replaced(`tree = "sha256:`, `tree = "md5:`),
-		"nothing provided":           replaced(`provides = { fmt = "bin/fmt" }`, "provides = {}"),
-		"a provided name, a path":    replaced(`{ fmt = "bin/fmt" }`, `{ "bin/fmt" = "bin/fmt" }`),
-		"a provided path, climbing":  replaced(`{ fmt = "bin/fmt" }`, `{ fmt = "../../bin/sh" }`),
-		"a provided path, absolute":  replaced(`{ fmt = "bin/fmt" }`, `{ fmt = "/bin/sh" }`),
-		"a provided path, not clean": replaced(`{ fmt = "bin/fmt" }`, `{ fmt = "bin/../../sh" }`),
+		"not TOML":                    "schema = ",
+		"another schema":              replaced("schema = 1", "schema = 2"),
+		"an unknown key":              replaced("schema = 1", "schema = 1\nextra = true"),
+		"no version":                  replaced(`version = "v1.4.2"`, `version = ""`),
+		"a malformed decision":        replaced(`decision = "sha256:`, `decision = "sha512:`),
+		"an unknown platform":         replaced(`platforms."darwin/arm64"`, `platforms."darwin/riscv64"`),
+		"a URL over http":             replaced(`url = "https://`, `url = "http://`),
+		"a malformed digest":          replaced(`digest = "sha256:`, `digest = "`),
+		"no size":                     replaced("size = 54", "size = 0"),
+		"an unknown format":           replaced(`unpack = "tar.gz"`, `unpack = "rar"`),
+		"a malformed tree":            replaced(`tree = "sha256:`, `tree = "md5:`),
+		"nothing provided":            replaced(`provides = { fmt = "bin/fmt" }`, "provides = {}"),
+		"a provided name, a path":     replaced(`{ fmt = "bin/fmt" }`, `{ "bin/fmt" = "bin/fmt" }`),
+		"a provided path, climbing":   replaced(`{ fmt = "bin/fmt" }`, `{ fmt = "../../bin/sh" }`),
+		"a provided path, absolute":   replaced(`{ fmt = "bin/fmt" }`, `{ fmt = "/bin/sh" }`),
+		"a provided path, not clean":  replaced(`{ fmt = "bin/fmt" }`, `{ fmt = "bin/../../sh" }`),
+		"an unknown kind of evidence": replaced(`version = "v1.4.2"`, "version = \"v1.4.2\"\nevidence = [\"word\"]"),
+		"provenance of no evidence":   replaced(`version = "v1.4.2"`, "version = \"v1.4.2\"\nprovenance = true"),
 	} {
 		t.Run(title, func(t *testing.T) {
 			t.Parallel()
