@@ -114,12 +114,6 @@ func (r Resolver) tool(
 		)
 	}
 
-	format := store.Format(entry.Unpack)
-	if !format.Known() {
-		return lockfile.Tool{}, fmt.Errorf("%w: %s: unpack = %q is not a format hermetic unpacks",
-			ErrDescription, name, entry.Unpack)
-	}
-
 	exchange := fetch.HybridOnly
 	if _, optedOut := entry.OptOut[manifest.OptOutTLSPQ]; optedOut {
 		exchange = fetch.ClassicalToo
@@ -131,10 +125,9 @@ func (r Resolver) tool(
 	}
 
 	for _, target := range platforms {
-		address, provides := entry.Asset(target)
 		r.Report(fmt.Sprintf("resolving %s %s (%s)", name, entry.Version, target))
 
-		asset, provenance, err := r.asset(ctx, entry, target, address, format, provides, exchange)
+		asset, provenance, err := r.asset(ctx, entry, target, exchange)
 		if err != nil {
 			return lockfile.Tool{}, fmt.Errorf("%s %s (%s): %w", name, entry.Version, target, err)
 		}
@@ -153,11 +146,17 @@ func (r Resolver) asset(
 	ctx context.Context,
 	entry manifest.Tool,
 	target platform.Platform,
-	address string,
-	format store.Format,
-	provides map[string]string,
 	exchange fetch.KeyExchange,
 ) (lockfile.Asset, bool, error) {
+	described := entry.Asset(target)
+	address, provides := described.URL, described.Provides
+
+	format := store.Format(described.Unpack)
+	if !format.Known() {
+		return lockfile.Asset{}, false, fmt.Errorf("%w: unpack = %q is not a format hermetic unpacks",
+			ErrDescription, described.Unpack)
+	}
+
 	file, err := lockfile.FileName(address)
 	if err != nil {
 		return lockfile.Asset{}, false, fmt.Errorf("%w: %w", ErrDescription, err)

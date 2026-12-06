@@ -54,10 +54,12 @@ func locked(t *testing.T, from manifest.Manifest) lockfile.Lock {
 		assets := map[platform.Platform]lockfile.Asset{}
 
 		for _, target := range from.Platforms {
-			url, provides := entry.Asset(target)
+			described := entry.Asset(target)
+			url := described.URL
 			assets[target] = lockfile.Asset{
 				URL: url, Digest: digest.Of([]byte(url)), Size: int64(len(url)),
-				Unpack: store.Format(entry.Unpack), Tree: digest.Of([]byte("tree of " + url)), Provides: provides,
+				Unpack: store.Format(described.Unpack), Tree: digest.Of([]byte("tree of " + url)),
+				Provides: described.Provides,
 			}
 		}
 
