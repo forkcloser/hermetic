@@ -15,6 +15,8 @@ import (
 const (
 	contentName = "tree"
 	listingName = "listing"
+	// windows is the operating system whose archives mark no file executable.
+	windows = "windows"
 )
 
 // Tree returns the directory of the tree with a digest, and whether the store
@@ -35,6 +37,14 @@ func (s *Store) Tree(name digest.Digest) (string, bool, error) {
 // and never out of the tree: a file reached outside it would be one no digest
 // vouches for.
 func (s *Store) Executable(name digest.Digest, file string) (string, error) {
+	return s.Runnable(name, file, runtime.GOOS)
+}
+
+// Runnable is [Store.Executable] for a tree made for the operating system
+// system, as Go names it, whatever this one is. What runs on Windows is marked
+// by nothing an archive records, and an archive made there marks no file
+// executable: a file of a Windows tree is runnable when it is a regular file.
+func (s *Store) Runnable(name digest.Digest, file, system string) (string, error) {
 	tree, held, err := s.Tree(name)
 	if err != nil {
 		return "", err
@@ -56,7 +66,8 @@ func (s *Store) Executable(name digest.Digest, file string) (string, error) {
 		return "", fmt.Errorf("%q in the tree %s: %w", file, name, err)
 	}
 
-	if !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&executableBits == 0) {
+	if !info.Mode().IsRegular() || (system != windows && runtime.GOOS != windows &&
+		info.Mode().Perm()&executableBits == 0) {
 		return "", fmt.Errorf("%w: %q in the tree %s is not an executable file", ErrUnsupported, file, name)
 	}
 
@@ -280,7 +291,7 @@ func scanFile(file, name string, listedExecutable bool) (entry, error) {
 
 	executable := listedExecutable
 
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != windows {
 		info, err := os.Lstat(file)
 		if err != nil {
 			return entry{}, fmt.Errorf("read %s: %w", file, err)
