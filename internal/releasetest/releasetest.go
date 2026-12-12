@@ -1,5 +1,6 @@
-// Package releasetest plays a publisher for tests: archives, and an HTTPS server
-// that serves them under hermetic's transport rules.
+// Package releasetest plays a publisher for tests: archives, an HTTPS server that
+// serves them under hermetic's transport rules, and what GitHub's API says of a
+// repository's releases.
 package releasetest
 
 import (
@@ -7,6 +8,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"maps"
@@ -14,6 +16,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 )
 
 // File is one regular file of an archive.
@@ -80,9 +83,11 @@ func Serve(t *testing.T, assets map[string][]byte) *Server {
 	t.Helper()
 
 	served := &Server{
-		assets: maps.Clone(assets), requests: map[string]int{}, authorizations: map[string]string{},
+		assets: map[string][]byte{}, requests: map[string]int{}, authorizations: map[string]string{},
 		Roots: x509.NewCertPool(),
 	}
+
+	maps.Copy(served.assets, assets)
 
 	server := httptest.NewUnstartedServer(http.HandlerFunc(served.answer))
 	server.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)
@@ -123,6 +128,58 @@ func (s *Server) Authorization(path string) string {
 	defer s.mutex.Unlock()
 
 	return s.authorizations[path]
+}
+
+// Release is a release as GitHub's API tells of it.
+type Release struct {
+	// Tag is the release's tag.
+	Tag string
+	// Published is when it was published.
+	Published time.Time
+	// Changed is when a file of it was last replaced, when one was.
+	Changed time.Time
+	// Prerelease and Draft are GitHub's marks.
+	Prerelease, Draft bool
+}
+
+func (r Release) answer() map[string]any {
+	answer := map[string]any{
+		"tag_name": r.Tag, "draft": r.Draft, "prerelease": r.Prerelease,
+		"published_at": r.Published.UTC().Format(time.RFC3339),
+	}
+
+	if !r.Changed.IsZero() {
+		answer["assets"] = []map[string]any{{"updated_at": r.Changed.UTC().Format(time.RFC3339)}}
+	}
+
+	return answer
+}
+
+// Publish makes the server answer, as GitHub's API does, for the releases of a
+// repository: the list, and each by its tag. The releases are listed in the order
+// given.
+func (s *Server) Publish(t *testing.T, repository string, releases ...Release) {
+	t.Helper()
+
+	listed := make([]map[string]any, 0, len(releases))
+
+	for _, each := range releases {
+		listed = append(listed, each.answer())
+
+		one, err := json.Marshal(each.answer())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		s.Set("/repos/"+repository+"/releases/tags/"+each.Tag, one)
+	}
+
+	all, err := json.Marshal(listed)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s.Set("/repos/"+repository+"/releases", all)
 }
 
 func (s *Server) answer(writer http.ResponseWriter, request *http.Request) {
