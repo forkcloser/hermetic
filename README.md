@@ -23,6 +23,8 @@ limen pinned in a manifest, builds, passes its whole test suite and lints under
 
 ```
 hermetic lock                      resolve the manifest into the lock, verifying
+hermetic update [<tool>[@<v>]…]    take the latest version past the cooldown, or the one named
+hermetic outdated                  what update would take, and changes nothing
 hermetic install                   fetch what the lock names for this host
 hermetic exec [--explain] -- …     run a command in the sealed environment
 hermetic list                      the project's tools: what each gives up, what vouches for it
@@ -103,6 +105,16 @@ What is there, and holds:
   signer may be another repository's workflow, a release lane several share: the
   source's ref is what ties its signature to this release. A refusal names each
   field that differs, with both values.
+- **A version is taken once it has been published for the cooldown**, three days
+  unless the manifest says (`cooldown = { default = "7d", "github:acme/*" = "0" }`,
+  by origin: `github:<owner>/<repository>` or `https://<host>`), and never one
+  older than the version locked. `update` takes the latest version for general
+  use that is past the cooldown, rewrites `version` in the manifest by its bytes,
+  and locks; it says which later version waits, and from when. `lock` never makes
+  the decision: of a `version` edited by hand or by a bot it refuses one inside
+  the cooldown or older, naming the command that takes it
+  (`hermetic update <tool>@<version>`, `--allow-downgrade`). A release is as young
+  as the last file replaced in it.
 - A tool with no evidence says so: `opt-out.authenticity`, with a reason. `list`
   shows what each tool gives up before what vouches for it, and evidence named and
   not yet verified vouches for nothing.
@@ -147,12 +159,18 @@ What is not there:
   again offline, and there is no `verify` command.
 - The refresh of the trust root over TUF has no test of its own; it was run
   against sigstore's repository.
-- No `add`, `update`, `outdated` or `remove`: an identity's numbers are written by
-  hand (`gh api repos/<owner>/<repository> --jq '.id, .owner.id'`), a bump is a
-  `version` edit followed by `hermetic lock`, and nothing enforces a cooldown or
-  refuses a downgrade.
+- No `add` or `remove`: an entry is written by hand, an identity's numbers
+  included (`gh api repos/<owner>/<repository> --jq '.id, .owner.id'`).
+- Versions are listed, and a release dated, on GitHub alone, from the source's
+  `https://github.com/<owner>/<repository>/releases/download/…`: the hundred
+  latest releases. Elsewhere (`https://go.dev`) `update` takes a version only by
+  name, and `lock` takes a new one only when the manifest sets that origin's
+  cooldown to `"0"`. Versions are ordered when they are numbers and dots, with a
+  pre-release after a dash; any other is taken only by name.
+- `update` does not re-read a description: a release that renames its files is an
+  edit of the entry. It accepts no new signer (`--accept-signer`).
 - No links, no `allow`, no launcher: a tool runs through `hermetic exec`.
-- No registries and no version listing: `source` is an https URL pattern.
+- No registries: `source` is an https URL pattern.
 - `tar.gz`, `tar.xz`, `tar.bz2`, `tar.zst`, `zip` and single-file assets unpack;
   nothing else does. A hard link in an archive is refused. Unpacking is bounded in
   bytes written and in entries, not in memory: an xz or zstd archive makes its
