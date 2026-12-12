@@ -144,6 +144,12 @@ func (r rig) hermetic(environ []string, args ...string) outcome {
 func (r rig) must(args ...string) string {
 	r.t.Helper()
 
+	// An exec that succeeds replaces this process, the test's own, which then
+	// exits as the command did: every test unfinished, and none failed.
+	if len(args) > 0 && args[0] == "exec" && !slices.Contains(args, "--explain") {
+		r.t.Fatal("an exec that succeeds replaces the process it runs in: run it with child")
+	}
+
 	ran := r.hermetic(r.environ(), args...)
 	if ran.status != 0 {
 		r.t.Fatalf("hermetic %v exited %d:\n%s", args, ran.status, ran.stderr)

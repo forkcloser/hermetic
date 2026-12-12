@@ -121,6 +121,11 @@ func (p Project) LockPath() string {
 	return filepath.Join(p.Dir, manifest.Directory, lockfile.File)
 }
 
+// ManifestPath is where the project's manifest is.
+func (p Project) ManifestPath() string {
+	return manifestPath(p.Dir)
+}
+
 func manifestPath(dir string) string {
 	return filepath.Join(dir, manifest.Directory, manifest.File)
 }

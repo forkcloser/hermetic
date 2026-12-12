@@ -1,0 +1,284 @@
+package cli_test
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/forkcloser/hermetic/internal/cli"
+	"github.com/forkcloser/hermetic/internal/lockfile"
+	"github.com/forkcloser/hermetic/internal/manifest"
+	"github.com/forkcloser/hermetic/internal/platform"
+	"github.com/forkcloser/hermetic/internal/releasetest"
+	"github.com/forkcloser/hermetic/internal/store/storetest"
+)
+
+const greetRepository = "acme/greet"
+
+func march(day int) time.Time {
+	return time.Date(2026, time.March, day, 12, 0, 0, 0, time.UTC)
+}
+
+// releasedRig is a project whose one tool is released on a GitHub the rig plays:
+// 1.0.0 and 1.1.0 long ago, 1.2.0 yesterday, and a 2.0.0 that is not for general
+// use. The project is at 1.0.0, locked.
+func releasedRig(t *testing.T) rig {
+	t.Helper()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("the tool under test is a shell script")
+	}
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	publisher := releasetest.Serve(t, nil)
+	publisher.Publish(t, greetRepository,
+		releasetest.Release{Tag: "v2.0.0-rc.1", Published: march(2), Prerelease: true},
+		releasetest.Release{Tag: "v1.2.0", Published: march(19)},
+		releasetest.Release{Tag: "v1.1.0", Published: march(10)},
+		releasetest.Release{Tag: "v1.0.0", Published: march(1)},
+	)
+
+	for _, version := range []string{"1.0.0", "1.1.0", "1.2.0"} {
+		publisher.Set("/"+greetRepository+"/releases/download/v"+version+"/greet-"+host.OS()+"-"+host.Arch(),
+			[]byte("#!/bin/sh\necho greet "+version+"\n"))
+	}
+
+	projectDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	home := t.TempDir()
+	storetest.Writable(t, home)
+
+	rigged := rig{
+		t: t, publisher: publisher, project: projectDir, home: home,
+		now: func() time.Time { return march(20) },
+	}
+
+	rigged.write(`schema = 1
+platforms = ["` + host.String() + `"]
+
+[tools.greet]
+source = "` + publisher.URL + `/` + greetRepository + `/releases/download/{tag}/greet-{os}-{arch}"
+version = "1.0.0"   # the audited one
+tag = "v{version}"
+unpack = "none"
+provides = { greet = "greet-{os}-{arch}" }
+opt-out.authenticity = "a test's tool, signed by nobody"
+`)
+	rigged.must("lock")
+
+	return rigged
+}
+
+func (r rig) manifestPath() string {
+	return filepath.Join(r.project, manifest.Directory, manifest.File)
+}
+
+func (r rig) write(content string) {
+	r.t.Helper()
+
+	if err := os.MkdirAll(filepath.Dir(r.manifestPath()), 0o755); err != nil {
+		r.t.Fatal(err)
+	}
+
+	if err := os.WriteFile(r.manifestPath(), []byte(content), 0o644); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r rig) read(path string) string {
+	r.t.Helper()
+
+	content, err := os.ReadFile(path)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+
+	return string(content)
+}
+
+// locked is the version of greet in the lock.
+func (r rig) locked() string {
+	r.t.Helper()
+
+	lock, err := lockfile.Parse([]byte(r.read(filepath.Join(r.project, manifest.Directory, lockfile.File))))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+
+	return lock.Tools["greet"].Version
+}
+
+func TestUpdateTakesTheLatestPastTheCooldown(t *testing.T) {
+	t.Parallel()
+
+	rigged := releasedRig(t)
+	before := rigged.read(rigged.manifestPath())
+
+	ran := rigged.hermetic(rigged.environ(), "update")
+	if ran.status != 0 || ran.stdout != "greet 1.0.0 → 1.1.0\n" {
+		t.Fatalf("update: status %d, stdout %q, stderr %q", ran.status, ran.stdout, ran.stderr)
+	}
+
+	if !strings.Contains(ran.stderr, "greet 1.2.0 was published 24 hours ago, inside the cooldown of 3 days; "+
+		"it is taken from 2026-03-22T12:00:00Z") {
+		t.Errorf("the version that waits is not said: %q", ran.stderr)
+	}
+
+	// The version's bytes, and no other: the comment is still there.
+	if got, want := rigged.read(rigged.manifestPath()), strings.Replace(before, `"1.0.0"`, `"1.1.0"`, 1); got != want {
+		t.Errorf("the manifest:\n%s\nwant:\n%s", got, want)
+	}
+
+	if got := rigged.locked(); got != "1.1.0" {
+		t.Errorf("locked: %s", got)
+	}
+
+	if greeted := rigged.child(rigged.environ(), "exec", "--", "greet"); greeted.stdout != "greet 1.1.0\n" {
+		t.Errorf("greet: status %d, says %q, %q", greeted.status, greeted.stdout, greeted.stderr)
+	}
+
+	// Again: nothing is later and past the cooldown, and nothing changes.
+	ran = rigged.hermetic(rigged.environ(), "update", "greet")
+	if ran.status != 0 || ran.stdout != "" || !strings.Contains(ran.stderr, "greet 1.1.0 is the latest") {
+		t.Errorf("a second update: status %d, stdout %q, stderr %q", ran.status, ran.stdout, ran.stderr)
+	}
+}
+
+func TestUpdateTakesTheVersionNamedAndSaysItIsYoung(t *testing.T) {
+	t.Parallel()
+
+	for _, arguments := range [][]string{{"update", "greet@1.2.0"}, {"update", "--no-cooldown"}} {
+		rigged := releasedRig(t)
+
+		ran := rigged.hermetic(rigged.environ(), arguments...)
+		if ran.status != 0 || ran.stdout != "greet 1.0.0 → 1.2.0\n" ||
+			!strings.Contains(
+				ran.stderr,
+				"greet 1.2.0 was published 24 hours ago, inside the cooldown of 3 days; taken",
+			) {
+			t.Errorf("%v: status %d, stdout %q, stderr %q", arguments, ran.status, ran.stdout, ran.stderr)
+		}
+
+		if got := rigged.locked(); got != "1.2.0" {
+			t.Errorf("%v: locked %s", arguments, got)
+		}
+	}
+}
+
+func TestLockLeavesADecisionToUpdate(t *testing.T) {
+	t.Parallel()
+
+	rigged := releasedRig(t)
+
+	// A bump as a bot writes it: the version, edited in the manifest.
+	bump := func(version string) {
+		content := rigged.read(rigged.manifestPath())
+		rigged.write(strings.Replace(content, `version = "`+rigged.locked()+`"`, `version = "`+version+`"`, 1))
+	}
+
+	bump("1.2.0")
+
+	ran := rigged.hermetic(rigged.environ(), "lock")
+	if ran.status != cli.ExitFailure || !strings.Contains(ran.stderr, "hermetic update greet@1.2.0") {
+		t.Fatalf("lock, of a version inside the cooldown: status %d, %q", ran.status, ran.stderr)
+	}
+
+	if got := rigged.locked(); got != "1.0.0" {
+		t.Errorf("a lock that failed wrote %s", got)
+	}
+
+	rigged.must("update", "greet@1.2.0")
+
+	if got := rigged.locked(); got != "1.2.0" {
+		t.Errorf("after the decision: locked %s", got)
+	}
+
+	bump("1.1.0")
+
+	for _, command := range [][]string{{"lock"}, {"update", "greet@1.1.0"}} {
+		ran = rigged.hermetic(rigged.environ(), command...)
+		if ran.status != cli.ExitFailure ||
+			!strings.Contains(ran.stderr, "hermetic update greet@1.1.0 --allow-downgrade") {
+			t.Errorf("%v, of an older version: status %d, %q", command, ran.status, ran.stderr)
+		}
+	}
+
+	rigged.must("update", "--allow-downgrade", "greet@1.1.0")
+
+	if got := rigged.locked(); got != "1.1.0" {
+		t.Errorf("after the downgrade: locked %s", got)
+	}
+}
+
+func TestUpdateWritesNothingWhenItFails(t *testing.T) {
+	t.Parallel()
+
+	rigged := releasedRig(t)
+	before := rigged.read(rigged.manifestPath())
+
+	for arguments, status := range map[string]int{
+		"greet@9.9.9":       cli.ExitFailure,
+		"greet@1/0":         cli.ExitFailure,
+		"other":             cli.ExitUnknown,
+		"greet greet@1.1.0": cli.ExitUsage,
+	} {
+		ran := rigged.hermetic(rigged.environ(), append([]string{"update"}, strings.Fields(arguments)...)...)
+		if ran.status != status {
+			t.Errorf("update %s: status %d, want %d: %q", arguments, ran.status, status, ran.stderr)
+		}
+
+		if rigged.read(rigged.manifestPath()) != before || rigged.locked() != "1.0.0" {
+			t.Errorf("update %s changed the project", arguments)
+		}
+	}
+}
+
+func TestOutdated(t *testing.T) {
+	t.Parallel()
+
+	rigged := releasedRig(t)
+	before := rigged.read(rigged.manifestPath())
+
+	want := "greet 1.0.0 → 1.1.0, published 10 days ago\n" +
+		"greet 1.2.0 was published 24 hours ago, inside the cooldown of 3 days; it is taken from 2026-03-22T12:00:00Z\n"
+
+	if got := rigged.must("outdated"); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+
+	if rigged.read(rigged.manifestPath()) != before || rigged.locked() != "1.0.0" {
+		t.Error("outdated changed the project")
+	}
+}
+
+func TestAToolWhoseVersionsAreNotListed(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	if got := rigged.must("outdated"); !strings.Contains(got, "greet v1.0.0: ") ||
+		!strings.Contains(got, "hermetic lists no versions of "+rigged.publisher.URL) {
+		t.Errorf("outdated: %q", got)
+	}
+
+	// Among every tool it is said and left; named, it is what failed.
+	if ran := rigged.hermetic(rigged.environ(), "update"); ran.status != 0 ||
+		!strings.Contains(ran.stderr, "hermetic update greet@<version>") {
+		t.Errorf("update: status %d, %q", ran.status, ran.stderr)
+	}
+
+	if ran := rigged.hermetic(rigged.environ(), "update", "greet"); ran.status != cli.ExitFailure {
+		t.Errorf("update greet: status %d, %q", ran.status, ran.stderr)
+	}
+}

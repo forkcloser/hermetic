@@ -2,6 +2,8 @@
 // environment, puts the other packages together, and is the only one that prints.
 //
 //	hermetic lock                      resolve the manifest into the lock
+//	hermetic update [<tool>[@<v>]…]    take later versions, and lock them
+//	hermetic outdated                  what update would take
 //	hermetic install                   fetch what the lock names for this host
 //	hermetic exec [--explain] -- …     run a command in the sealed environment
 //	hermetic list                      the project's tools, and what each gives up
@@ -73,6 +75,10 @@ const (
 
 const usage = `usage:
   hermetic lock [--offline]        resolve the manifest into the lock
+  hermetic update [--allow-downgrade] [--no-cooldown] [<tool>[@<version>]…]
+                                   take the latest version past the cooldown,
+                                   or the one named, and lock it
+  hermetic outdated                what update would take, and changes nothing
   hermetic install [--offline]     fetch what the lock names for this host
   hermetic exec [--offline] [--explain] -- <command> [<argument>…]
                                    run a command in the sealed environment
@@ -213,6 +219,10 @@ func (a App) dispatch(ctx context.Context) error {
 		return a.version(arguments)
 	case "lock":
 		return a.lock(ctx, arguments)
+	case "update":
+		return a.update(ctx, arguments)
+	case "outdated":
+		return a.outdated(ctx, arguments)
 	case "install":
 		return a.install(ctx, arguments)
 	case "exec":
