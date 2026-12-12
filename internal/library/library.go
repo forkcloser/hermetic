@@ -29,14 +29,6 @@ type Library struct {
 	base *config.Param
 }
 
-// Param is a copy of the parameters the binary derived, for a command to fill
-// its own fields in.
-func (lib *Library) Param() *config.Param {
-	param := *lib.base
-
-	return &param
-}
-
 // New is the library as a command runs it: the root, the project the run
 // names or walks to and its gate, the environment its verifiers inherit,
 // applied to the process, and the parameters. It logs through slog's default
@@ -70,6 +62,14 @@ func New(ctx context.Context, opts Options) (*Library, error) {
 		Runtime: aquaruntime.New(ctx),
 		base:    base,
 	}, nil
+}
+
+// Param is a copy of the parameters the binary derived, for a command to fill
+// its own fields in.
+func (lib *Library) Param() *config.Param {
+	param := *lib.base
+
+	return &param
 }
 
 // Which asks the library where a command lives: the registries installed, the
