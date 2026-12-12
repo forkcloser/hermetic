@@ -70,6 +70,7 @@ func (r rig) manifestFor(t *testing.T, edits ...string) manifest.Manifest {
 
 	content := `
 schema = 1
+cooldown = { default = "0" }
 platforms = ["darwin/arm64", "linux/amd64"]
 
 [tools.fmt]
@@ -121,7 +122,7 @@ func TestLock(t *testing.T) {
 	rigged := newRig(t)
 	from := rigged.manifestFor(t)
 
-	lock, err := rigged.resolver.Lock(t.Context(), from, lockfile.Lock{})
+	lock, err := rigged.resolver.Lock(t.Context(), from, lockfile.Lock{}, resolve.Allowed{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,14 +167,14 @@ func TestLockKeepsWhatIsStillResolved(t *testing.T) {
 
 	rigged := newRig(t)
 
-	first, err := rigged.resolver.Lock(t.Context(), rigged.manifestFor(t), lockfile.Lock{})
+	first, err := rigged.resolver.Lock(t.Context(), rigged.manifestFor(t), lockfile.Lock{}, resolve.Allowed{})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	bumped := rigged.manifestFor(t, `version = "v1.4.2"`, `version = "v1.4.3"`)
 
-	second, err := rigged.resolver.Lock(t.Context(), bumped, first)
+	second, err := rigged.resolver.Lock(t.Context(), bumped, first, resolve.Allowed{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +200,7 @@ func TestLockKeepsWhatIsStillResolved(t *testing.T) {
 	fewer := rigged.manifestFor(t, `platforms = ["darwin/arm64", "linux/amd64"]`, `platforms = ["linux/amd64"]`,
 		"[tools.query]", "[tools.other]")
 
-	third, err := rigged.resolver.Lock(t.Context(), fewer, first)
+	third, err := rigged.resolver.Lock(t.Context(), fewer, first, resolve.Allowed{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +232,12 @@ func TestLockRefuses(t *testing.T) {
 
 			rigged := newRig(t)
 
-			lock, err := rigged.resolver.Lock(t.Context(), rigged.manifestFor(t, test.edits...), lockfile.Lock{})
+			lock, err := rigged.resolver.Lock(
+				t.Context(),
+				rigged.manifestFor(t, test.edits...),
+				lockfile.Lock{},
+				resolve.Allowed{},
+			)
 			if !errors.Is(err, test.want) {
 				t.Errorf("Lock = %v, want %v", err, test.want)
 			}
@@ -253,7 +259,15 @@ func TestLockFetchesNothingForAToolItRefuses(t *testing.T) {
 		"provides = { fmt = \"fmt/bin/fmt\" }\nnames.os = { darwin = \"macOS\" }",
 	)
 
-	if _, err := rigged.resolver.Lock(t.Context(), kept, lockfile.Lock{}); !errors.Is(err, resolve.ErrUnverified) {
+	if _, err := rigged.resolver.Lock(
+		t.Context(),
+		kept,
+		lockfile.Lock{},
+		resolve.Allowed{},
+	); !errors.Is(
+		err,
+		resolve.ErrUnverified,
+	) {
 		t.Fatalf("Lock = %v, want ErrUnverified", err)
 	}
 
@@ -271,6 +285,7 @@ func TestAnEntryThatNamesNoExecutableIsToldWhichThereAre(t *testing.T) {
 		t.Context(),
 		rigged.manifestFor(t, `"fmt/bin/fmt"`, `"fmt/bin/other"`),
 		lockfile.Lock{},
+		resolve.Allowed{},
 	)
 	if !errors.Is(err, resolve.ErrDescription) || !strings.Contains(err.Error(), "its executable files: fmt/bin/fmt") {
 		t.Fatalf("Lock = %v, want the executable the archive holds named", err)
