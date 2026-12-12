@@ -18,6 +18,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/fetch"
@@ -51,12 +52,23 @@ type Resolver struct {
 	Verify *verify.Verifier
 	// Report is told what is being fetched, one line at a time.
 	Report func(line string)
+	// Now is the time a release's age is counted to; the clock's when nil.
+	Now func() time.Time
 }
 
 // Lock returns the lock for a manifest. A tool that previous already resolves for
 // what the manifest decides today is kept as it is; the others are resolved, for
 // every platform of the manifest. A tool the manifest no longer has is dropped.
-func (r Resolver) Lock(ctx context.Context, from manifest.Manifest, previous lockfile.Lock) (lockfile.Lock, error) {
+//
+// A version other than the one locked is resolved only when it is past the
+// cooldown and not older, or when allowed says the decision was made:
+// otherwise the error is [ErrFreshness], and names the command that makes it.
+func (r Resolver) Lock(
+	ctx context.Context,
+	from manifest.Manifest,
+	previous lockfile.Lock,
+	allowed Allowed,
+) (lockfile.Lock, error) {
 	lock := lockfile.Lock{Tools: map[string]lockfile.Tool{}}
 
 	for _, name := range slices.Sorted(maps.Keys(from.Tools)) {
@@ -66,6 +78,10 @@ func (r Resolver) Lock(ctx context.Context, from manifest.Manifest, previous loc
 			lock.Tools[name] = kept
 
 			continue
+		}
+
+		if err := r.decided(ctx, name, entry, previous.Tools[name], from, allowed); err != nil {
+			return lockfile.Lock{}, err
 		}
 
 		resolved, err := r.tool(ctx, name, entry, from.Platforms)
@@ -120,14 +136,18 @@ func keep(locked lockfile.Tool, entry manifest.Tool, platforms []platform.Platfo
 	return kept, true
 }
 
-func (r Resolver) tool(
+// decided refuses a tool before anything of it is fetched: one whose entry
+// leaves authenticity undecided, or whose version needs a decision.
+func (r Resolver) decided(
 	ctx context.Context,
 	name string,
 	entry manifest.Tool,
-	platforms []platform.Platform,
-) (lockfile.Tool, error) {
+	locked lockfile.Tool,
+	from manifest.Manifest,
+	allowed Allowed,
+) error {
 	if _, optedOut := entry.OptOut[manifest.OptOutAuthenticity]; !optedOut && len(entry.Evidence()) == 0 {
-		return lockfile.Tool{}, fmt.Errorf(
+		return fmt.Errorf(
 			"%w: %s names no evidence that its publisher released it; "+
 				"name it under [tools.%s.authenticity], or accept the tool on its digest alone: "+
 				"opt-out.%s = \"<why>\"",
@@ -135,10 +155,16 @@ func (r Resolver) tool(
 		)
 	}
 
-	exchange := fetch.HybridOnly
-	if _, optedOut := entry.OptOut[manifest.OptOutTLSPQ]; optedOut {
-		exchange = fetch.ClassicalToo
-	}
+	return r.fresh(ctx, name, entry, locked, from.CooldownOf(r.Origin(entry)), allowed)
+}
+
+func (r Resolver) tool(
+	ctx context.Context,
+	name string,
+	entry manifest.Tool,
+	platforms []platform.Platform,
+) (lockfile.Tool, error) {
+	exchange := exchange(entry)
 
 	resolved := lockfile.Tool{
 		Version: entry.Version, Decision: entry.Decision(), Evidence: entry.Evidence(),

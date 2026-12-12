@@ -76,6 +76,7 @@ func (r rig) signed(authenticity string) {
 	}
 
 	content := `schema = 1
+cooldown = { default = "0" }
 platforms = ["` + host.String() + `"]
 
 [tools.sbom]

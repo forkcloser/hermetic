@@ -48,6 +48,7 @@ func newRig(t *testing.T) rig {
 	dir := t.TempDir()
 	content := `
 schema = 1
+cooldown = { default = "0" }
 platforms = ["linux/amd64"]
 
 [tools.fmt]
@@ -82,7 +83,7 @@ opt-out.authenticity = "not signed"
 	// The lock is resolved into a store of its own: the preparer's starts empty,
 	// as on a machine that only has the committed files.
 	lock, err := resolve.Resolver{Store: openStore(t), Fetch: client, Report: func(string) {}}.
-		Lock(t.Context(), found.Manifest, lockfile.Lock{})
+		Lock(t.Context(), found.Manifest, lockfile.Lock{}, resolve.Allowed{})
 	if err != nil {
 		t.Fatal(err)
 	}
