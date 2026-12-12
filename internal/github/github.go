@@ -1,5 +1,6 @@
 // Package github reads what hermetic needs of GitHub: the attestations GitHub
-// holds for a file, by the file's digest.
+// holds for a file, by the file's digest, and a repository's releases, with the
+// date of each.
 //
 // What it returns is what GitHub answered and nothing more: an attestation is
 // evidence only once it is verified, which is not done here.
@@ -49,6 +50,8 @@ type Client struct {
 	Fetch *fetch.Client
 	// API is where GitHub answers: [API], unless GitHub is somewhere else.
 	API string
+	// Web is where that GitHub serves a release's files: [Web] when empty.
+	Web string
 }
 
 // Repository reports whether name is an owner and a repository, as GitHub writes
