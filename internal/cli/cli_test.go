@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/forkcloser/hermetic/internal/cli"
 	"github.com/forkcloser/hermetic/internal/lockfile"
@@ -46,6 +47,9 @@ type rig struct {
 	project   string
 	home      string
 	asset     string
+	// now is the time the command line counts a release's age to; the clock's
+	// when nil.
+	now func() time.Time
 }
 
 func newRig(t *testing.T) rig {
@@ -87,6 +91,7 @@ func (r rig) manifest(version string) {
 	}
 
 	content := `schema = 1
+cooldown = { default = "0" }
 platforms = ["` + host.String() + `"]
 path = ["{project}/scripts"]
 env = { MODE = "plain", WHERE = "{project}" }
@@ -128,7 +133,8 @@ func (r rig) hermetic(environ []string, args ...string) outcome {
 	status := cli.App{
 		Args: args, Environ: environ, Dir: r.project,
 		Stdout: &stdout, Stderr: &stderr, Roots: r.publisher.Roots,
-		GitHub: r.publisher.URL, TrustRoot: verifytest.Read(r.t, verifytest.TrustRoot),
+		GitHub: r.publisher.URL, GitHubWeb: r.publisher.URL, Now: r.now,
+		TrustRoot: verifytest.Read(r.t, verifytest.TrustRoot),
 	}.Run(r.t.Context())
 
 	return outcome{status, stdout.String(), stderr.String()}

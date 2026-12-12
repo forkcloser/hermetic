@@ -12,6 +12,7 @@
 //	env = { TMPDIR = "{project}/.build/tmp" }
 //	pass-env = ["GITHUB_TOKEN"]
 //	requires = { hermetic = ">= 1.2.0" }
+//	cooldown = { default = "3d", "github:acme/*" = "0" }
 //
 //	[tools.fmt]
 //	source = "https://example.org/fmt/{tag}/fmt_{version}_{os}_{arch}.{ext}"
@@ -36,6 +37,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	toml "github.com/forkcloser/go-toml"
 
@@ -82,6 +84,9 @@ type Manifest struct {
 	// Requires is the hermetic the project relies on, as written (">= 1.2.3"),
 	// or empty.
 	Requires string
+	// Cooldown is how long a version has been published before the project
+	// takes it, by origin; see [Manifest.CooldownOf].
+	Cooldown map[string]time.Duration
 	// Tools is the project's tools, by name.
 	Tools map[string]Tool
 }
@@ -122,6 +127,7 @@ type file struct {
 	PassEnv   []string          `toml:"pass-env"`
 	Path      []string          `toml:"path"`
 	Requires  requires          `toml:"requires"`
+	Cooldown  map[string]string `toml:"cooldown"`
 	Tools     map[string]tool   `toml:"tools"`
 }
 
@@ -184,6 +190,11 @@ func Parse(content []byte) (Manifest, error) {
 		return Manifest{}, err
 	}
 
+	cooldown, err := checkCooldown(read.Cooldown)
+	if err != nil {
+		return Manifest{}, err
+	}
+
 	if err := checkEnvironment(read.Env, read.PassEnv); err != nil {
 		return Manifest{}, err
 	}
@@ -199,7 +210,7 @@ func Parse(content []byte) (Manifest, error) {
 
 	parsed := Manifest{
 		Platforms: platforms, Env: read.Env, PassEnv: read.PassEnv, Path: read.Path,
-		Requires: read.Requires.Hermetic, Tools: map[string]Tool{},
+		Requires: read.Requires.Hermetic, Cooldown: cooldown, Tools: map[string]Tool{},
 	}
 
 	for name, entry := range read.Tools {

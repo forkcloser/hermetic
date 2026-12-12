@@ -25,6 +25,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"slices"
+	"time"
 
 	"github.com/mycophonic/primordium/filesystem"
 	"github.com/mycophonic/primordium/filesystem/flock"
@@ -111,8 +112,11 @@ type App struct {
 	Stdout, Stderr io.Writer
 	// Roots is the certificate authorities trusted, the system's when nil.
 	Roots *x509.CertPool
-	// GitHub is where GitHub's API answers, github.com's when empty.
-	GitHub string
+	// GitHub is where GitHub's API answers, github.com's when empty; GitHubWeb,
+	// where that GitHub serves a release's files.
+	GitHub, GitHubWeb string
+	// Now is the time a release's age is counted to; the clock's when nil.
+	Now func() time.Time
 	// TrustRoot is the sigstore trust root evidence is verified against, as
 	// sigstore's trusted_root.json; the public one, kept fresh, when nil.
 	TrustRoot []byte
@@ -337,8 +341,8 @@ func (a App) resolver(opened session) resolve.Resolver {
 	}
 
 	return resolve.Resolver{
-		Store: opened.store, Fetch: opened.fetch, Report: a.report,
-		GitHub: github.Client{Fetch: opened.fetch, API: opened.github},
+		Store: opened.store, Fetch: opened.fetch, Report: a.report, Now: a.Now,
+		GitHub: github.Client{Fetch: opened.fetch, API: opened.github, Web: a.GitHubWeb},
 		Verify: &verify.Verifier{Trust: trust},
 	}
 }
@@ -374,7 +378,7 @@ func (a App) lock(ctx context.Context, arguments []string) error {
 
 	defer done()
 
-	lock, err := a.resolver(opened).Lock(ctx, opened.project.Manifest, previousLock(opened.project))
+	lock, err := a.resolver(opened).Lock(ctx, opened.project.Manifest, previousLock(opened.project), resolve.Allowed{})
 	if err != nil {
 		return err
 	}
