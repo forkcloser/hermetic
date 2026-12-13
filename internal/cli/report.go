@@ -112,6 +112,17 @@ type summary struct {
 	Trusts []trusted `json:"trusts"`
 	// Locked is whether the lock resolves what the manifest decides today.
 	Locked bool `json:"locked"`
+	// From is the manifest the project includes that the package is written
+	// in, and empty for one of the project's own manifest.
+	From string `json:"from,omitempty"`
+}
+
+// from says which manifest a package is written in, which is where an edit of
+// it goes.
+func (s summary) from(include string) summary {
+	s.From = include
+
+	return s
 }
 
 func summarise(name string, entry manifest.Tool, locked lockfile.Tool, platforms []platform.Platform) summary {
@@ -279,6 +290,10 @@ func (s summary) line() string {
 		fields = append(fields, "not locked")
 	}
 
+	if s.From != "" {
+		fields = append(fields, "from "+s.From)
+	}
+
 	return strings.Join(fields, "\t")
 }
 
@@ -323,13 +338,14 @@ func (a App) list(arguments []string) error {
 
 	for _, name := range slices.Sorted(maps.Keys(found.Manifest.Tools)) {
 		said := summarise(name, found.Manifest.Tools[name], lock.Tools[name],
-			found.Manifest.Tools[name].For(found.Manifest.Platforms))
+			found.Manifest.Tools[name].For(found.Manifest.Platforms)).from(found.Manifest.From[name])
 		report.Tools = append(report.Tools, said)
 		lines = append(lines, said.line())
 	}
 
 	for _, name := range slices.Sorted(maps.Keys(found.Manifest.Artifacts)) {
-		said := summarise(name, found.Manifest.Artifacts[name], asTool(lock.Artifacts[name]), nil)
+		said := summarise(name, found.Manifest.Artifacts[name], asTool(lock.Artifacts[name]), nil).
+			from(found.Manifest.From[name])
 		report.Artifacts = append(report.Artifacts, said)
 		lines = append(lines, said.line()+"\tartifact")
 	}
@@ -405,7 +421,7 @@ func (a App) show(arguments []string) error {
 
 	if artifact {
 		kept := lock.Artifacts[name]
-		report.Tool = summarise(name, entry, asTool(kept), nil)
+		report.Tool = summarise(name, entry, asTool(kept), nil).from(opened.project.Manifest.From[name])
 
 		if report.Tool.Locked {
 			shown, err := opened.platform(everyPlatform, kept.Asset, true)
@@ -420,7 +436,8 @@ func (a App) show(arguments []string) error {
 	}
 
 	locked := lock.Tools[name]
-	report.Tool = summarise(name, entry, locked, entry.For(opened.project.Manifest.Platforms))
+	report.Tool = summarise(name, entry, locked, entry.For(opened.project.Manifest.Platforms)).
+		from(opened.project.Manifest.From[name])
 
 	// On a system hermetic has no name for, no platform is the host's.
 	host, _ := platform.Host()
@@ -509,6 +526,10 @@ func digestOf(file string) (digest.Digest, error) {
 
 func (r showReport) lines() []string {
 	lines := []string{r.Tool.Name + " " + r.Tool.Version, "source\t" + r.Source}
+
+	if r.Tool.From != "" {
+		lines = append(lines, "from\t"+r.Tool.From)
+	}
 
 	for _, each := range r.Tool.GivesUp {
 		lines = append(lines, "gives up\t"+each.Protection+": "+each.Reason)
