@@ -79,7 +79,8 @@ const usage = `usage:
                                    and lock it
   hermetic remove <tool>           take a tool out of the manifest and the lock
   hermetic lock [--offline]        resolve the manifest into the lock
-  hermetic update [--allow-downgrade] [--no-cooldown] [<tool>[@<version>]…]
+  hermetic update [--allow-downgrade] [--no-cooldown] [--accept-signer]
+                  [<tool>[@<version>]…]
                                    take the latest version past the cooldown,
                                    or the one named, and lock it
   hermetic outdated                what update would take, and changes nothing
