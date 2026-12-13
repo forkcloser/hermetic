@@ -30,10 +30,16 @@ func Command(argv, environ []string) error {
 		return err
 	}
 
+	return File(file, argv, environ)
+}
+
+// File runs a file as [Command] does, under the name argv gives it: a command
+// may be called by a name that is not its file's.
+func File(file string, argv, environ []string) error {
 	// #nosec G204 -- running the command it was given is what this function is for.
 	child := &exec.Cmd{Path: file, Args: argv, Env: environ, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
 
-	err = child.Run()
+	err := child.Run()
 
 	if exit, ran := errors.AsType[*exec.ExitError](err); ran {
 		return &ExitError{Code: exit.ExitCode()}
@@ -44,4 +50,14 @@ func Command(argv, environ []string) error {
 	}
 
 	return nil
+}
+
+// Exited is the exit status an error of [Command] carries, when it is that of a
+// command that ran.
+func Exited(err error) (int, bool) {
+	if exit, ran := errors.AsType[*ExitError](err); ran {
+		return exit.Code, true
+	}
+
+	return 0, false
 }
