@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"crypto/sha1" // #nosec G505 -- a v4 fingerprint is SHA-1 by definition (RFC 4880 §12.2); it names a key, it secures nothing.
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math/big"
 	"strings"
@@ -47,9 +48,11 @@ const (
 var ed25519OID = []byte{0x2B, 0x06, 0x01, 0x04, 0x01, 0xDA, 0x47, 0x0F, 0x01}
 
 // ParseKeys reads every public key and subkey in an armored public key
-// block. A key whose algorithm this verifier does not read is kept, with its
-// fingerprint, so a signature naming it fails as unsupported rather than as
-// unknown.
+// block. A version 4 key this verifier does not read (its algorithm, its
+// curve, an RSA modulus too short) is kept, with its fingerprint, so a
+// signature naming it fails as unsupported rather than as unknown, and the
+// keys beside it still serve; a key of another version has no fingerprint
+// here and is passed over.
 func ParseKeys(armored []byte) ([]Key, error) {
 	blk, err := dearmor(splitLines(armored), kindPublicKey)
 	if err != nil {
@@ -69,11 +72,15 @@ func ParseKeys(armored []byte) ([]Key, error) {
 		}
 
 		key, err := parseKey(pkt.body)
-		if err != nil {
-			return nil, err
-		}
 
-		keys = append(keys, key)
+		switch {
+		case err == nil:
+			keys = append(keys, key)
+		case !errors.Is(err, ErrUnsupported):
+			return nil, err
+		case key.Fingerprint != "":
+			keys = append(keys, Key{Fingerprint: key.Fingerprint, algorithm: key.algorithm})
+		}
 	}
 
 	if len(keys) == 0 {
@@ -83,7 +90,9 @@ func ParseKeys(armored []byte) ([]Key, error) {
 	return keys, nil
 }
 
-// parseKey reads one v4 public key packet body.
+// parseKey reads one v4 public key packet body. With an error that is
+// [ErrUnsupported], the key returned says which key was not read, when it is
+// one with a fingerprint.
 func parseKey(body []byte) (Key, error) {
 	if len(body) < keyMaterialStart {
 		return Key{}, fmt.Errorf("%w: truncated key", ErrPacket)
@@ -108,7 +117,7 @@ func parseKey(body []byte) (Key, error) {
 	}
 
 	if err != nil {
-		return Key{}, fmt.Errorf("key %s: %w", key.Fingerprint, err)
+		return key, fmt.Errorf("key %s: %w", key.Fingerprint, err)
 	}
 
 	return key, nil
@@ -155,8 +164,13 @@ func parseRSA(material []byte) (*rsa.PublicKey, error) {
 // parseEd25519 reads an EdDSA public key: the curve's OID with a leading
 // length octet, then the key as one integer with a 0x40 prefix octet.
 func parseEd25519(material []byte) (ed25519.PublicKey, error) {
-	if len(material) == 0 || int(material[0]) != len(ed25519OID) ||
-		!bytes.Equal(material[1:1+len(ed25519OID)], ed25519OID) {
+	// The length octet is the packet's word: it is held to what the packet has
+	// before anything is read by it.
+	if len(material) == 0 || len(material) < 1+int(material[0]) {
+		return nil, fmt.Errorf("%w: truncated key", ErrPacket)
+	}
+
+	if int(material[0]) != len(ed25519OID) || !bytes.Equal(material[1:1+len(ed25519OID)], ed25519OID) {
 		return nil, fmt.Errorf("%w: EdDSA curve other than Ed25519", ErrUnsupported)
 	}
 
