@@ -17,6 +17,8 @@ import (
 	"slices"
 	"strings"
 
+	xos "github.com/forkcloser/go-xos"
+
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/lockfile"
@@ -240,7 +242,7 @@ func (p Preparer) link(owner project.Project, links map[string]string) (string, 
 		return "", fmt.Errorf("prepare the tools: %w", err)
 	}
 
-	work, err := os.MkdirTemp(environments, "tmp-")
+	work, err := xos.MkdirTemp(environments, "tmp-")
 	if err != nil {
 		return "", fmt.Errorf("prepare the tools: %w", err)
 	}
@@ -264,7 +266,7 @@ func (p Preparer) link(owner project.Project, links map[string]string) (string, 
 	}
 
 	// Another process that made the same directory first made the same links.
-	if err := os.Rename(work, final); err != nil {
+	if err := xos.Rename(work, final); err != nil {
 		if _, exists := os.Lstat(tools); exists != nil {
 			return "", fmt.Errorf("prepare the tools: %w", err)
 		}

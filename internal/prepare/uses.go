@@ -10,6 +10,7 @@ import (
 	"time"
 
 	filesystem "github.com/forkcloser/go-filesystem"
+	xos "github.com/forkcloser/go-xos"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/lockfile"
@@ -104,7 +105,7 @@ func Used(under root.Root, since time.Time) (map[digest.Digest]bool, error) {
 
 // read reads one record, and reports whether it is still there.
 func read(path string) (uses, bool, error) {
-	content, err := os.ReadFile(path) // #nosec G304 -- a record hermetic keeps in its own root.
+	content, err := xos.ReadFile(path) // #nosec G304 -- a record hermetic keeps in its own root.
 	if errors.Is(err, fs.ErrNotExist) {
 		return uses{}, false, nil
 	}

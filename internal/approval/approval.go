@@ -14,8 +14,9 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
-	"os"
 	"slices"
+
+	xos "github.com/forkcloser/go-xos"
 
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/version"
@@ -57,7 +58,7 @@ func (r Record) Encode() ([]byte, error) {
 
 // Read reads the record at path, and reports whether there is one.
 func Read(path string) (Record, bool, error) {
-	content, err := os.ReadFile(path) // #nosec G304 -- the approval hermetic keeps in its own root.
+	content, err := xos.ReadFile(path) // #nosec G304 -- the approval hermetic keeps in its own root.
 	if errors.Is(err, fs.ErrNotExist) {
 		return Record{}, false, nil
 	}

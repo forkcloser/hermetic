@@ -13,12 +13,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
 
 	toml "github.com/forkcloser/go-toml"
+	xos "github.com/forkcloser/go-xos"
 )
 
 const (
@@ -60,7 +60,7 @@ var passName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\*?$`)
 // Read reads the configuration at path. A file that is not there is an empty
 // configuration.
 func Read(path string) (Configuration, error) {
-	content, err := os.ReadFile(path) // #nosec G304 -- the root's own file, at the path the root gives.
+	content, err := xos.ReadFile(path) // #nosec G304 -- the root's own file, at the path the root gives.
 	if errors.Is(err, fs.ErrNotExist) {
 		return Configuration{}, nil
 	}

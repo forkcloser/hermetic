@@ -37,6 +37,8 @@ import (
 	"os"
 	"path/filepath"
 
+	xos "github.com/forkcloser/go-xos"
+
 	"github.com/forkcloser/hermetic/internal/digest"
 )
 
@@ -202,7 +204,7 @@ func (s *Store) record(kind string, name digest.Digest) error {
 	}
 
 	// #nosec G304 -- a path of the store's own making.
-	mark, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, sealedFileMode)
+	mark, err := xos.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, sealedFileMode)
 	if errors.Is(err, fs.ErrExist) {
 		return nil
 	}
@@ -227,7 +229,7 @@ func (s *Store) commit(kind string, name digest.Digest, finished string) (string
 		return "", fmt.Errorf("commit %s to the store: %w", name, err)
 	}
 
-	if err := os.Rename(finished, path); err != nil {
+	if err := xos.Rename(finished, path); err != nil {
 		if _, exists := os.Lstat(path); exists != nil {
 			return "", fmt.Errorf("commit %s to the store: %w", name, err)
 		}

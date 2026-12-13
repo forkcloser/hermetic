@@ -8,10 +8,11 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	xos "github.com/forkcloser/go-xos"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/lockfile"
@@ -443,7 +444,7 @@ func (s session) platform(target platform.Platform, asset lockfile.Asset, host b
 }
 
 func digestOf(file string) (digest.Digest, error) {
-	opened, err := os.Open(file) // #nosec G304 -- a file of the store, named by the lock.
+	opened, err := xos.Open(file) // #nosec G304 -- a file of the store, named by the lock.
 	if err != nil {
 		return digest.Digest{}, fmt.Errorf("hash %s: %w", file, err)
 	}

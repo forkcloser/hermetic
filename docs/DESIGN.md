@@ -65,6 +65,9 @@ Three kinds of file, three writers, no overlap:
   standard library, and of what is not, only `forkcloser/go-xos` and
   `forkcloser/go-filesystem`: file primitives of ours that link the standard
   library alone themselves. A test asserts its dependency list, theirs included.
+  It opens and reads its files through `go-xos`, as hermetic does everywhere, so
+  that on Windows a file one process has open can still be replaced by another:
+  the index a launcher is reading, by the hermetic that writes it anew.
   When it cannot answer from the index, it runs `hermetic` and lets it decide.
 - **D3b. The launcher is told its root; it does not compute it.** It has to be
   told which hermetic to ask, so it is told the rest in the same file, and reads
