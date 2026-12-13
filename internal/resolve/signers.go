@@ -99,7 +99,7 @@ func (r Resolver) attesting(
 }
 
 // held fetches a file into the store and returns its digest.
-func (r Resolver) held(ctx context.Context, address string, exchange fetch.KeyExchange) (digest.Digest, error) {
+func (r Resolver) held(ctx context.Context, address string, exchange fetch.Level) (digest.Digest, error) {
 	content, err := r.Fetch.Get(ctx, address, exchange)
 	if err != nil {
 		return digest.Digest{}, err

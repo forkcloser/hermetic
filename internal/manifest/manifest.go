@@ -65,9 +65,19 @@ const (
 const (
 	// OptOutAuthenticity gives up evidence that the publisher released the bytes.
 	OptOutAuthenticity = "authenticity"
-	// OptOutTLSPQ gives up the post-quantum key exchange for the tool's hosts.
-	OptOutTLSPQ = "tls-pq"
+	// OptOutTLSClassical settles, for the tool's hosts, for TLS 1.3 with a key
+	// exchange on the curve P-384 or P-521 alone: it gives up the post-quantum
+	// hybrid exchange.
+	OptOutTLSClassical = "tls-classical"
+	// OptOutTLSLegacy settles, for the tool's hosts, for TLS as Go defaults it:
+	// it gives up TLS 1.3 and the long curves as well.
+	OptOutTLSLegacy = "tls-legacy"
 )
+
+// Protections is every protection an entry can give up.
+func Protections() []string {
+	return []string{OptOutAuthenticity, OptOutTLSClassical, OptOutTLSLegacy}
+}
 
 var (
 	// ErrInvalid is the error for a manifest that cannot be used as it is
@@ -452,12 +462,18 @@ func checkNames(table, kind string, renamed map[string]string) error {
 func checkOptOuts(table string, optOuts map[string]string) error {
 	for protection, reason := range optOuts {
 		switch {
-		case protection != OptOutAuthenticity && protection != OptOutTLSPQ:
-			return fmt.Errorf("%w: %s.opt-out.%s is not a protection (%s, %s)",
-				ErrInvalid, table, protection, OptOutAuthenticity, OptOutTLSPQ)
+		case !slices.Contains(Protections(), protection):
+			return fmt.Errorf("%w: %s.opt-out.%s is not a protection (%s)",
+				ErrInvalid, table, protection, strings.Join(Protections(), ", "))
 		case strings.TrimSpace(reason) == "":
 			return fmt.Errorf("%w: %s.opt-out.%s gives no reason", ErrInvalid, table, protection)
 		}
+	}
+
+	_, classical := optOuts[OptOutTLSClassical]
+	if _, legacy := optOuts[OptOutTLSLegacy]; classical && legacy {
+		return fmt.Errorf("%w: %s.opt-out names %s and %s: the hosts are held to one level, and %s gives up "+
+			"what %s does", ErrInvalid, table, OptOutTLSClassical, OptOutTLSLegacy, OptOutTLSLegacy, OptOutTLSClassical)
 	}
 
 	return nil

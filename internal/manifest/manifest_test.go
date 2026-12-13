@@ -28,7 +28,7 @@ provides = { fmt = "fmt_{os}_{arch}/bin/fmt", "fmt-lsp" = "fmt_{os}_{arch}/bin/l
 names.os = { darwin = "macOS" }
 names.arch = { amd64 = "x86_64" }
 opt-out.authenticity = "not signed, no provenance"
-opt-out.tls-pq = "example.org offers no hybrid key exchange"
+opt-out.tls-classical = "example.org offers no hybrid key exchange"
 `
 
 func parse(t *testing.T, content string) manifest.Manifest {
@@ -162,8 +162,13 @@ func TestParseRefuses(t *testing.T) {
 		"an absolute provided path":   {with(`"fmt_{os}_{arch}/bin/lsp"`, `"/bin/sh"`), manifest.ErrInvalid},
 		"a name hermetic has not":     {with(`{ darwin = "macOS" }`, `{ macos = "macOS" }`), manifest.ErrInvalid},
 		"a publisher's name, a path":  {with(`{ darwin = "macOS" }`, `{ darwin = "../x" }`), manifest.ErrInvalid},
-		"an unknown protection":       {with("opt-out.tls-pq", "opt-out.integrity"), manifest.ErrInvalid},
+		"an unknown protection":       {with("opt-out.tls-classical", "opt-out.integrity"), manifest.ErrInvalid},
 		"an opt-out with no reason":   {with(`"not signed, no provenance"`, `"  "`), manifest.ErrInvalid},
+		"two levels of TLS": {
+			with("opt-out.tls-classical", "opt-out.tls-legacy = \"whatever it has\"\nopt-out.tls-classical"),
+			manifest.ErrInvalid,
+		},
+		"the opt-out that was": {with("opt-out.tls-classical", "opt-out.tls-pq"), manifest.ErrInvalid},
 	} {
 		t.Run(title, func(t *testing.T) {
 			t.Parallel()
@@ -187,7 +192,7 @@ func TestDecision(t *testing.T) {
 		"a provided name":       {`"fmt-lsp" =`, `"fmtlsp" =`},
 		"a provided path":       {"/bin/lsp", "/bin/server"},
 		"a publisher's name":    {`darwin = "macOS"`, `darwin = "mac"`},
-		"an opt-out given up":   {`opt-out.tls-pq = "example.org offers no hybrid key exchange"`, ""},
+		"an opt-out given up":   {`opt-out.tls-classical = "example.org offers no hybrid key exchange"`, ""},
 		"which name is renamed": {`names.arch = { amd64 = "x86_64" }`, `names.arch = { arm64 = "x86_64" }`},
 	} {
 		changed := parse(t, strings.Replace(valid, change[0], change[1], 1)).Tools["fmt"].Decision()

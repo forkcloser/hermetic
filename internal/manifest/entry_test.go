@@ -22,7 +22,7 @@ provides = { just = "just", "just.alias" = "just" }
 names.os = { darwin = "apple-darwin" }
 names.arch = { arm64 = "aarch64" }
 opt-out.authenticity = "it says \"unsigned\", and why: C:\\none"
-opt-out.tls-pq = "the host refuses it"
+opt-out.tls-classical = "the host refuses it"
 
 # Signed.
 [tools.curl]

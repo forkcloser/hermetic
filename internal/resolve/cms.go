@@ -25,7 +25,7 @@ func (r Resolver) cmsSigned(
 	signed manifest.CMS,
 	signatureAddress, rootAddress string,
 	blob digest.Digest,
-	exchange fetch.KeyExchange,
+	exchange fetch.Level,
 ) error {
 	signature, err := r.Fetch.Read(ctx, signatureAddress, exchange, maxEvidence)
 	if err != nil {

@@ -76,10 +76,7 @@ type Added struct {
 // fetches the file of every platform. What it cannot decide alone is
 // [ErrUndecided]; a release it cannot read is [ErrDescription].
 func (r Resolver) Describe(ctx context.Context, wanted Wanted) (Added, error) {
-	exchange := fetch.HybridOnly
-	if _, optedOut := wanted.OptOut[manifest.OptOutTLSPQ]; optedOut {
-		exchange = fetch.ClassicalToo
-	}
+	exchange := fetch.LevelOf(wanted.OptOut)
 
 	source, err := r.GitHub.Describe(ctx, wanted.Repository, exchange)
 	if err != nil {
@@ -146,7 +143,7 @@ type found struct {
 
 // release finds the release to add: the one of the version named, or the latest
 // for general use that the cooldown allows.
-func (r Resolver) release(ctx context.Context, wanted Wanted, exchange fetch.KeyExchange) (found, error) {
+func (r Resolver) release(ctx context.Context, wanted Wanted, exchange fetch.Level) (found, error) {
 	releases, err := r.GitHub.Releases(ctx, wanted.Repository, exchange)
 	if err != nil {
 		return found{}, err
@@ -273,7 +270,7 @@ func (r Resolver) provides(
 	entry *manifest.Tool,
 	tag string,
 	platforms []platform.Platform,
-	exchange fetch.KeyExchange,
+	exchange fetch.Level,
 ) ([]digest.Digest, error) {
 	var (
 		blobs    = make([]digest.Digest, 0, len(platforms))
@@ -329,7 +326,7 @@ func (r Resolver) programs(
 	ctx context.Context,
 	described manifest.Described,
 	target platform.Platform,
-	exchange fetch.KeyExchange,
+	exchange fetch.Level,
 ) (digest.Digest, map[string]string, error) {
 	file, err := lockfile.FileName(described.URL)
 	if err != nil {
@@ -434,7 +431,7 @@ type offer struct {
 	signer          string
 	// ref is the ref the owner named, or empty for the release's tag.
 	ref      string
-	exchange fetch.KeyExchange
+	exchange fetch.Level
 	// download is where a file of the release is, as a manifest writes it.
 	download func(file string) string
 }

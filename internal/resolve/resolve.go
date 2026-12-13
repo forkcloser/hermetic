@@ -234,7 +234,7 @@ func (r Resolver) asset(
 	ctx context.Context,
 	entry manifest.Tool,
 	target platform.Platform,
-	exchange fetch.KeyExchange,
+	exchange fetch.Level,
 ) (lockfile.Asset, bool, error) {
 	described := entry.Asset(target)
 	address, provides := described.URL, described.Provides

@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/forkcloser/hermetic/internal/fetch"
+	"github.com/forkcloser/hermetic/internal/manifest"
 )
 
 // server is an HTTPS server under test, and what each client offered it.
@@ -72,7 +73,7 @@ func content(writer http.ResponseWriter, _ *http.Request) {
 }
 
 // get reads what the client gets from address.
-func get(t *testing.T, client *fetch.Client, address string, exchange fetch.KeyExchange) (string, error) {
+func get(t *testing.T, client *fetch.Client, address string, exchange fetch.Level) (string, error) {
 	t.Helper()
 
 	body, err := client.Get(t.Context(), address, exchange)
@@ -90,60 +91,97 @@ func get(t *testing.T, client *fetch.Client, address string, exchange fetch.KeyE
 	return string(read), nil
 }
 
-func TestGetOffersTheHybridAlone(t *testing.T) {
+// The exchanges each level offers, beyond those of the level before it.
+func hybrids() []tls.CurveID {
+	return []tls.CurveID{tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024}
+}
+
+func longCurves() []tls.CurveID { return []tls.CurveID{tls.CurveP384, tls.CurveP521} }
+
+func TestGetOffersWhatItsLevelAccepts(t *testing.T) {
 	t.Parallel()
 
 	served := serve(t, content, nil)
-	client := fetch.New(fetch.Options{Roots: served.roots()})
+	client := newFetch(t, fetch.Options{Roots: served.roots()})
 
-	if read, err := get(t, client, served.URL, fetch.HybridOnly); read != "the content" || err != nil {
-		t.Fatalf("Get = %q, %v", read, err)
+	offered := func(level fetch.Level) []tls.CurveID {
+		t.Helper()
+
+		if read, err := get(t, client, served.URL, level); read != "the content" || err != nil {
+			t.Fatalf("Get at the level %s = %q, %v", level, read, err)
+		}
+
+		return slices.Sorted(slices.Values(served.lastOffer()))
 	}
 
-	if offer := served.lastOffer(); !slices.Equal(offer, []tls.CurveID{tls.X25519MLKEM768}) {
-		t.Errorf("the client offered %v, want the hybrid alone", offer)
+	if offer := offered(fetch.Hybrid); !slices.Equal(offer, slices.Sorted(slices.Values(hybrids()))) {
+		t.Errorf("the client offered %v, want the hybrids alone", offer)
 	}
 
-	if read, err := get(t, client, served.URL, fetch.ClassicalToo); read != "the content" || err != nil {
-		t.Fatalf("Get with the classical exchanges too = %q, %v", read, err)
+	want := slices.Sorted(slices.Values(append(hybrids(), longCurves()...)))
+	if offer := offered(fetch.Classical); !slices.Equal(offer, want) {
+		t.Errorf("at the classical level the client offered %v, want the hybrids and the long curves alone", offer)
 	}
 
-	if offer := served.lastOffer(); len(offer) < 2 || offer[0] != tls.X25519MLKEM768 {
-		t.Errorf("with the opt-out the client offered %v, want the hybrid first and others after", offer)
-	}
-}
-
-func TestGetRefusesAHostWithoutTheHybrid(t *testing.T) {
-	t.Parallel()
-
-	served := serve(t, content, func(config *tls.Config) {
-		config.CurvePreferences = []tls.CurveID{tls.X25519, tls.CurveP256}
-	})
-	client := fetch.New(fetch.Options{Roots: served.roots()})
-
-	_, err := get(t, client, served.URL, fetch.HybridOnly)
-	if !errors.Is(err, fetch.ErrTransport) {
-		t.Fatalf("Get = %v, want ErrTransport", err)
-	}
-
-	if !strings.Contains(err.Error(), "opt-out.tls-pq") {
-		t.Errorf("the error does not name the opt-out: %v", err)
-	}
-
-	if read, err := get(t, client, served.URL, fetch.ClassicalToo); read != "the content" || err != nil {
-		t.Errorf("Get with the classical exchanges too = %q, %v", read, err)
+	if offer := offered(fetch.Legacy); !slices.Contains(offer, tls.X25519) || !slices.Contains(offer, tls.CurveP256) {
+		t.Errorf("at the legacy level the client offered %v, without the curves of 256 bits", offer)
 	}
 }
 
-func TestGetRefusesTLS12Whatever(t *testing.T) {
+func TestGetRefusesAHostBelowItsLevel(t *testing.T) {
 	t.Parallel()
 
-	served := serve(t, content, func(config *tls.Config) { config.MaxVersion = tls.VersionTLS12 })
-	client := fetch.New(fetch.Options{Roots: served.roots()})
+	for name, host := range map[string]struct {
+		configure func(*tls.Config)
+		// reached is the strictest level that reaches the host.
+		reached fetch.Level
+	}{
+		"a hybrid":           {func(config *tls.Config) { config.CurvePreferences = hybrids()[:1] }, fetch.Hybrid},
+		"a long curve alone": {func(config *tls.Config) { config.CurvePreferences = longCurves()[:1] }, fetch.Classical},
+		"curves of 256 bits": {
+			func(config *tls.Config) { config.CurvePreferences = []tls.CurveID{tls.X25519, tls.CurveP256} },
+			fetch.Legacy,
+		},
+		"TLS 1.2": {func(config *tls.Config) { config.MaxVersion = tls.VersionTLS12 }, fetch.Legacy},
+	} {
+		served := serve(t, content, host.configure)
+		client := newFetch(t, fetch.Options{Roots: served.roots()})
 
-	for _, exchange := range []fetch.KeyExchange{fetch.HybridOnly, fetch.ClassicalToo} {
-		if read, err := get(t, client, served.URL, exchange); err == nil {
-			t.Errorf("Get from a TLS 1.2 host (exchange %v) = %q", exchange, read)
+		for _, level := range []fetch.Level{fetch.Hybrid, fetch.Classical, fetch.Legacy} {
+			read, err := get(t, client, served.URL, level)
+
+			switch {
+			case level >= host.reached && (read != "the content" || err != nil):
+				t.Errorf("a host with %s, at the level %s: %q, %v", name, level, read, err)
+			case level < host.reached && !errors.Is(err, fetch.ErrTransport):
+				t.Errorf("a host with %s, at the level %s: %q, %v; want ErrTransport", name, level, read, err)
+			case level < host.reached && !strings.Contains(err.Error(), "opt-out.tls-legacy"):
+				t.Errorf("a host with %s, at the level %s: the error names no way out: %v", name, level, err)
+			}
+		}
+	}
+}
+
+func TestLevelOf(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		givenUp []string
+		want    fetch.Level
+	}{
+		"nothing":            {nil, fetch.Hybrid},
+		"something else":     {[]string{manifest.OptOutAuthenticity}, fetch.Hybrid},
+		"the hybrid":         {[]string{manifest.OptOutTLSClassical}, fetch.Classical},
+		"TLS 1.3 as well":    {[]string{manifest.OptOutTLSLegacy}, fetch.Legacy},
+		"both, were it read": {[]string{manifest.OptOutTLSClassical, manifest.OptOutTLSLegacy}, fetch.Legacy},
+	} {
+		givenUp := map[string]string{}
+		for _, protection := range tc.givenUp {
+			givenUp[protection] = "a reason"
+		}
+
+		if got := fetch.LevelOf(givenUp); got != tc.want {
+			t.Errorf("%s: %s, want %s", name, got, tc.want)
 		}
 	}
 }
@@ -167,9 +205,9 @@ func TestGetRefuses(t *testing.T) {
 		}
 	}, nil)
 
-	client := fetch.New(fetch.Options{Roots: served.roots()})
+	client := newFetch(t, fetch.Options{Roots: served.roots()})
 
-	if read, err := get(t, client, served.URL+"/to-https", fetch.HybridOnly); read != "the content" || err != nil {
+	if read, err := get(t, client, served.URL+"/to-https", fetch.Hybrid); read != "the content" || err != nil {
 		t.Errorf("a redirect to https: Get = %q, %v", read, err)
 	}
 
@@ -183,10 +221,10 @@ func TestGetRefuses(t *testing.T) {
 		"a file":                    {client, "file:///etc/passwd", fetch.ErrTransport},
 		"a redirect to http":        {client, served.URL + "/to-http", fetch.ErrTransport},
 		"nothing there":             {client, served.URL + "/missing", fetch.ErrStatus},
-		"offline":                   {fetch.New(fetch.Options{Offline: true, Roots: served.roots()}), served.URL + "/content", fetch.ErrOffline},
-		"a certificate not trusted": {fetch.New(fetch.Options{}), served.URL + "/content", nil},
+		"offline":                   {newFetch(t, fetch.Options{Offline: true, Roots: served.roots()}), served.URL + "/content", fetch.ErrOffline},
+		"a certificate not trusted": {newFetch(t, fetch.Options{}), served.URL + "/content", nil},
 	} {
-		read, err := get(t, test.client, test.address, fetch.HybridOnly)
+		read, err := get(t, test.client, test.address, fetch.Hybrid)
 		if err == nil || (test.want != nil && !errors.Is(err, test.want)) {
 			t.Errorf("%s: Get = %q, %v; want %v", title, read, err, test.want)
 		}
@@ -225,13 +263,13 @@ func TestACredentialGoesToItsHostAlone(t *testing.T) {
 	roots := forge.roots()
 	roots.AddCert(other.Certificate())
 
-	client := fetch.New(fetch.Options{
+	client := newFetch(t, fetch.Options{
 		Roots:       roots,
 		Credentials: map[string]string{strings.TrimPrefix(forge.URL, "https://"): "a-secret"},
 	})
 
 	for _, address := range []string{forge.URL + "/", other.URL + "/"} {
-		if _, err := get(t, client, address, fetch.HybridOnly); err != nil {
+		if _, err := get(t, client, address, fetch.Hybrid); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -241,7 +279,7 @@ func TestACredentialGoesToItsHostAlone(t *testing.T) {
 	}
 
 	// Where the forge sends the client is not the forge.
-	if _, err := get(t, client, forge.URL+"/elsewhere", fetch.HybridOnly); err != nil {
+	if _, err := get(t, client, forge.URL+"/elsewhere", fetch.Hybrid); err != nil {
 		t.Fatal(err)
 	}
 
@@ -262,19 +300,31 @@ func TestReadHoldsContentToALength(t *testing.T) {
 
 		content(writer, request)
 	}, nil)
-	client := fetch.New(fetch.Options{Roots: served.roots()})
+	client := newFetch(t, fetch.Options{Roots: served.roots()})
 
-	read, err := client.Read(t.Context(), served.URL+"/", fetch.HybridOnly, int64(len("the content")))
+	read, err := client.Read(t.Context(), served.URL+"/", fetch.Hybrid, int64(len("the content")))
 	if err != nil || string(read) != "the content" {
 		t.Fatalf("got %q, %v", read, err)
 	}
 
-	if _, err = client.Read(t.Context(), served.URL+"/", fetch.HybridOnly, 3); !errors.Is(err, fetch.ErrTooLong) {
+	if _, err = client.Read(t.Context(), served.URL+"/", fetch.Hybrid, 3); !errors.Is(err, fetch.ErrTooLong) {
 		t.Errorf("got %v, want content too long", err)
 	}
 
-	_, err = client.Read(t.Context(), served.URL+"/absent", fetch.HybridOnly, 100)
+	_, err = client.Read(t.Context(), served.URL+"/absent", fetch.Hybrid, 100)
 	if !errors.Is(err, fs.ErrNotExist) || !errors.Is(err, fetch.ErrStatus) {
 		t.Errorf("got %v, want a status that says the server does not have it", err)
 	}
+}
+
+// newFetch is a client, or the end of the test.
+func newFetch(t *testing.T, options fetch.Options) *fetch.Client {
+	t.Helper()
+
+	client, err := fetch.New(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return client
 }
