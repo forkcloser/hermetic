@@ -205,10 +205,10 @@ func (r Resolver) artifact(ctx context.Context, name string, entry manifest.Tool
 // mostExecutables is how many of a tree's executables an error names.
 const mostExecutables = 20
 
-// executables says which files of a tree are executable, for the error of an
-// entry that names another.
-func (r Resolver) executables(tree digest.Digest) string {
-	found, err := r.Store.Executables(tree)
+// executables says which files of a tree made for a system run there, for the
+// error of an entry that names another.
+func (r Resolver) executables(tree digest.Digest, system string) string {
+	found, err := r.Store.Programs(tree, system)
 
 	switch {
 	case err != nil || len(found) == 0:
@@ -344,7 +344,7 @@ func (r Resolver) asset(
 	for _, provided := range slices.Sorted(maps.Keys(provides)) {
 		if _, err := r.Store.Runnable(tree, provides[provided], target.OS()); err != nil {
 			return lockfile.Asset{}, false, fmt.Errorf("%w: %s is not at %q in what %s unpacks to (%s): %w",
-				ErrDescription, provided, provides[provided], address, r.executables(tree), err)
+				ErrDescription, provided, provides[provided], address, r.executables(tree, target.OS()), err)
 		}
 	}
 
