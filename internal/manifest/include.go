@@ -1,0 +1,239 @@
+package manifest
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"path"
+	"slices"
+	"strings"
+)
+
+// Include is a manifest of the same project that this one takes packages from.
+type Include struct {
+	// Path is where it is, from the project's directory, with forward slashes.
+	Path string
+	// Exclude is the names of its packages that are not taken.
+	Exclude []string
+}
+
+// Included is an include as read: the manifest at its path, with what that
+// manifest includes itself already merged into it.
+type Included struct {
+	Path     string
+	Manifest Manifest
+}
+
+type include struct {
+	Path    string   `toml:"path"`
+	Exclude []string `toml:"exclude"`
+}
+
+// extension is how a manifest's file is named; its lock is the same name with
+// the lock's.
+const extension = ".toml"
+
+// LockBeside is where the lock of an included manifest is, from its path: beside
+// it, under the same name.
+func LockBeside(include string) string {
+	return strings.TrimSuffix(include, extension) + ".lock"
+}
+
+// checkIncludes checks the includes of a manifest as written: each a path
+// inside the project, once.
+func checkIncludes(read []include) ([]Include, error) {
+	checked := make([]Include, 0, len(read))
+
+	for _, each := range read {
+		invalid := func(format string, args ...any) error {
+			return fmt.Errorf("%w: include %q: %s", ErrInvalid, each.Path, fmt.Sprintf(format, args...))
+		}
+
+		switch {
+		// A path is the project's own: nothing above it, nothing absolute, and
+		// written one way, so that the same file is the same include.
+		case each.Path == "" || path.IsAbs(each.Path) || path.Clean(each.Path) != each.Path ||
+			strings.HasPrefix(each.Path, "..") || strings.ContainsAny(each.Path, `\:`):
+			return nil, invalid("path is a file of the project, from its directory, with forward slashes")
+		case !strings.HasSuffix(each.Path, extension):
+			return nil, invalid("path ends in %s: its lock is beside it, in .lock", extension)
+		case each.Path == path.Join(Directory, File):
+			return nil, invalid("it is the project's own manifest")
+		case slices.ContainsFunc(checked, func(other Include) bool { return other.Path == each.Path }):
+			return nil, invalid("it is included twice")
+		}
+
+		for _, name := range each.Exclude {
+			if !toolName.MatchString(name) {
+				return nil, invalid("exclude: %q is not a package's name", name)
+			}
+		}
+
+		checked = append(checked, Include(each))
+	}
+
+	return checked, nil
+}
+
+// checkOverrides refuses an entry that overrides an include the manifest has
+// not.
+func (m Manifest) checkOverrides() error {
+	for name, entry := range m.Tools {
+		if entry.Overrides == "" {
+			continue
+		}
+
+		if !slices.ContainsFunc(m.Includes, func(each Include) bool { return each.Path == entry.Overrides }) {
+			return fmt.Errorf("%w: tools.%s: overrides = %q is not a path the manifest includes",
+				ErrInvalid, name, entry.Overrides)
+		}
+	}
+
+	return nil
+}
+
+// Merge is the manifest with the packages of what it includes: the effective
+// manifest of a project. Read has each of [Manifest.Includes], in their order.
+//
+// Every package of an include is taken, under its name, but those the include
+// excludes and the one an entry of this manifest overrides. A name two
+// packages have is an error: nothing decides by order. An include describes
+// packages and nothing else: one that sets the environment is refused. The
+// platforms are this manifest's, and an include that is not for one of them a
+// package is taken for is refused.
+func (m Manifest) Merge(read []Included) (Manifest, error) {
+	merged := m
+	merged.Tools, merged.Artifacts = maps.Clone(m.Tools), maps.Clone(m.Artifacts)
+	merged.From = map[string]string{}
+
+	for index, each := range m.Includes {
+		if index >= len(read) || read[index].Path != each.Path {
+			return Manifest{}, fmt.Errorf("%w: include %q was not read", ErrInvalid, each.Path)
+		}
+
+		if err := take(&merged, m, each, read[index].Manifest); err != nil {
+			return Manifest{}, err
+		}
+	}
+
+	if err := merged.references(); err != nil {
+		return Manifest{}, err
+	}
+
+	return merged, nil
+}
+
+// stated refuses what a manifest says of an include that the include does not
+// bear out: a statement gone stale says so.
+func stated(own Manifest, from Include, read Manifest) error {
+	invalid := func(format string, args ...any) error {
+		return fmt.Errorf("%w: include %q: %s", ErrInvalid, from.Path, fmt.Sprintf(format, args...))
+	}
+
+	if len(read.Env) > 0 || len(read.PassEnv) > 0 || len(read.Path) > 0 {
+		return invalid("it sets env, pass-env or path: an include describes packages, and the project its environment")
+	}
+
+	for _, name := range from.Exclude {
+		if _, _, found := read.Package(name); !found {
+			return invalid("exclude: it has no package named %s", name)
+		}
+	}
+
+	for name, entry := range own.Tools {
+		if _, _, found := read.Package(name); entry.Overrides == from.Path && !found && !shares(entry, read, own) {
+			return invalid(
+				"tools.%s overrides it, and it has no package named %s, and none that provides a name %s does",
+				name,
+				name,
+				name,
+			)
+		}
+	}
+
+	return nil
+}
+
+// take adds the packages of one include to merged, a manifest being merged from
+// own.
+func take(merged *Manifest, own Manifest, from Include, read Manifest) error {
+	if err := stated(own, from, read); err != nil {
+		return err
+	}
+
+	for _, name := range read.Packages() {
+		if slices.Contains(from.Exclude, name) || own.Tools[name].Overrides == from.Path {
+			continue
+		}
+
+		if err := merged.taken(own, from, read, name); err != nil {
+			return fmt.Errorf("%w: include %q: %w", ErrInvalid, from.Path, err)
+		}
+
+		entry, artifact, _ := read.Package(name)
+
+		merged.From[name] = from.Path
+		if deeper, nested := read.From[name]; nested {
+			merged.From[name] = deeper
+		}
+
+		if artifact {
+			merged.Artifacts[name] = entry
+		} else {
+			merged.Tools[name] = entry
+		}
+	}
+
+	return nil
+}
+
+// errTaken is why a package of an include is not taken as it is.
+var errTaken = errors.New("not taken")
+
+// taken refuses a package of an include whose name the manifest being merged
+// has already, or that the project takes for a platform the include is not for.
+func (m Manifest) taken(own Manifest, from Include, read Manifest, name string) error {
+	if _, _, already := m.Package(name); already {
+		where := m.From[name]
+		if where == "" {
+			where = "the manifest itself; an entry that replaces an include's says: overrides = \"" + from.Path + "\""
+		}
+
+		return fmt.Errorf("%w: %s is also in %s", errTaken, name, where)
+	}
+
+	entry, artifact, _ := read.Package(name)
+	if artifact {
+		return nil
+	}
+
+	for _, target := range entry.For(own.Platforms) {
+		if !slices.Contains(read.Platforms, target) {
+			return fmt.Errorf("%w: %s is taken for %s, which is not among its platforms", errTaken, name, target)
+		}
+	}
+
+	return nil
+}
+
+// shares reports whether a tool provides, on a platform of the project, a name
+// that a tool of an include provides there.
+func shares(entry Tool, include, own Manifest) bool {
+	for _, target := range entry.For(own.Platforms) {
+		mine := entry.Asset(target).Provides
+
+		for _, theirs := range include.Tools {
+			if !slices.Contains(theirs.For(own.Platforms), target) {
+				continue
+			}
+
+			for name := range theirs.Asset(target).Provides {
+				if _, both := mine[name]; both {
+					return true
+				}
+			}
+		}
+	}
+
+	return false
+}

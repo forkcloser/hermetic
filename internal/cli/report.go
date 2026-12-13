@@ -616,25 +616,35 @@ func (a App) which(ctx context.Context, arguments []string) error {
 		return a.write(asJSON, report, report.Path)
 	}
 
-	for _, name := range slices.Sorted(maps.Keys(tools)) {
-		asset := tools[name].Assets[host]
+	from := opened.project.Manifest
 
-		where, provided := asset.Provides[report.Name]
-		if !provided {
+	for _, name := range slices.Sorted(maps.Keys(tools)) {
+		if _, provided := tools[name].Assets[host].Provides[report.Name]; !provided {
+			continue
+		}
+
+		// A name an include's tool provides too is the tool's whose entry
+		// overrides that include.
+		if include, included := from.From[name]; included && report.Tool != "" &&
+			from.Tools[report.Tool].Overrides == include {
 			continue
 		}
 
 		report.Tool, report.Version = name, tools[name].Version
-
-		report.Path, err = opened.store.Executable(asset.Tree, where)
-		if err != nil {
-			return err
-		}
-
-		return a.write(asJSON, report, report.Path)
 	}
 
-	return fmt.Errorf("%w: no tool provides the name %q", ErrUnknown, report.Name)
+	if report.Tool == "" {
+		return fmt.Errorf("%w: no tool provides the name %q", ErrUnknown, report.Name)
+	}
+
+	asset := tools[report.Tool].Assets[host]
+
+	report.Path, err = opened.store.Executable(asset.Tree, asset.Provides[report.Name])
+	if err != nil {
+		return err
+	}
+
+	return a.write(asJSON, report, report.Path)
 }
 
 type pathReport struct {

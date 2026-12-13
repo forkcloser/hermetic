@@ -23,6 +23,11 @@ func (m Manifest) Decisions() digest.Digest {
 	for name, entry := range m.Tools {
 		entry.Version = ""
 		lines = append(lines, line("tools."+name, entry.Decision().String()))
+
+		// Whose a shared name is, is what the name runs.
+		if entry.Overrides != "" {
+			lines = append(lines, line("overrides."+name, entry.Overrides))
+		}
 	}
 
 	for name, entry := range m.Artifacts {

@@ -13,6 +13,7 @@ import (
 	xos "github.com/forkcloser/go-xos"
 
 	"github.com/forkcloser/hermetic/internal/manifest"
+	"github.com/forkcloser/hermetic/internal/project"
 	"github.com/forkcloser/hermetic/internal/resolve"
 	"github.com/forkcloser/hermetic/internal/verify"
 )
@@ -110,7 +111,31 @@ func (a App) update(ctx context.Context, arguments []string) error {
 
 	defer done()
 
-	return a.updateLocked(ctx, opened, named, updateFlags{downgrade, noCooldown, acceptSigner})
+	said := updateFlags{downgrade, noCooldown, acceptSigner}
+
+	// A package is updated in the manifest that has it, and that manifest's
+	// lock with it; with none named, every manifest of the project is.
+	for _, unit := range opened.project.Units {
+		within, _ := opened.project.In(unit.Include)
+
+		theirs := slices.DeleteFunc(slices.Clone(named), func(asked string) bool {
+			name, _, _ := strings.Cut(asked, "@")
+
+			return opened.project.Manifest.From[name] != unit.Include
+		})
+
+		if len(theirs) == 0 && len(named) > 0 {
+			continue
+		}
+
+		opened.project = within
+
+		if err = a.updateLocked(ctx, opened, theirs, said); err != nil {
+			return within.Named(err)
+		}
+	}
+
+	return nil
 }
 
 // updateFlags is what the command line said of an update.
@@ -364,11 +389,34 @@ func (a App) outdated(ctx context.Context, arguments []string) error {
 		return err
 	}
 
-	resolver, from := a.resolver(opened), opened.project.Manifest
+	resolver := a.resolver(opened)
+
+	// Each package under the cooldown of the manifest that has it.
+	for _, unit := range opened.project.Units {
+		if err = a.outdatedIn(ctx, resolver, opened.project, unit); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// outdatedIn says, of each package the project takes from one of its manifests,
+// whether a later version is published.
+func (a App) outdatedIn(
+	ctx context.Context,
+	resolver resolve.Resolver,
+	found project.Project,
+	unit project.Unit,
+) error {
+	from := unit.Manifest
 
 	for _, name := range from.Packages() {
 		entry, _, _ := from.Package(name)
-		if entry.Version == "" {
+		if _, _, taken := found.Manifest.Package(
+			name,
+		); entry.Version == "" || !taken ||
+			found.Manifest.From[name] != unit.Include {
 			continue
 		}
 
