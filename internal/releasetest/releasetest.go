@@ -140,6 +140,8 @@ type Release struct {
 	Changed time.Time
 	// Prerelease and Draft are GitHub's marks.
 	Prerelease, Draft bool
+	// Files is the names of its files.
+	Files []string
 }
 
 func (r Release) answer() map[string]any {
@@ -148,8 +150,18 @@ func (r Release) answer() map[string]any {
 		"published_at": r.Published.UTC().Format(time.RFC3339),
 	}
 
+	files := make([]map[string]any, 0, len(r.Files)+1)
+
+	for _, name := range r.Files {
+		files = append(files, map[string]any{"name": name, "updated_at": r.Published.UTC().Format(time.RFC3339)})
+	}
+
 	if !r.Changed.IsZero() {
-		answer["assets"] = []map[string]any{{"updated_at": r.Changed.UTC().Format(time.RFC3339)}}
+		files = append(files, map[string]any{"updated_at": r.Changed.UTC().Format(time.RFC3339)})
+	}
+
+	if len(files) > 0 {
+		answer["assets"] = files
 	}
 
 	return answer
@@ -180,6 +192,21 @@ func (s *Server) Publish(t *testing.T, repository string, releases ...Release) {
 	}
 
 	s.Set("/repos/"+repository+"/releases", all)
+}
+
+// Describe makes the server answer, as GitHub's API does, for a repository: its
+// name and the numbers that identify it and its owner.
+func (s *Server) Describe(t *testing.T, repository string, id, owner int64) {
+	t.Helper()
+
+	described, err := json.Marshal(map[string]any{
+		"id": id, "full_name": repository, "owner": map[string]any{"id": owner},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s.Set("/repos/"+repository, described)
 }
 
 func (s *Server) answer(writer http.ResponseWriter, request *http.Request) {
