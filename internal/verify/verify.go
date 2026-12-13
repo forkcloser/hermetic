@@ -21,6 +21,9 @@ var (
 	// ErrIdentity is the error for evidence that holds, from another publisher
 	// than the one named.
 	ErrIdentity = errors.New("the evidence is not from the identity named")
+	// ErrOutsider is the error for evidence that holds, signed by a workflow
+	// that is not in the repository it built and that nobody named.
+	ErrOutsider = errors.New("the signing workflow is outside the repository")
 	// ErrTrust is the error for a trust root that cannot be had.
 	ErrTrust = errors.New("no trust root")
 )
