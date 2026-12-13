@@ -241,8 +241,7 @@ func checkArtifact(name string, entry artifact) (Artifact, error) {
 // checkEvidence checks what an entry says was verified.
 func checkEvidence(where string, evidence []string, provenance bool) error {
 	for _, kind := range evidence {
-		if kind != manifest.EvidenceAttestation && kind != manifest.EvidenceSigstore &&
-			kind != manifest.EvidenceMinisign {
+		if !slices.Contains(manifest.Kinds(), kind) {
 			return fmt.Errorf("%w: %s: %q is not a kind of evidence", ErrInvalid, where, kind)
 		}
 	}

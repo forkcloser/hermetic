@@ -68,6 +68,15 @@ func (r Resolver) authenticate(
 		}
 	}
 
+	if signed := entry.Authenticity.OpenPGP; signed != nil {
+		signature, checksums, key := entry.OpenPGPSigned(target)
+
+		err := r.openPGPSigned(ctx, pgp{signed.Fingerprint, key, signature, checksums}, file, blob, exchange)
+		if err != nil {
+			return false, fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceOpenPGP, err)
+		}
+	}
+
 	return provenance, nil
 }
 
