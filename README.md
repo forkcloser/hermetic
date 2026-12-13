@@ -118,6 +118,11 @@ What is there, and holds:
   for the same repository, by GitHub's numbers, at the ref the entry names, says
   the old and the new, and writes the new in the manifest. Another repository is
   never a change of signer.
+- **`hermetic verify` resolves again from the sources**, every platform, every
+  piece of evidence, and holds the result to the lock: a publisher that replaced
+  a released file, or a signature that no longer holds, fails it. It writes
+  nothing. `--no-opt-outs` fails on any protection a package gives up, naming
+  each with its reason.
 - **A version is taken once it has been published for the cooldown**, three days
   unless the manifest says (`cooldown = { default = "7d", "github:acme/*" = "0" }`,
   by origin: `github:<owner>/<repository>` or `https://<host>`), and never one
@@ -204,7 +209,8 @@ What is not there:
   (`.minisig2`, minisign 2), which nothing here verifies. `add` finds no minisign
   signature: the key is not the release's to give. Only sigstore's public trust root: GitHub's own, which
   signs for private repositories, is not there. Bundles are not kept, so nothing is verified
-  again offline, and there is no `verify` command.
+  again offline: `verify` always reads the sources (`--refetch`, in the
+  requirements' words), has no `--offline`, and no `--changed <base>`.
 - The refresh of the trust root over TUF has no test of its own; it was run
   against sigstore's repository.
 - `add` takes a repository of GitHub and nothing else: no URL, no registry, no

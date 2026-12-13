@@ -84,6 +84,10 @@ const usage = `usage:
                                    take the latest version past the cooldown,
                                    or the one named, and lock it
   hermetic outdated                what update would take, and changes nothing
+  hermetic verify [--no-opt-outs] [<tool>…]
+                                   resolve again from the sources, for every
+                                   platform, and hold the result to the lock;
+                                   writes nothing
   hermetic install [--offline]     fetch what the lock names for this host
   hermetic exec [--offline] [--explain] -- <command> [<argument>…]
                                    run a command in the sealed environment
@@ -214,7 +218,7 @@ func status(err error) int {
 	case among(fetch.ErrTransport, fetch.ErrStatus):
 		return ExitNetwork
 	case among(resolve.ErrUnverified, verify.ErrEvidence, verify.ErrIdentity, verify.ErrTrust,
-		store.ErrMismatch, store.ErrCorrupt, prepare.ErrTree):
+		store.ErrMismatch, store.ErrCorrupt, prepare.ErrTree, ErrOptOuts):
 		return ExitUnverified
 	case among(ErrUnknown, project.ErrNone):
 		return ExitUnknown
@@ -249,6 +253,8 @@ func (a App) dispatch(ctx context.Context) error {
 		return a.disallow(arguments)
 	case "launch":
 		return a.launch(ctx, arguments)
+	case "verify":
+		return a.verify(ctx, arguments)
 	case "install":
 		return a.install(ctx, arguments)
 	case "exec":
