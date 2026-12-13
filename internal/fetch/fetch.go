@@ -19,6 +19,8 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
+	"time"
 
 	xhttp "github.com/forkcloser/go-xhttp"
 )
@@ -32,6 +34,9 @@ var (
 	// ErrStatus is the error for a request the server did not answer with the
 	// content. One the server says it does not have is [fs.ErrNotExist] as well.
 	ErrStatus = errors.New("unexpected status")
+	// ErrLimited is the error for a request the host refused because the caller
+	// has asked it too much for now. It is an [ErrStatus].
+	ErrLimited = fmt.Errorf("%w: the host's limit is reached", ErrStatus)
 	// ErrTooLong is the error for content longer than its reader accepts.
 	ErrTooLong = errors.New("content too long")
 	// ErrCredential is the error for a token, or the host it is for, that no
@@ -99,6 +104,8 @@ type Options struct {
 // goroutines.
 type Client struct {
 	offline bool
+	// known is the hosts a credential is presented to.
+	known map[string]bool
 	// levels has one client for each [Level], in their order.
 	levels [3]*http.Client
 }
@@ -117,8 +124,13 @@ func New(options Options) (*Client, error) {
 		credentials = append(credentials, credential)
 	}
 
+	known := make(map[string]bool, len(options.Credentials))
+	for host := range options.Credentials {
+		known[host] = true
+	}
+
 	return &Client{
-		offline: options.Offline,
+		offline: options.Offline, known: known,
 		levels: [3]*http.Client{
 			Hybrid:    client(options, xhttp.AnyHybrid, credentials),
 			Classical: client(options, xhttp.Classical, credentials),
@@ -174,8 +186,48 @@ func (c *Client) Get(ctx context.Context, address string, level Level) (io.ReadC
 	default:
 		_ = response.Body.Close()
 
+		if until, limited := limit(response); limited {
+			return nil, fmt.Errorf("%w: %s answered %s: %s%s",
+				ErrLimited, address, response.Status, until, presented(c.known, parsed.Host))
+		}
+
 		return nil, fmt.Errorf("%w: %s answered %s", ErrStatus, address, response.Status)
 	}
+}
+
+// limit says whether a response refuses a caller that asked too much, and when
+// the host says it answers again. A 403 is a limit only when the host says so:
+// GitHub answers 403 with nothing left, and 403 as well for what is forbidden.
+func limit(response *http.Response) (until string, limited bool) {
+	const none = "0"
+
+	switch {
+	case response.StatusCode == http.StatusTooManyRequests:
+	case response.StatusCode == http.StatusForbidden && response.Header.Get("Retry-After") != "":
+	case response.StatusCode == http.StatusForbidden && response.Header.Get("X-Ratelimit-Remaining") == none:
+	default:
+		return "", false
+	}
+
+	if seconds, err := strconv.ParseInt(response.Header.Get("X-Ratelimit-Reset"), 10, 64); err == nil {
+		return "it answers again at " + time.Unix(seconds, 0).UTC().Format(time.RFC3339), true
+	}
+
+	if seconds, err := strconv.Atoi(response.Header.Get("Retry-After")); err == nil {
+		return fmt.Sprintf("it answers again in %d seconds", seconds), true
+	}
+
+	return "it does not say until when", true
+}
+
+// presented says, of a host that limits its callers, whether it was told who
+// hermetic is: a host allows more to a caller it knows.
+func presented(known map[string]bool, host string) string {
+	if known[host] {
+		return ""
+	}
+
+	return ", and hermetic presented no credential to it"
 }
 
 // Read is [Client.Get] for content held in memory: what is at address, whole,

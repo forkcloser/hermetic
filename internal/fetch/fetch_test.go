@@ -200,12 +200,35 @@ func TestGetRefuses(t *testing.T) {
 			http.Redirect(writer, request, "/content", http.StatusFound)
 		case "/content":
 			content(writer, request)
+		case "/spent":
+			writer.Header().Set("X-Ratelimit-Remaining", "0")
+			writer.Header().Set("X-Ratelimit-Reset", "1797120000")
+			writer.WriteHeader(http.StatusForbidden)
+		case "/slow-down":
+			writer.Header().Set("Retry-After", "30")
+			writer.WriteHeader(http.StatusTooManyRequests)
+		case "/forbidden":
+			writer.Header().Set("X-Ratelimit-Remaining", "12")
+			writer.WriteHeader(http.StatusForbidden)
 		default:
 			http.NotFound(writer, request)
 		}
 	}, nil)
 
 	client := newFetch(t, fetch.Options{Roots: served.roots()})
+
+	for path, limited := range map[string]bool{"/spent": true, "/slow-down": true, "/forbidden": false} {
+		_, err := get(t, client, served.URL+path, fetch.Hybrid)
+		if !errors.Is(err, fetch.ErrStatus) || errors.Is(err, fetch.ErrLimited) != limited {
+			t.Errorf("%s: Get = %v; a limit reached: want %t", path, err, limited)
+		}
+	}
+
+	_, spent := get(t, client, served.URL+"/spent", fetch.Hybrid)
+	if spent == nil || !strings.Contains(spent.Error(), "2026-12-13T00:00:00Z") ||
+		!strings.Contains(spent.Error(), "no credential") {
+		t.Errorf("a limit reached: Get = %v; want when the host answers again, and that it was told nothing", spent)
+	}
 
 	if read, err := get(t, client, served.URL+"/to-https", fetch.Hybrid); read != "the content" || err != nil {
 		t.Errorf("a redirect to https: Get = %q, %v", read, err)
