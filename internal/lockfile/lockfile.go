@@ -22,6 +22,15 @@
 //	unpack = "tar.gz"
 //	tree = "sha256:…"
 //	provides = { fmt = "fmt_linux_amd64/bin/fmt" }
+//
+//	[artifacts.corpus]
+//	version = "2026.10"
+//	decision = "sha256:…"
+//	url = "https://example.org/corpus-2026.10.tar.zst"
+//	digest = "sha256:…"
+//	size = 73400320
+//	unpack = "tar.zst"
+//	tree = "sha256:…"
 package lockfile
 
 import (
@@ -61,6 +70,27 @@ var (
 type Lock struct {
 	// Tools is what was resolved, by tool.
 	Tools map[string]Tool
+	// Artifacts is what was resolved, by artifact.
+	Artifacts map[string]Artifact
+}
+
+// Artifact is what was resolved for one artifact: one file, the same on every
+// platform.
+type Artifact struct {
+	// Version is the version resolved, or empty for an artifact that has none.
+	Version string
+	// Decision, Evidence and Provenance are as a [Tool]'s.
+	Decision   digest.Digest
+	Evidence   []string
+	Provenance bool
+	// Asset is the file; it provides nothing.
+	Asset Asset
+}
+
+// Resolves reports whether what was locked is what an entry of the manifest
+// decides today.
+func (a Artifact) Resolves(entry manifest.Tool) bool {
+	return a.Decision == entry.Decision() && a.Version == entry.Version
 }
 
 // Tool is what was resolved for one tool.
@@ -111,8 +141,21 @@ func (t Tool) Resolves(entry manifest.Tool, platforms []platform.Platform) bool 
 
 // file, tool and asset are the lock as TOML holds it.
 type file struct {
-	Schema int             `toml:"schema"`
-	Tools  map[string]tool `toml:"tools"`
+	Schema    int                 `toml:"schema"`
+	Tools     map[string]tool     `toml:"tools"`
+	Artifacts map[string]artifact `toml:"artifacts"`
+}
+
+type artifact struct {
+	Version    string        `toml:"version"`
+	Decision   digest.Digest `toml:"decision"`
+	Evidence   []string      `toml:"evidence"`
+	Provenance bool          `toml:"provenance"`
+	URL        string        `toml:"url"`
+	Digest     digest.Digest `toml:"digest"`
+	Size       int64         `toml:"size"`
+	Unpack     string        `toml:"unpack"`
+	Tree       digest.Digest `toml:"tree"`
 }
 
 type tool struct {
@@ -147,7 +190,7 @@ func Parse(content []byte) (Lock, error) {
 		return Lock{}, fmt.Errorf("%w: its schema is %d, and this hermetic reads %d", ErrInvalid, read.Schema, Schema)
 	}
 
-	parsed := Lock{Tools: map[string]Tool{}}
+	parsed := Lock{Tools: map[string]Tool{}, Artifacts: map[string]Artifact{}}
 
 	for name, entry := range read.Tools {
 		checked, err := checkTool(name, entry)
@@ -158,7 +201,56 @@ func Parse(content []byte) (Lock, error) {
 		parsed.Tools[name] = checked
 	}
 
+	for name, entry := range read.Artifacts {
+		checked, err := checkArtifact(name, entry)
+		if err != nil {
+			return Lock{}, err
+		}
+
+		parsed.Artifacts[name] = checked
+	}
+
 	return parsed, nil
+}
+
+// checkArtifact checks one artifact's entry.
+func checkArtifact(name string, entry artifact) (Artifact, error) {
+	where := "artifacts." + name
+
+	if entry.Decision.IsZero() {
+		return Artifact{}, fmt.Errorf("%w: %s has no decision", ErrInvalid, where)
+	}
+
+	if err := checkEvidence(where, entry.Evidence, entry.Provenance); err != nil {
+		return Artifact{}, err
+	}
+
+	found, err := checkAsset(asset{
+		URL: entry.URL, Digest: entry.Digest, Size: entry.Size, Unpack: entry.Unpack, Tree: entry.Tree,
+	}, where, false)
+	if err != nil {
+		return Artifact{}, err
+	}
+
+	return Artifact{
+		Version: entry.Version, Decision: entry.Decision,
+		Evidence: entry.Evidence, Provenance: entry.Provenance, Asset: found,
+	}, nil
+}
+
+// checkEvidence checks what an entry says was verified.
+func checkEvidence(where string, evidence []string, provenance bool) error {
+	for _, kind := range evidence {
+		if kind != manifest.EvidenceAttestation && kind != manifest.EvidenceSigstore {
+			return fmt.Errorf("%w: %s: %q is not a kind of evidence", ErrInvalid, where, kind)
+		}
+	}
+
+	if provenance && len(evidence) == 0 {
+		return fmt.Errorf("%w: %s has provenance and no evidence", ErrInvalid, where)
+	}
+
+	return nil
 }
 
 // checkTool checks one tool's entry.
@@ -167,20 +259,14 @@ func checkTool(name string, entry tool) (Tool, error) {
 		return Tool{}, fmt.Errorf("%w: tools.%s has no version or no decision", ErrInvalid, name)
 	}
 
-	for _, kind := range entry.Evidence {
-		if kind != manifest.EvidenceAttestation && kind != manifest.EvidenceSigstore {
-			return Tool{}, fmt.Errorf("%w: tools.%s: %q is not a kind of evidence", ErrInvalid, name, kind)
-		}
-	}
-
-	if entry.Provenance && len(entry.Evidence) == 0 {
-		return Tool{}, fmt.Errorf("%w: tools.%s has provenance and no evidence", ErrInvalid, name)
+	if err := checkEvidence("tools."+name, entry.Evidence, entry.Provenance); err != nil {
+		return Tool{}, err
 	}
 
 	assets := map[platform.Platform]Asset{}
 
 	for target, found := range entry.Platforms {
-		checked, err := checkAsset(found, "tools."+name+", "+target)
+		checked, err := checkAsset(found, "tools."+name+", "+target, true)
 		if err != nil {
 			return Tool{}, err
 		}
@@ -199,8 +285,9 @@ func checkTool(name string, entry tool) (Tool, error) {
 	}, nil
 }
 
-// checkAsset checks one platform's entry; where names it in an error.
-func checkAsset(found asset, where string) (Asset, error) {
+// checkAsset checks one file's entry; where names it in an error. A tool's
+// provides something to run, and an artifact's nothing.
+func checkAsset(found asset, where string, runs bool) (Asset, error) {
 	invalid := func(format string, args ...any) error {
 		return fmt.Errorf("%w: %s: %s", ErrInvalid, where, fmt.Sprintf(format, args...))
 	}
@@ -218,8 +305,8 @@ func checkAsset(found asset, where string) (Asset, error) {
 		return Asset{}, invalid("size = %d is not a file's size", found.Size)
 	case !format.Known():
 		return Asset{}, invalid("unpack = %q is not a format hermetic unpacks", found.Unpack)
-	case len(found.Provides) == 0:
-		return Asset{}, invalid("provides names nothing to run")
+	case runs != (len(found.Provides) > 0):
+		return Asset{}, invalid("a tool provides something to run, and nothing else does")
 	}
 
 	for name, target := range found.Provides {
@@ -285,9 +372,33 @@ func (l Lock) Check(against manifest.Manifest) error {
 		}
 	}
 
+	stale = append(stale, l.staleArtifacts(against)...)
+
 	if len(stale) > 0 {
 		return fmt.Errorf("%w: %s; to resolve it: hermetic lock", ErrStale, strings.Join(stale, "; "))
 	}
 
 	return nil
+}
+
+// staleArtifacts says of each artifact at fault why the lock was not resolved
+// for the manifest.
+func (l Lock) staleArtifacts(against manifest.Manifest) []string {
+	var stale []string
+
+	for _, name := range slices.Sorted(maps.Keys(against.Artifacts)) {
+		if locked, found := l.Artifacts[name]; !found {
+			stale = append(stale, name+" is not in the lock")
+		} else if !locked.Resolves(against.Artifacts[name]) {
+			stale = append(stale, name+" changed in the manifest since it was locked")
+		}
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(l.Artifacts)) {
+		if _, wanted := against.Artifacts[name]; !wanted {
+			stale = append(stale, name+" is in the lock and no longer in the manifest")
+		}
+	}
+
+	return stale
 }

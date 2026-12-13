@@ -26,6 +26,12 @@
 //	[tools.fmt.platform."darwin/arm64"]
 //	source = "https://example.org/fmt/{tag}/fmt_{version}_macOS_universal.zip"
 //	unpack = "zip"
+//
+//	[artifacts.corpus]
+//	source = "https://example.org/corpus-{version}.tar.zst"
+//	version = "2026.10"
+//	extract = true
+//	opt-out.authenticity = "not signed"
 package manifest
 
 import (
@@ -89,6 +95,10 @@ type Manifest struct {
 	Cooldown map[string]time.Duration
 	// Tools is the project's tools, by name.
 	Tools map[string]Tool
+	// Artifacts is the files the project uses and hermetic never runs, by
+	// name: each a [Tool] that provides nothing and is the same on every
+	// platform. No artifact has a tool's name.
+	Artifacts map[string]Tool
 }
 
 // Tool is one tool's entry.
@@ -121,14 +131,15 @@ type Tool struct {
 
 // file and tool are the manifest as TOML holds it.
 type file struct {
-	Schema    int               `toml:"schema"`
-	Platforms []string          `toml:"platforms"`
-	Env       map[string]string `toml:"env"`
-	PassEnv   []string          `toml:"pass-env"`
-	Path      []string          `toml:"path"`
-	Requires  requires          `toml:"requires"`
-	Cooldown  map[string]string `toml:"cooldown"`
-	Tools     map[string]tool   `toml:"tools"`
+	Schema    int                 `toml:"schema"`
+	Platforms []string            `toml:"platforms"`
+	Env       map[string]string   `toml:"env"`
+	PassEnv   []string            `toml:"pass-env"`
+	Path      []string            `toml:"path"`
+	Requires  requires            `toml:"requires"`
+	Cooldown  map[string]string   `toml:"cooldown"`
+	Tools     map[string]tool     `toml:"tools"`
+	Artifacts map[string]artifact `toml:"artifacts"`
 }
 
 type requires struct {
@@ -211,6 +222,7 @@ func Parse(content []byte) (Manifest, error) {
 	parsed := Manifest{
 		Platforms: platforms, Env: read.Env, PassEnv: read.PassEnv, Path: read.Path,
 		Requires: read.Requires.Hermetic, Cooldown: cooldown, Tools: map[string]Tool{},
+		Artifacts: map[string]Tool{},
 	}
 
 	for name, entry := range read.Tools {
@@ -222,7 +234,34 @@ func Parse(content []byte) (Manifest, error) {
 		parsed.Tools[name] = checked
 	}
 
+	if err := parsed.artifacts(read.Artifacts); err != nil {
+		return Manifest{}, err
+	}
+
+	if err := parsed.checkReferences(); err != nil {
+		return Manifest{}, err
+	}
+
 	return parsed, nil
+}
+
+// artifacts checks the artifacts of a manifest whose tools are read, and keeps
+// them.
+func (m Manifest) artifacts(read map[string]artifact) error {
+	for name, entry := range read {
+		if _, taken := m.Tools[name]; taken {
+			return fmt.Errorf("%w: %s names a tool and an artifact", ErrInvalid, name)
+		}
+
+		checked, err := checkArtifact(name, entry)
+		if err != nil {
+			return err
+		}
+
+		m.Artifacts[name] = checked
+	}
+
+	return nil
 }
 
 func parsePlatforms(names []string) ([]platform.Platform, error) {
@@ -248,9 +287,8 @@ func parsePlatforms(names []string) ([]platform.Platform, error) {
 	return platforms, nil
 }
 
-// checkEnvironment checks the variables the project sets and asks for. PATH and
-// hermetic's own are hermetic's to set, and a value refers to nothing but the
-// project's directory.
+// checkEnvironment checks the names of the variables the project sets and asks
+// for: PATH and hermetic's own are hermetic's to set.
 func checkEnvironment(set map[string]string, pass []string) error {
 	for _, name := range slices.Concat(slices.Collect(maps.Keys(set)), pass) {
 		switch {
@@ -264,12 +302,6 @@ func checkEnvironment(set map[string]string, pass []string) error {
 	for index, name := range pass {
 		if slices.Contains(pass[:index], name) {
 			return fmt.Errorf("%w: pass-env names %s twice", ErrInvalid, name)
-		}
-	}
-
-	for name, value := range set {
-		if err := checkPlaceholders("env."+name, value, projectPlaceholder); err != nil {
-			return err
 		}
 	}
 

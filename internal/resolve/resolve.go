@@ -69,7 +69,7 @@ func (r Resolver) Lock(
 	previous lockfile.Lock,
 	allowed Allowed,
 ) (lockfile.Lock, error) {
-	lock := lockfile.Lock{Tools: map[string]lockfile.Tool{}}
+	lock := lockfile.Lock{Tools: map[string]lockfile.Tool{}, Artifacts: map[string]lockfile.Artifact{}}
 
 	for _, name := range slices.Sorted(maps.Keys(from.Tools)) {
 		entry := from.Tools[name]
@@ -80,7 +80,7 @@ func (r Resolver) Lock(
 			continue
 		}
 
-		if err := r.decided(ctx, name, entry, previous.Tools[name], from, allowed); err != nil {
+		if err := r.decided(ctx, "tools", name, entry, previous.Tools[name], from, allowed); err != nil {
 			return lockfile.Lock{}, err
 		}
 
@@ -92,7 +92,48 @@ func (r Resolver) Lock(
 		lock.Tools[name] = resolved
 	}
 
+	for _, name := range slices.Sorted(maps.Keys(from.Artifacts)) {
+		entry := from.Artifacts[name]
+
+		if kept, current := previous.Artifacts[name]; current && kept.Resolves(entry) {
+			lock.Artifacts[name] = kept
+
+			continue
+		}
+
+		locked := lockfile.Tool{Version: previous.Artifacts[name].Version}
+
+		if err := r.decided(ctx, "artifacts", name, entry, locked, from, allowed); err != nil {
+			return lockfile.Lock{}, err
+		}
+
+		resolved, err := r.artifact(ctx, name, entry)
+		if err != nil {
+			return lockfile.Lock{}, err
+		}
+
+		lock.Artifacts[name] = resolved
+	}
+
 	return lock, nil
+}
+
+// artifact fetches an artifact's file into the store, authenticates it and
+// makes its tree.
+func (r Resolver) artifact(ctx context.Context, name string, entry manifest.Tool) (lockfile.Artifact, error) {
+	r.Report(strings.TrimSpace(fmt.Sprintf("resolving %s %s", name, entry.Version)))
+
+	// An artifact is described for no platform: its description holds nothing
+	// a platform replaces.
+	asset, provenance, err := r.asset(ctx, entry, platform.Platform{}, exchange(entry))
+	if err != nil {
+		return lockfile.Artifact{}, fmt.Errorf("%s: %w", name, err)
+	}
+
+	return lockfile.Artifact{
+		Version: entry.Version, Decision: entry.Decision(), Evidence: entry.Evidence(),
+		Provenance: len(entry.Evidence()) > 0 && provenance, Asset: asset,
+	}, nil
 }
 
 // mostExecutables is how many of a tree's executables an error names.
@@ -140,7 +181,7 @@ func keep(locked lockfile.Tool, entry manifest.Tool, platforms []platform.Platfo
 // leaves authenticity undecided, or whose version needs a decision.
 func (r Resolver) decided(
 	ctx context.Context,
-	name string,
+	table, name string,
 	entry manifest.Tool,
 	locked lockfile.Tool,
 	from manifest.Manifest,
@@ -149,9 +190,9 @@ func (r Resolver) decided(
 	if _, optedOut := entry.OptOut[manifest.OptOutAuthenticity]; !optedOut && len(entry.Evidence()) == 0 {
 		return fmt.Errorf(
 			"%w: %s names no evidence that its publisher released it; "+
-				"name it under [tools.%s.authenticity], or accept the tool on its digest alone: "+
+				"name it under [%s.%s.authenticity], or accept it on its digest alone: "+
 				"opt-out.%s = \"<why>\"",
-			ErrUnverified, name, name, manifest.OptOutAuthenticity,
+			ErrUnverified, name, table, name, manifest.OptOutAuthenticity,
 		)
 	}
 
