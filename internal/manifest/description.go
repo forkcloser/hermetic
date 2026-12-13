@@ -196,6 +196,10 @@ func (t Tool) checkExt(table string) error {
 		written = append(written, signed.Bundle, signed.Checksums)
 	}
 
+	if signed := t.Authenticity.Minisign; signed != nil {
+		written = append(written, signed.Signature, signed.Checksums)
+	}
+
 	for _, value := range written {
 		if strings.Contains(value, extPlaceholder) {
 			return fmt.Errorf("%w: %s writes %s, and its ext names no default", ErrInvalid, table, extPlaceholder)

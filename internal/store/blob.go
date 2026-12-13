@@ -3,10 +3,37 @@ package store
 import (
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 )
+
+// Digest writes the blob with a digest to a hash of the caller's, for evidence
+// that signs another digest of the file than the one that names it here.
+func (s *Store) Digest(name digest.Digest, into io.Writer) error {
+	path, held, err := s.Blob(name)
+	if err != nil {
+		return err
+	}
+
+	if !held {
+		return fmt.Errorf("%w: the store does not hold %s", fs.ErrNotExist, name)
+	}
+
+	file, err := os.Open(path) // #nosec G304 -- a blob of the store, named by its digest.
+	if err != nil {
+		return fmt.Errorf("read %s: %w", name, err)
+	}
+
+	defer file.Close() //nolint:errcheck // read only: nothing is lost by a close that fails.
+
+	if _, err := io.Copy(into, file); err != nil {
+		return fmt.Errorf("read %s: %w", name, err)
+	}
+
+	return nil
+}
 
 // Blob returns the path of the blob with a digest, and whether the store holds it.
 func (s *Store) Blob(name digest.Digest) (string, bool, error) {

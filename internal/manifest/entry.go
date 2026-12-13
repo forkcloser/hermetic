@@ -98,6 +98,13 @@ func (t Tool) render(name string) []byte {
 		signed.render(&text)
 	}
 
+	if signed := t.Authenticity.Minisign; signed != nil {
+		fmt.Fprintf(&text, "\n[%s.authenticity.minisign]\n", table)
+		pair(&text, "signature", signed.Signature)
+		pair(&text, "checksums", signed.Checksums)
+		pair(&text, "key", signed.Key)
+	}
+
 	targets := slices.SortedFunc(maps.Keys(t.Platform), func(one, other platform.Platform) int {
 		return strings.Compare(one.String(), other.String())
 	})
