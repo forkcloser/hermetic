@@ -71,6 +71,12 @@ func (r Resolver) Lock(
 ) (lockfile.Lock, error) {
 	lock := lockfile.Lock{Tools: map[string]lockfile.Tool{}, Artifacts: map[string]lockfile.Artifact{}}
 
+	// Every decision before any file: a lock that needs three is told of the
+	// three, and fetches nothing for the first.
+	if err := r.decisions(ctx, from, previous, allowed); err != nil {
+		return lockfile.Lock{}, err
+	}
+
 	for _, name := range slices.Sorted(maps.Keys(from.Tools)) {
 		entry := from.Tools[name]
 
@@ -78,10 +84,6 @@ func (r Resolver) Lock(
 			lock.Tools[name] = kept
 
 			continue
-		}
-
-		if err := r.decided(ctx, "tools", name, entry, previous.Tools[name], from, allowed); err != nil {
-			return lockfile.Lock{}, err
 		}
 
 		resolved, err := r.tool(ctx, name, entry, entry.For(from.Platforms))
@@ -101,12 +103,6 @@ func (r Resolver) Lock(
 			continue
 		}
 
-		locked := lockfile.Tool{Version: previous.Artifacts[name].Version}
-
-		if err := r.decided(ctx, "artifacts", name, entry, locked, from, allowed); err != nil {
-			return lockfile.Lock{}, err
-		}
-
 		resolved, err := r.artifact(ctx, name, entry)
 		if err != nil {
 			return lockfile.Lock{}, err
@@ -116,6 +112,76 @@ func (r Resolver) Lock(
 	}
 
 	return lock, nil
+}
+
+// unresolved is a package the lock to write does not keep from the one before.
+type unresolved struct {
+	table, name string
+	entry       manifest.Tool
+	// locked is what the lock before held of it: its version, at least.
+	locked lockfile.Tool
+}
+
+// pending is the packages a lock resolves: those the lock before does not hold
+// as the manifest decides them today, tools then artifacts, each in order.
+func pending(from manifest.Manifest, previous lockfile.Lock) []unresolved {
+	var found []unresolved
+
+	for _, name := range slices.Sorted(maps.Keys(from.Tools)) {
+		entry := from.Tools[name]
+		if _, current := keep(previous.Tools[name], entry, entry.For(from.Platforms)); !current {
+			found = append(found, unresolved{"tools", name, entry, previous.Tools[name]})
+		}
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(from.Artifacts)) {
+		entry := from.Artifacts[name]
+		if kept, current := previous.Artifacts[name]; !current || !kept.Resolves(entry) {
+			found = append(found, unresolved{"artifacts", name, entry, lockfile.Tool{Version: kept.Version}})
+		}
+	}
+
+	return found
+}
+
+// decisions refuses a lock that needs a decision nobody made, for any package
+// it would resolve. Versions that wait for one are refused together, since the
+// command that takes one locks the project, and is refused for the next.
+func (r Resolver) decisions(
+	ctx context.Context,
+	from manifest.Manifest,
+	previous lockfile.Lock,
+	allowed Allowed,
+) error {
+	var (
+		waiting []string
+		asked   []string
+		first   error
+	)
+
+	for _, each := range pending(from, previous) {
+		err := r.decided(ctx, each.table, each.name, each.entry, each.locked, from, allowed)
+
+		switch {
+		case err == nil:
+			continue
+		case !errors.Is(err, ErrFreshness):
+			return err
+		case first == nil:
+			first = err
+		}
+
+		waiting = append(waiting, strings.TrimPrefix(err.Error(), ErrFreshness.Error()+": "))
+		asked = append(asked, each.name+"@"+each.entry.Version)
+	}
+
+	// One refusal is said as it is.
+	if len(waiting) <= 1 {
+		return first
+	}
+
+	return fmt.Errorf("%w: %d versions wait for one: %s; update takes several at once: hermetic update %s",
+		ErrFreshness, len(waiting), strings.Join(waiting, "; "), strings.Join(asked, " "))
 }
 
 // artifact fetches an artifact's file into the store, authenticates it and
