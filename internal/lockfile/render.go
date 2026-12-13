@@ -33,7 +33,7 @@ func (l Lock) Render() []byte {
 			quote(entry.Decision.String()),
 		)
 
-		out.WriteString(vouched(entry))
+		out.WriteString(vouched(entry.Evidence, entry.Provenance))
 
 		for _, target := range platform.All() {
 			found, resolved := entry.Assets[target]
@@ -57,23 +57,41 @@ func (l Lock) Render() []byte {
 		}
 	}
 
+	for _, name := range slices.Sorted(maps.Keys(l.Artifacts)) {
+		entry := l.Artifacts[name]
+
+		fmt.Fprintf(&out, "\n[artifacts.%s]\n", key(name))
+
+		if entry.Version != "" {
+			fmt.Fprintf(&out, "version = %s\n", quote(entry.Version))
+		}
+
+		fmt.Fprintf(&out, "decision = %s\n", quote(entry.Decision.String()))
+		out.WriteString(vouched(entry.Evidence, entry.Provenance))
+		fmt.Fprintf(&out, "url = %s\n", quote(entry.Asset.URL))
+		fmt.Fprintf(&out, "digest = %s\n", quote(entry.Asset.Digest.String()))
+		fmt.Fprintf(&out, "size = %d\n", entry.Asset.Size)
+		fmt.Fprintf(&out, "unpack = %s\n", quote(string(entry.Asset.Unpack)))
+		fmt.Fprintf(&out, "tree = %s\n", quote(entry.Asset.Tree.String()))
+	}
+
 	return []byte(out.String())
 }
 
-// vouched is the lines that say what was verified for a tool, when anything was.
-func vouched(entry Tool) string {
-	if len(entry.Evidence) == 0 {
+// vouched is the lines that say what was verified, when anything was.
+func vouched(evidence []string, provenance bool) string {
+	if len(evidence) == 0 {
 		return ""
 	}
 
-	kinds := make([]string, len(entry.Evidence))
-	for i, kind := range entry.Evidence {
+	kinds := make([]string, len(evidence))
+	for i, kind := range evidence {
 		kinds[i] = quote(kind)
 	}
 
 	lines := fmt.Sprintf("evidence = [%s]\n", strings.Join(kinds, ", "))
 
-	if entry.Provenance {
+	if provenance {
 		lines += "provenance = true\n"
 	}
 
