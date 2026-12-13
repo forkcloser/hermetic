@@ -66,11 +66,11 @@ Three kinds of file, three writers, no overlap:
   `forkcloser/go-filesystem`: file primitives of ours that link the standard
   library alone themselves. A test asserts its dependency list, theirs included.
   When it cannot answer from the index, it runs `hermetic` and lets it decide.
-- **D3b. The launcher is told its root; it does not compute it.** Where the root is
-  depends on the platform's directories, which `root` reads through primordium, and
-  the launcher does not link primordium. Once `root` reads them through
-  `go-filesystem`, the launcher may compute the root as hermetic does; it is still
-  told which hermetic to ask. `allow` writes `launch.json` in
+- **D3b. The launcher is told its root; it does not compute it.** It has to be
+  told which hermetic to ask, so it is told the rest in the same file, and reads
+  no variable to find it. (`root` reads the platform's directories through
+  `go-filesystem`, which the launcher may link: it could compute the root, and
+  does not need to.) `allow` writes `launch.json` in
   the data directory, beside `bin/` and `libexec/`: the state directory, the links
   directory, the root's one directory when it has one, and the hermetic that wrote
   it. The launcher finds the file from its own, reading no variable to do so. A
@@ -83,8 +83,9 @@ Three kinds of file, three writers, no overlap:
   download still in progress, before it is checked; it trusts an entry by its
   name, where a restored store is checked (D5); its entries are safe only while a
   live process holds a lock on them, where hermetic replaces itself with the
-  tool; and it has no unpacked trees. What the two share is underneath, and the
-  store takes it from primordium: the digest type and the file locks. The store
+  tool; and it has no unpacked trees. What the two share is underneath: the digest
+  type, which the store takes from primordium, and the file locks, which are
+  `go-filesystem`'s. A lock is on a file the store makes, never on a directory. The store
   is an internal package; its blob half is the part a cache could later be built
   on.
 - **D5. Everything a cached store could change is pinned in the lock.** The lock
@@ -132,7 +133,7 @@ $HERMETIC_HOME/
 ```
 
 `HERMETIC_HOME` names that one directory. Unset, the same tree is laid over the
-platform's directories, named by primordium's `filesystem/dirs`: `config.toml`,
+platform's directories, named by `go-filesystem`'s `dirs`: `config.toml`,
 `policy.toml` and the global manifest in the configuration directory; `store/trees`,
 `bin/`, `libexec/`, `launch.json` and `shared/` in the data directory; `verified/`, `trust/` and
 `projects/` in the state directory; `store/blobs` in the cache directory. The trees
@@ -140,7 +141,8 @@ are data and the blobs are cache: a tree is checked against its own listing and
 runs with its blob gone, so a cache emptied at any time takes nothing that is
 installed, and offline use (principle 10) ends only for a tree never unpacked here.
 Each of the two keeps a `tmp/` beside it, since they may be on two file systems and
-an entry is committed by a rename. A sealed
+an entry is committed by a rename, and a `writers.lock` that whoever writes there
+holds. A sealed
 environment carries `HERMETIC_HOME` when there is one, and otherwise the platform's
 own variables (`HOME`, the `XDG_*_HOME` ones, `%AppData%`, `%LocalAppData%`), so a
 command that calls hermetic finds the same root.
@@ -228,8 +230,7 @@ that contract. Dependencies point downward in this list; the CLI composes them.
 | **policy** | Load every applicable policy, fail closed on an unreadable one, answer whether a manifest or an operation is allowed. |
 
 `cmd/hermetic-launch` imports `index`, `seal`, `locate` and `run`, and nothing else
-of hermetic: `root` reads the platform's directories through primordium, which the
-launcher does not link (D3b).
+of hermetic: it is told its root (D3b).
 
 ## Flows
 
@@ -472,7 +473,7 @@ an approved name excepted (R7).
 | Need | From | To add, and where |
 |---|---|---|
 | TOML | `forkcloser/go-toml` | nothing |
-| Files | primordium `filesystem` (atomic write, `flock`); the standard library's `os.Root` inside a tree | in primordium: a parent-directory flush in the atomic write; a lock on a file the caller names, the same on every platform |
+| Files | `forkcloser/go-filesystem` (atomic write, `flock`, `dirs`) on `forkcloser/go-xos`; the standard library's `os.Root` inside a tree | nothing |
 | Archives | the standard library for tar, gzip, bzip2 and zip; `forkcloser/compress` for xz and zstd | nothing: the store writes every entry itself, through a handle on the tree |
 | Digests | primordium `digest`, held to SHA-256 by `internal/digest` | nothing; the tree digest is the store's |
 | HTTP | the standard library | nothing |

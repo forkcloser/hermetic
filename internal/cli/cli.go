@@ -29,8 +29,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/mycophonic/primordium/filesystem"
-	"github.com/mycophonic/primordium/filesystem/flock"
+	filesystem "github.com/forkcloser/go-filesystem"
+	"github.com/forkcloser/go-filesystem/flock"
 
 	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/github"
@@ -452,13 +452,13 @@ func writing(path string) (func(), error) {
 		return nil, fmt.Errorf("lock the project: %w", err)
 	}
 
-	held, err := flock.Lock(path)
+	held, err := flock.Exclusive(path)
 	if err != nil {
 		return nil, fmt.Errorf("lock the project: %w", err)
 	}
 
 	return func() {
-		_ = flock.Unlock(held)
+		_ = held.Unlock()
 	}, nil
 }
 
