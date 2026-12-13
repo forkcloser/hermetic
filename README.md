@@ -19,7 +19,8 @@ names, the lock is installed by digest, and a command runs sealed.
 
 It was run on macOS: a copy of this repository, with Go, just, golangci-lint and
 limen pinned in a manifest, builds, passes its whole test suite and lints under
-`hermetic exec`. Linux and Windows are built and linted for, and were not run.
+`hermetic exec`. On Linux (arm64) the test suite passes, and a manifest locks, installs
+and runs its tools sealed. Windows is built and linted for, and was not run.
 
 ```
 hermetic lock                      resolve the manifest into the lock, verifying
