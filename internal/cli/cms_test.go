@@ -149,3 +149,66 @@ func TestLockVerifiesACMSSignature(t *testing.T) {
 		}
 	}
 }
+
+func TestLockHoldsACMSSignatureToTheTimeAnAuthorityDatedIt(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	publisher := cmsChain(t, "Greet")
+
+	authority, err := cmstest.NewChain(cmstest.Options{Timestamping: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dated := func(signature []byte) ([]byte, error) {
+		return authority.Stamp(signature, cmstest.StampOptions{At: time.Now().Add(-time.Minute)})
+	}
+
+	rigged.publisher.Set(rigged.asset+".sig", cmsSign(t, publisher, greet, cmstest.SignOptions{Stamp: dated}))
+	rigged.publisher.Set("/greet/v1.0.0/undated.sig", cmsSign(t, publisher, greet, cmstest.SignOptions{}))
+
+	entry := func(signature string, pinned *cmstest.Chain) string {
+		return "signature = \"" + signature + "\"\norganization = \"Greet\"\ncommon-name = \"Greet Release\"\n" +
+			"fingerprint = \"" + cms.Fingerprint(publisher.Root) + "\"\n" +
+			"timestamp = { fingerprint = \"" + cms.Fingerprint(pinned.Root) + "\" }\n"
+	}
+
+	// Two years on, the publisher's certificate has expired: what it signed
+	// while it was valid still locks.
+	rigged.now = func() time.Time { return time.Now().AddDate(2, 0, 0) }
+
+	rigged.authentic(manifest.EvidenceCMS, entry("{url}.sig", authority))
+	rigged.must("lock")
+
+	want := "cms by the certificate of Greet Release (Greet), under the root " + cms.Fingerprint(publisher.Root) +
+		", dated by an authority under the root " + cms.Fingerprint(authority.Root)
+	if shown := rigged.must("show", "greet"); !strings.Contains(shown, want) {
+		t.Errorf("show does not name the authority:\n%s", shown)
+	}
+
+	for name, refused := range map[string]struct{ lines, says string }{
+		"a signature nobody dated": {
+			entry(rigged.publisher.URL+"/greet/{version}/undated.sig", authority), "the signature carries none",
+		},
+		"an authority that is not the one pinned": {
+			entry("{url}.sig", publisher), "no timestamp of the signature holds",
+		},
+	} {
+		rigged.authentic(manifest.EvidenceCMS, refused.lines)
+
+		locked := rigged.hermetic(rigged.environ(), "lock")
+		if locked.status != cli.ExitUnverified || !strings.Contains(locked.stderr, refused.says) {
+			t.Errorf("%s: %+v; want exit %d, saying %q", name, locked, cli.ExitUnverified, refused.says)
+		}
+	}
+
+	rigged.authentic(manifest.EvidenceCMS, strings.Replace(
+		entry("{url}.sig", authority), cms.Fingerprint(authority.Root), "abcd", 1,
+	))
+
+	if invalid := rigged.hermetic(rigged.environ(), "lock"); invalid.status != cli.ExitFailure ||
+		!strings.Contains(invalid.stderr, "timestamp.fingerprint") {
+		t.Errorf("a fingerprint that is not a SHA-256: %+v", invalid)
+	}
+}

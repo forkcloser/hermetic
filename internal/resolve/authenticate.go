@@ -96,9 +96,10 @@ func (r Resolver) keyed(
 	}
 
 	if signed := entry.Authenticity.CMS; signed != nil {
-		signature, root := entry.CMSSigned(target)
+		signature, root, timestampRoot := entry.CMSSigned(target)
 
-		if err := r.cmsSigned(ctx, *signed, signature, root, blob, exchange); err != nil {
+		err := r.cmsSigned(ctx, *signed, cmsServed{signature, root, timestampRoot}, blob, exchange)
+		if err != nil {
 			return fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceCMS, err)
 		}
 	}
