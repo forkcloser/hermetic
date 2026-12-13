@@ -411,8 +411,15 @@ an approved name excepted (R7).
   signer's subject, organization and common name, matched exactly and not by a
   pattern: under a public code-signing root, the chain says only that the
   authority checked the subject. The certificate is held to the time of the
-  lock; a countersigned timestamp is not read, so a file whose signer's
-  certificate has expired no longer locks.
+  lock, unless the entry pins a timestamp authority by its root the same way:
+  the signature must then carry an RFC 3161 token of that authority, over the
+  signature's own bytes, and the signer's chain is verified at the time the
+  token states. The token's signer is a certificate for timestamping and
+  nothing else, named in the token's signed attributes by its digest (RFC
+  5816, or RFC 2634's SHA-1 form, which authorities still write and which is
+  compared, never trusted). A token dated after the clock is refused. Without
+  the pin a file whose signer's certificate has expired no longer locks, and
+  `verify` fails it.
 - **D21. Trust roots are embedded, refreshed and snapshotted.** The sigstore
   public-good root and GitHub's ship in the binary and are refreshed over TUF only
   by commands that write the lock or verify from sources, under one lock in the

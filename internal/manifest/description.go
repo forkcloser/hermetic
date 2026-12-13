@@ -205,6 +205,10 @@ func (t Tool) written() []string {
 
 	if signed := t.Authenticity.CMS; signed != nil {
 		written = append(written, signed.Signature, signed.Root)
+
+		if signed.Timestamp != nil {
+			written = append(written, signed.Timestamp.Root)
+		}
 	}
 
 	return written

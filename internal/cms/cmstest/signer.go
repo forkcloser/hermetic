@@ -1,15 +1,18 @@
 // Package cmstest makes the material the cms tests need: a chain of fresh
 // certificates (a root, an intermediate, a code-signing leaf) and detached
 // CMS signatures made with the leaf, in the shapes vendors publish (signed
-// attributes, or a signature over the content alone).
+// attributes, or a signature over the content alone); and a timestamp
+// authority, which dates such a signature as RFC 3161 has it.
 package cmstest
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha1" // #nosec G505 -- RFC 2634's form names a certificate by its SHA-1.
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -45,6 +48,9 @@ type Options struct {
 	Subject pkix.Name
 	// NotAfter is the leaf's expiry; a year from now when zero.
 	NotAfter time.Time
+	// Timestamping makes the leaf an authority's: for timestamping, and not
+	// for code signing.
+	Timestamping bool
 }
 
 // NewChain makes a fresh chain.
@@ -88,6 +94,11 @@ func NewChain(opts Options) (*Chain, error) {
 		return nil, err
 	}
 
+	usage := x509.ExtKeyUsageCodeSigning
+	if opts.Timestamping {
+		usage = x509.ExtKeyUsageTimeStamping
+	}
+
 	intermediateTemplate := &x509.Certificate{
 		SerialNumber:          big.NewInt(2),
 		Subject:               pkix.Name{CommonName: "Test Intermediate", Organization: []string{testOrganization}},
@@ -96,7 +107,7 @@ func NewChain(opts Options) (*Chain, error) {
 		IsCA:                  true,
 		BasicConstraintsValid: true,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning},
+		ExtKeyUsage:           []x509.ExtKeyUsage{usage},
 	}
 
 	intermediate, err := issue(intermediateTemplate, root, intermediateKey.Public(), rootKey)
@@ -125,6 +136,10 @@ func NewChain(opts Options) (*Chain, error) {
 
 	if !opts.NoCodeSigning {
 		leafTemplate.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning}
+	}
+
+	if opts.Timestamping {
+		leafTemplate.ExtKeyUsage = []x509.ExtKeyUsage{usage}
 	}
 
 	leaf, err := issue(leafTemplate, intermediate, leafKey.Public(), intermediateKey)
@@ -170,6 +185,24 @@ type SignOptions struct {
 	// BySubjectKeyID identifies the signer by subject key identifier
 	// (SignerInfo version 3) rather than by issuer and serial.
 	BySubjectKeyID bool
+	// Stamp, when set, is given the signature made and returns a timestamp
+	// token of it, which the signature then carries: [Chain.Stamp], of an
+	// authority's chain.
+	Stamp func(signature []byte) ([]byte, error)
+}
+
+// StampOptions shape a timestamp.
+type StampOptions struct {
+	// At is the time stated.
+	At time.Time
+	// OfAnother states the time of another signature than the one given.
+	OfAnother bool
+	// SHA1 names the authority's certificate by its SHA-1, as RFC 2634 has it,
+	// rather than by its SHA-256.
+	SHA1 bool
+	// AnotherCertificate names another certificate than the authority's;
+	// NoCertificate names none.
+	AnotherCertificate, NoCertificate bool
 }
 
 // The identifiers the signer writes.
@@ -183,7 +216,34 @@ var (
 	oidSHA256            = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 1}
 	oidRSAEncryption     = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 1}
 	oidECDSAWithSHA256   = asn1.ObjectIdentifier{1, 2, 840, 10045, 4, 3, 2}
+	oidTSTInfo           = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 1, 4}
+	oidAttrTimestamp     = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 2, 14}
+	oidAttrSigningCert   = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 2, 12}
+	oidAttrSigningCertV2 = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 2, 47}
+	oidTestPolicy        = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 99999, 1}
 )
+
+// What a timestamp states, and how it names its signer's certificate.
+type imprint struct {
+	HashAlgorithm pkix.AlgorithmIdentifier
+	HashedMessage []byte
+}
+
+type statement struct {
+	Version        int
+	Policy         asn1.ObjectIdentifier
+	MessageImprint imprint
+	SerialNumber   *big.Int
+	GenTime        time.Time `asn1:"generalized"`
+}
+
+type certID struct {
+	CertHash []byte
+}
+
+type signingCertificate struct {
+	Certs []certID
+}
 
 type attribute struct {
 	Type   asn1.ObjectIdentifier
@@ -202,10 +262,12 @@ type signerInfo struct {
 	SignedAttrs        asn1.RawValue `asn1:"optional,tag:0"`
 	SignatureAlgorithm pkix.AlgorithmIdentifier
 	Signature          []byte
+	UnsignedAttrs      asn1.RawValue `asn1:"optional,tag:1"`
 }
 
 type encapsulatedContentInfo struct {
 	ContentType asn1.ObjectIdentifier
+	Content     []byte `asn1:"explicit,optional,omitempty,tag:0"`
 }
 
 type signedData struct {
@@ -225,6 +287,64 @@ type contentInfo struct {
 // the leaf: ECDSA as ecdsa-with-SHA256, RSA as rsaEncryption beside a
 // sha256 digest algorithm, the pair openssl cms writes.
 func (c *Chain) Sign(content []byte, opts SignOptions) ([]byte, error) {
+	return c.signedData(oidData, content, nil, nil, opts)
+}
+
+// Stamp makes a timestamp token of a signature, with the leaf: a SignedData
+// that carries what it states, the signature's digest and a time, and names
+// the leaf among its signed attributes.
+func (c *Chain) Stamp(signature []byte, opts StampOptions) ([]byte, error) {
+	if opts.OfAnother {
+		signature = append(bytes.Clone(signature), '!')
+	}
+
+	covered := sha256.Sum256(signature)
+
+	stated, err := asn1.Marshal(statement{
+		Version: 1, Policy: oidTestPolicy, SerialNumber: big.NewInt(1), GenTime: opts.At.UTC().Truncate(time.Second),
+		MessageImprint: imprint{
+			HashAlgorithm: pkix.AlgorithmIdentifier{Algorithm: oidSHA256, Parameters: asn1.NullRawValue},
+			HashedMessage: covered[:],
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("TSTInfo: %w", err)
+	}
+
+	named := c.Leaf.Raw
+	if opts.AnotherCertificate {
+		named = c.Intermediate.Raw
+	}
+
+	var extra []attribute
+
+	switch sum := sha256.Sum256(named); {
+	case opts.NoCertificate:
+	case opts.SHA1:
+		// #nosec G401 -- RFC 2634's form names a certificate by its SHA-1.
+		old := sha1.Sum(named)
+		extra = []attribute{{
+			Type:   oidAttrSigningCert,
+			Values: []asn1.RawValue{mustMarshal(signingCertificate{Certs: []certID{{CertHash: old[:]}}})},
+		}}
+	default:
+		extra = []attribute{{
+			Type:   oidAttrSigningCertV2,
+			Values: []asn1.RawValue{mustMarshal(signingCertificate{Certs: []certID{{CertHash: sum[:]}}})},
+		}}
+	}
+
+	return c.signedData(oidTSTInfo, stated, stated, extra, SignOptions{})
+}
+
+// signedData makes a SignedData over content of a type, which it carries when
+// carried is set, with attributes signed beside the two CMS requires.
+func (c *Chain) signedData(
+	contentType asn1.ObjectIdentifier,
+	content, carried []byte,
+	extra []attribute,
+	opts SignOptions,
+) ([]byte, error) {
 	digest := sha256.Sum256(content)
 	if opts.WrongDigest {
 		digest = sha256.Sum256(append(content, '!'))
@@ -235,21 +355,16 @@ func (c *Chain) Sign(content []byte, opts SignOptions) ([]byte, error) {
 	var attrs asn1.RawValue
 
 	if !opts.NoAttributes {
-		set, err := asn1.MarshalWithParams([]attribute{
-			{Type: oidAttrContentType, Values: []asn1.RawValue{mustMarshal(oidData)}},
+		set, err := asn1.MarshalWithParams(append([]attribute{
+			{Type: oidAttrContentType, Values: []asn1.RawValue{mustMarshal(contentType)}},
 			{Type: oidAttrMessageDigest, Values: []asn1.RawValue{mustMarshal(digest[:])}},
-		}, "set")
+		}, extra...), "set")
 		if err != nil {
 			return nil, fmt.Errorf("attributes: %w", err)
 		}
 
 		toSign = set
-		attrs = asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, IsCompound: true, Bytes: set[2:]}
-
-		if set[1]&0x80 != 0 {
-			// A long-form length: the header is longer than two bytes.
-			attrs.Bytes = set[2+int(set[1]&longFormLengthMask):]
-		}
+		attrs = implicit(0, set)
 	}
 
 	hashed := sha256.Sum256(toSign)
@@ -280,6 +395,12 @@ func (c *Chain) Sign(content []byte, opts SignOptions) ([]byte, error) {
 		info.SID = asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, Bytes: c.Leaf.SubjectKeyId}
 	}
 
+	if opts.Stamp != nil {
+		if info.UnsignedAttrs, err = stamped(opts.Stamp, signature); err != nil {
+			return nil, err
+		}
+	}
+
 	var certs []byte
 
 	certs = append(certs, c.Leaf.Raw...)
@@ -295,7 +416,7 @@ func (c *Chain) Sign(content []byte, opts SignOptions) ([]byte, error) {
 	signed := signedData{
 		Version:          info.Version,
 		DigestAlgorithms: []pkix.AlgorithmIdentifier{{Algorithm: oidSHA256, Parameters: asn1.NullRawValue}},
-		EncapContentInfo: encapsulatedContentInfo{ContentType: oidData},
+		EncapContentInfo: encapsulatedContentInfo{ContentType: contentType, Content: carried},
 		Certificates:     asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, IsCompound: true, Bytes: certs},
 		SignerInfos:      []signerInfo{info},
 	}
@@ -316,6 +437,36 @@ func (c *Chain) Sign(content []byte, opts SignOptions) ([]byte, error) {
 	}
 
 	return out, nil
+}
+
+// stamped is the unsigned attributes of a signature that carries a timestamp
+// token of itself.
+func stamped(stamp func([]byte) ([]byte, error), signature []byte) (asn1.RawValue, error) {
+	token, err := stamp(signature)
+	if err != nil {
+		return asn1.RawValue{}, err
+	}
+
+	set, err := asn1.MarshalWithParams([]attribute{
+		{Type: oidAttrTimestamp, Values: []asn1.RawValue{{FullBytes: token}}},
+	}, "set")
+	if err != nil {
+		return asn1.RawValue{}, fmt.Errorf("unsigned attributes: %w", err)
+	}
+
+	return implicit(1, set), nil
+}
+
+// implicit is a SET's elements under a context tag: [n] IMPLICIT SET OF.
+func implicit(tag int, set []byte) asn1.RawValue {
+	elements := set[2:]
+
+	if set[1]&0x80 != 0 {
+		// A long-form length: the header is longer than two bytes.
+		elements = set[2+int(set[1]&longFormLengthMask):]
+	}
+
+	return asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: tag, IsCompound: true, Bytes: elements}
 }
 
 func mustMarshal(v any) asn1.RawValue {
