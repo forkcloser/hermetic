@@ -39,8 +39,8 @@ import (
 	"time"
 )
 
-// Content writes the bytes a signature is over into a digest. It may be called
-// more than once, and must write the same bytes each time.
+// Content writes the bytes a signature is over into a digest. It is called once
+// for each digest the signers name, and must write the same bytes each time.
 type Content func(into io.Writer) error
 
 // Bytes is content held in memory.
@@ -52,14 +52,64 @@ func Bytes(data []byte) Content {
 	}
 }
 
-// digestOf is the content's digest under a hash.
-func digestOf(content Content, hash crypto.Hash) ([]byte, error) {
-	digest := hash.New()
-	if err := content(digest); err != nil {
-		return nil, fmt.Errorf("reading what is signed: %w", err)
+// What a signature may hold. Whoever serves it writes it, and each signer, each
+// certificate and each bit of a key is work for whoever checks it.
+const (
+	maxSigners      = 8
+	maxCertificates = 64
+	maxRSABits      = 8192
+)
+
+// digested is the content with its digests, each computed once: a signature
+// names a digest for each signer, and the content is not read again for any.
+type digested struct {
+	content Content
+	sums    map[crypto.Hash][]byte
+	// failed is why the content could not be read; it is not read again.
+	failed error
+}
+
+// by is the content's digest under a hash.
+func (d *digested) by(hash crypto.Hash) ([]byte, error) {
+	if d.failed != nil {
+		return nil, d.failed
 	}
 
-	return digest.Sum(nil), nil
+	if sum, held := d.sums[hash]; held {
+		return sum, nil
+	}
+
+	digest := hash.New()
+	if err := d.content(digest); err != nil {
+		d.failed = fmt.Errorf("reading what is signed: %w", err)
+
+		return nil, d.failed
+	}
+
+	if d.sums == nil {
+		d.sums = map[crypto.Hash][]byte{}
+	}
+
+	d.sums[hash] = digest.Sum(nil)
+
+	return d.sums[hash], nil
+}
+
+// checkKeys refuses certificates in a number, or with an RSA key of a length,
+// that nobody issues and that somebody pays to check.
+func checkKeys(certs []*x509.Certificate) error {
+	if len(certs) > maxCertificates {
+		return fmt.Errorf("%w: %d certificates, and %d are read at most", ErrShape, len(certs), maxCertificates)
+	}
+
+	for _, cert := range certs {
+		if key, isRSA := cert.PublicKey.(*rsa.PublicKey); isRSA && key.N.BitLen() > maxRSABits {
+			return fmt.Errorf("%w: a certificate with an RSA key of %d bits, and %d are read at most",
+				ErrShape, key.N.BitLen(), maxRSABits)
+		}
+	}
+
+	return nil
 }
 
 // Verified is what a signature vouched for.
@@ -215,8 +265,14 @@ func verifyAt(
 		return Verified{}, err
 	}
 
+	read := &digested{content: content}
+
+	if err = checkKeys(roots); err != nil {
+		return Verified{}, err
+	}
+
 	if carried := signed.EncapContentInfo.Content; len(carried) != 0 {
-		given, err := digestOf(content, crypto.SHA256)
+		given, err := read.by(crypto.SHA256)
 		if err != nil {
 			return Verified{}, err
 		}
@@ -231,7 +287,7 @@ func verifyAt(
 	var failures []error
 
 	for _, info := range signed.SignerInfos {
-		verified, err := verifySigner(info, content, anchored{certs: certs, roots: roots, pin: pin}, dated, now)
+		verified, err := verifySigner(info, read, anchored{certs: certs, roots: roots, pin: pin}, dated, now)
 		if err == nil {
 			return verified, nil
 		}
@@ -291,12 +347,21 @@ func parse(signature []byte, contentType asn1.ObjectIdentifier) (signedData, []*
 		)
 	}
 
+	if len(signed.SignerInfos) > maxSigners {
+		return signedData{}, nil, fmt.Errorf("%w: %d signers, and %d are read at most",
+			ErrShape, len(signed.SignerInfos), maxSigners)
+	}
+
 	var certs []*x509.Certificate
 
 	if len(signed.Certificates.Bytes) != 0 {
 		certs, err = x509.ParseCertificates(signed.Certificates.Bytes)
 		if err != nil {
 			return signedData{}, nil, fmt.Errorf("%w: certificates: %w", ErrShape, err)
+		}
+
+		if err = checkKeys(certs); err != nil {
+			return signedData{}, nil, err
 		}
 	}
 
@@ -328,7 +393,7 @@ type anchored struct {
 // dated the signature.
 func verifySigner(
 	info signerInfo,
-	content Content,
+	content *digested,
 	trust anchored,
 	dated *dating,
 	now time.Time,
@@ -369,7 +434,7 @@ func verifySigner(
 // signed, when there are any. It says nothing of whose the certificate is.
 func signedBy(
 	info signerInfo,
-	content Content,
+	content *digested,
 	certs []*x509.Certificate,
 	contentType asn1.ObjectIdentifier,
 ) (*x509.Certificate, []attribute, error) {
@@ -383,7 +448,7 @@ func signedBy(
 		return nil, nil, err
 	}
 
-	digest, err := digestOf(content, hash)
+	digest, err := content.by(hash)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -25,6 +25,7 @@ import (
 // The sizes and names the chain is made with.
 const (
 	rsaKeyBits         = 2048
+	rsaExponent        = 65537
 	testOrganization   = "Test"
 	longFormLengthMask = 0x7f
 )
@@ -189,6 +190,31 @@ type SignOptions struct {
 	// token of it, which the signature then carries: [Chain.Stamp], of an
 	// authority's chain.
 	Stamp func(signature []byte) ([]byte, error)
+	// Signers is how many times the signer is written; once when zero.
+	Signers int
+	// Carry is certificates carried beside the chain's.
+	Carry []*x509.Certificate
+}
+
+// LongRSA is a certificate for an RSA key of a length, which nobody holds: its
+// modulus is made up, and no signature by it verifies.
+func LongRSA(bits int) (*x509.Certificate, error) {
+	issuer, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("issuer key: %w", err)
+	}
+
+	modulus := new(big.Int).Lsh(big.NewInt(1), uint(bits-1)) // #nosec G115 -- a test's length.
+	modulus.SetBit(modulus, 0, 1)
+
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(9),
+		Subject:      pkix.Name{CommonName: "Test Long Key", Organization: []string{testOrganization}},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+	}
+
+	return issue(template, template, &rsa.PublicKey{N: modulus, E: rsaExponent}, issuer)
 }
 
 // StampOptions shape a timestamp.
@@ -401,16 +427,11 @@ func (c *Chain) signedData(
 		}
 	}
 
-	var certs []byte
+	certs := c.carried(opts)
 
-	certs = append(certs, c.Leaf.Raw...)
-
-	if !opts.OmitIntermediate {
-		certs = append(certs, c.Intermediate.Raw...)
-	}
-
-	if !opts.OmitRoot {
-		certs = append(certs, c.Root.Raw...)
+	infos := []signerInfo{info}
+	for len(infos) < opts.Signers {
+		infos = append(infos, info)
 	}
 
 	signed := signedData{
@@ -418,7 +439,7 @@ func (c *Chain) signedData(
 		DigestAlgorithms: []pkix.AlgorithmIdentifier{{Algorithm: oidSHA256, Parameters: asn1.NullRawValue}},
 		EncapContentInfo: encapsulatedContentInfo{ContentType: contentType, Content: carried},
 		Certificates:     asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, IsCompound: true, Bytes: certs},
-		SignerInfos:      []signerInfo{info},
+		SignerInfos:      infos,
 	}
 
 	body, err := asn1.Marshal(signed)
@@ -437,6 +458,25 @@ func (c *Chain) signedData(
 	}
 
 	return out, nil
+}
+
+// carried is the certificates a signature carries, one after the other.
+func (c *Chain) carried(opts SignOptions) []byte {
+	certs := bytes.Clone(c.Leaf.Raw)
+
+	if !opts.OmitIntermediate {
+		certs = append(certs, c.Intermediate.Raw...)
+	}
+
+	if !opts.OmitRoot {
+		certs = append(certs, c.Root.Raw...)
+	}
+
+	for _, more := range opts.Carry {
+		certs = append(certs, more.Raw...)
+	}
+
+	return certs
 }
 
 // stamped is the unsigned attributes of a signature that carries a timestamp
