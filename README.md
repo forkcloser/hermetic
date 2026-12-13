@@ -127,6 +127,13 @@ What is there, and holds:
   subject is who signed. `root` is where the root certificate is, when the
   signature does not carry it, and is transport as a key block is. The system's
   certificate store is never read.
+- **GitHub's own word for a release is evidence**, where the publisher signs
+  nothing and holds its releases immutable: `authenticity.release = {
+  repository = "uutils/coreutils", id = 11847500, owner-id = 5148717 }`. GitHub
+  states, under its own authority and not the public sigstore's, which files a
+  release holds; hermetic requires that statement to list the file, for that
+  repository by GitHub's numbers, at the entry's tag. It says where the file
+  was published, and nothing of how it was built. `add` finds it.
 - **An identity is a source and a signer**, each matched against its own field of
   the certificate: the repository by name and by GitHub's numbers for it and its
   owner, the ref it was built from, the signing workflow, hosted runners. The
@@ -162,8 +169,9 @@ What is there, and holds:
   as the last file replaced in it.
 - **`add` writes an entry from a release**: the latest version past the cooldown
   or the one named, the file of each platform recognised by its name, what each
-  provides read from what it unpacks to, and the evidence found, an attestation
-  GitHub holds or a sigstore bundle among the files. Whom the evidence is from is
+  provides read from what it unpacks to, and the evidence found: an attestation
+  GitHub holds, GitHub's word for an immutable release, or a sigstore bundle
+  among the files. Whom the evidence is from is
   the repository named, with GitHub's numbers for it, which `add` shows: a
   signature that holds from another repository or ref is refused, and a signing
   workflow outside the repository is trusted only when named (`--signer`), as is
@@ -235,10 +243,11 @@ What is there, and holds:
 
 What is not there:
 
-- Evidence: no release attestation, no sigstore signature that is not a bundle. A minisign signature of the file itself (minisign before 0.10) is
+- Evidence: no sigstore signature that is not a bundle. A minisign signature of the file itself (minisign before 0.10) is
   refused: only one over the file's digest is read. `add` finds no minisign
-  signature: the key is not the release's to give. Only sigstore's public trust root: GitHub's own, which
-  signs for private repositories, is not there. Bundles are not kept, so nothing is verified
+  signature: the key is not the release's to give. GitHub's own trust root is read for what GitHub
+  states of a release, and not for the attestations of a private repository's
+  workflows, which it also signs. Bundles are not kept, so nothing is verified
   again offline: `verify` always reads the sources (`--refetch`, in the
   requirements' words), has no `--offline`, and no `--changed <base>`.
 - The refresh of the trust root over TUF has no test of its own; it was run

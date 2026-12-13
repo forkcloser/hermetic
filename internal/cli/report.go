@@ -153,8 +153,18 @@ func summarise(name string, entry manifest.Tool, locked lockfile.Tool, platforms
 		})
 	}
 
+	if from := entry.Authenticity.Release; from != nil {
+		said.Trusts = append(said.Trusts, trusted{
+			Evidence: manifest.EvidenceRelease, Signer: gitHubItself,
+			Repository: from.Repository, RepositoryID: from.ID, OwnerID: from.OwnerID, Tag: entry.Release(),
+		})
+	}
+
 	return said
 }
+
+// gitHubItself is who signs what GitHub states of a release.
+const gitHubItself = "GitHub"
 
 // trusted is whom one kind of evidence must be from.
 type trusted struct {
@@ -169,7 +179,10 @@ type trusted struct {
 	RepositoryID int64  `json:"repositoryId,omitempty"`
 	OwnerID      int64  `json:"ownerId,omitempty"`
 	Ref          string `json:"ref,omitempty"`
-	Runners      string `json:"runners,omitempty"`
+	// Tag is the release GitHub must state the file is of, when Signer is
+	// GitHub itself.
+	Tag     string `json:"tag,omitempty"`
+	Runners string `json:"runners,omitempty"`
 	// Key is the public key a signature must be by, for evidence that is a
 	// key's and no workflow's or account's.
 	Key string `json:"key,omitempty"`
@@ -199,6 +212,11 @@ func (t trusted) line() string {
 	if t.Root != "" {
 		return fmt.Sprintf("%s by the certificate of %s (%s), under the root %s",
 			t.Evidence, t.Signer, t.Organization, t.Root)
+	}
+
+	if t.Tag != "" {
+		return fmt.Sprintf("%s %s of %s (id %d, owner %d), stated by %s",
+			t.Evidence, t.Tag, t.Repository, t.RepositoryID, t.OwnerID, t.Signer)
 	}
 
 	if t.Issuer != "" {

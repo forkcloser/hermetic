@@ -371,6 +371,18 @@ an approved name excepted (R7).
   verifier and what `gh attestation verify` uses. Identity policies are built from
   the manifest's source and signer, each matched against its own certificate field.
   It is imported by `verify` alone.
+- **D17b. GitHub's word for a release is verified under GitHub's own root.**
+  For a release it holds immutable, GitHub signs a statement that lists every
+  file with its digest, names the repository by its numbers and the tag, and
+  keeps it with the attestations of each file. It is a bundle, of GitHub's own
+  sigstore: a certificate of GitHub's authority for the one name
+  `https://dotcom.releases.github.com`, dated by GitHub's timestamp authority,
+  and in no public log. `authenticity.release` names the repository and its
+  numbers; the tag is the entry's. The statement is found by the file's digest,
+  so no tag is resolved first. It says where the file was published, as a key's
+  signature does, and nothing of how it was built. GitHub's trust root is
+  refreshed over TUF from the root of trust `gh` ships, the third version of
+  it, identical to `https://tuf-repo.github.com/3.root.json`.
 - **D18. SLSA provenance is verified when it is a bundle.** Older generator output,
   a DSSE envelope without a bundle, needs a transparency-log lookup; it is added
   when a package needs it, without `slsa-verifier`.

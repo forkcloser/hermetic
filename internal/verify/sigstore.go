@@ -39,9 +39,20 @@ type Verifier struct {
 	// Trust is where the trust root comes from.
 	Trust Trust
 
+	public, gitHub loaded
+}
+
+// loaded is a trust root, had once for all the evidence a Verifier verifies.
+type loaded struct {
 	once     sync.Once
 	material root.TrustedMaterial
 	failed   error
+}
+
+func (l *loaded) get(load func() (root.TrustedMaterial, error)) (root.TrustedMaterial, error) {
+	l.once.Do(func() { l.material, l.failed = load() })
+
+	return l.material, l.failed
 }
 
 // Holder is what the certificate of a signature that holds says of who signed.
@@ -130,15 +141,14 @@ func (v *Verifier) Signed(ctx context.Context, content []byte, file digest.Diges
 // held verifies everything of a bundle but whose it is, and returns what its
 // certificate says.
 func (v *Verifier) held(ctx context.Context, content []byte, file digest.Digest) (certificate, Statement, error) {
-	v.once.Do(func() { v.material, v.failed = v.Trust.material(ctx) })
-
-	if v.failed != nil {
-		return certificate{}, Statement{}, v.failed
+	material, err := v.public.get(func() (root.TrustedMaterial, error) { return v.Trust.public(ctx) })
+	if err != nil {
+		return certificate{}, Statement{}, err
 	}
 
 	var read bundle.Bundle
 
-	if err := read.UnmarshalJSON(content); err != nil {
+	if err = read.UnmarshalJSON(content); err != nil {
 		return certificate{}, Statement{}, fmt.Errorf("%w: not a sigstore bundle: %w", ErrEvidence, err)
 	}
 
@@ -148,7 +158,7 @@ func (v *Verifier) held(ctx context.Context, content []byte, file digest.Digest)
 	}
 
 	verifier, err := verify.NewVerifier(
-		v.material,
+		material,
 		verify.WithSignedCertificateTimestamps(1),
 		verify.WithTransparencyLog(1),
 		verify.WithObserverTimestamps(1),

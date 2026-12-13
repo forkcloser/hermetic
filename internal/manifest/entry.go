@@ -122,6 +122,11 @@ func (t Tool) render(name string) []byte {
 		pair(&text, "fingerprint", signed.Fingerprint)
 	}
 
+	if from := t.Authenticity.Release; from != nil {
+		fmt.Fprintf(&text, "\n[%s.authenticity.release]\n", table)
+		fmt.Fprintf(&text, "repository = %s\nid = %d\nowner-id = %d\n", quote(from.Repository), from.ID, from.OwnerID)
+	}
+
 	targets := slices.SortedFunc(maps.Keys(t.Platform), func(one, other platform.Platform) int {
 		return strings.Compare(one.String(), other.String())
 	})

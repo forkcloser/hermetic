@@ -144,6 +144,9 @@ type App struct {
 	// TrustRoot is the sigstore trust root evidence is verified against, as
 	// sigstore's trusted_root.json; the public one, kept fresh, when nil.
 	TrustRoot []byte
+	// GitHubTrustRoot is the trust root of GitHub's own sigstore, in the same
+	// form; GitHub's, kept fresh, when nil.
+	GitHubTrustRoot []byte
 }
 
 // Main runs the command line of this process, and returns the status to exit
@@ -382,7 +385,7 @@ func (a App) open(offline bool) (session, error) {
 // resolver is what writes a lock: the store, the network, and a verifier whose
 // trust root is kept in the root and refreshed unless offline.
 func (a App) resolver(opened session) resolve.Resolver {
-	trust := verify.Trust{Root: a.TrustRoot, Dir: opened.settings.Root.Trust()}
+	trust := verify.Trust{Root: a.TrustRoot, GitHub: a.GitHubTrustRoot, Dir: opened.settings.Root.Trust()}
 
 	if !opened.settings.Offline {
 		trust.Get = func(ctx context.Context, address string, limit int64) ([]byte, error) {
