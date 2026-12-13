@@ -191,7 +191,13 @@ func (a App) Run(ctx context.Context) int {
 	case err == nil:
 		return 0
 	case errors.Is(err, errUsage):
-		fmt.Fprint(a.Stderr, usage)
+		// A refusal that says what was wrong is worth more than the usage it
+		// would be lost in.
+		if said, explained := strings.CutPrefix(err.Error(), errUsage.Error()+": "); explained {
+			fmt.Fprintf(a.Stderr, "error: %s\n", said)
+		} else {
+			fmt.Fprint(a.Stderr, usage)
+		}
 
 		return ExitUsage
 	}
