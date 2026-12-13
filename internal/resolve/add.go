@@ -459,12 +459,18 @@ func (r Resolver) evidence(ctx context.Context, entry *manifest.Tool, offered of
 	case err != nil:
 		return nil, err
 	default:
-		who, err := r.attester(ctx, bundles, offered)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", manifest.EvidenceAttestation, err)
-		}
+		// GitHub keeps its own word for a release with what the repository's
+		// workflows attested: each is read as what it is.
+		workflows := r.stated(ctx, entry, bundles, offered, signers)
 
-		entry.Authenticity.Attestation, signers[manifest.EvidenceAttestation] = &who, who.Signer.Workflow
+		if len(workflows) > 0 {
+			who, err := r.attester(ctx, workflows, offered)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", manifest.EvidenceAttestation, err)
+			}
+
+			entry.Authenticity.Attestation, signers[manifest.EvidenceAttestation] = &who, who.Signer.Workflow
+		}
 	}
 
 	bundle, checksums, served := offered.served()
@@ -484,8 +490,9 @@ func (r Resolver) evidence(ctx context.Context, entry *manifest.Tool, offered of
 	switch {
 	case len(signers) == 0 && !optedOut:
 		return nil, fmt.Errorf(
-			"%w: %s %s offers no evidence hermetic verifies, neither an attestation GitHub holds nor a "+
-				"sigstore bundle among its files; to add the tool on its digest alone: --opt-out %s=\"<why>\"",
+			"%w: %s %s offers no evidence hermetic verifies, neither an attestation GitHub holds, nor "+
+				"GitHub's word for an immutable release, nor a sigstore bundle among its files; "+
+				"to add the tool on its digest alone: --opt-out %s=\"<why>\"",
 			ErrUndecided, offered.source.Name, offered.tag, manifest.OptOutAuthenticity,
 		)
 	case len(signers) > 0 && optedOut:
@@ -495,6 +502,41 @@ func (r Resolver) evidence(ctx context.Context, entry *manifest.Tool, offered of
 	}
 
 	return signers, nil
+}
+
+// gitHubItself is who signs what GitHub states of a release.
+const gitHubItself = "GitHub itself"
+
+// stated finds, among what GitHub holds for a file, its own word that the file
+// is of the release being added, and writes it in the entry. It returns the
+// rest: what a workflow may have attested. A statement of another release, one
+// that holds the same file, says nothing of this one and is left out of both.
+func (r Resolver) stated(
+	ctx context.Context,
+	entry *manifest.Tool,
+	bundles [][]byte,
+	offered offer,
+	signers map[string]string,
+) [][]byte {
+	var workflows [][]byte
+
+	for _, bundle := range bundles {
+		release, err := r.Verify.Released(ctx, bundle, offered.blob)
+		if err != nil {
+			workflows = append(workflows, bundle)
+
+			continue
+		}
+
+		if release.Of(offered.source.Name, offered.source.ID, offered.source.OwnerID, offered.tag) == nil {
+			entry.Authenticity.Release = &manifest.Released{
+				Repository: offered.source.Name, ID: offered.source.ID, OwnerID: offered.source.OwnerID,
+			}
+			signers[manifest.EvidenceRelease] = gitHubItself
+		}
+	}
+
+	return workflows
 }
 
 // served finds a sigstore bundle among a release's files: one beside each of
