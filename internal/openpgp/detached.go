@@ -7,8 +7,8 @@ import (
 )
 
 // Content writes the bytes a signature is over into a digest. It is called
-// once for each key a signature is tried against, and must write the same
-// bytes each time.
+// once for each digest the signatures name, four at most, and must write the
+// same bytes each time.
 type Content func(into io.Writer) error
 
 // Bytes is content held in memory.
@@ -35,6 +35,7 @@ func VerifyDetached(data Content, signature []byte, keys []Key) (Fingerprint, er
 	}
 
 	err = fmt.Errorf("%w: no signature packet", ErrPacket)
+	read := &digested{content: data}
 
 	for _, pkt := range packets {
 		if pkt.tag != tagSignature {
@@ -43,7 +44,7 @@ func VerifyDetached(data Content, signature []byte, keys []Key) (Fingerprint, er
 
 		var signer Fingerprint
 
-		signer, err = verifyBinary(pkt.body, keys, data)
+		signer, err = verifyBinary(pkt.body, keys, read)
 		if err == nil {
 			return signer, nil
 		}
@@ -92,7 +93,7 @@ func signaturePackets(signature []byte) ([]packet, error) {
 
 // verifyBinary checks one signature packet, which must sign a binary
 // document, against the keys that could have made it.
-func verifyBinary(body []byte, keys []Key, data Content) (Fingerprint, error) {
+func verifyBinary(body []byte, keys []Key, data *digested) (Fingerprint, error) {
 	sig, err := parseSignature(body)
 	if err != nil {
 		return "", err
