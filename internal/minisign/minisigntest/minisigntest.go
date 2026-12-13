@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/forkcloser/hermetic/internal/minisign"
+	"golang.org/x/crypto/blake2b"
 )
 
 // Signer is a publisher's key pair.
@@ -39,10 +39,8 @@ func (s Signer) Key() string {
 func (s Signer) Sign(content []byte) []byte {
 	const comment = "signed in a test"
 
-	hashed := minisign.Hash()
-	hashed.Write(content)
-
-	over := ed25519.Sign(s.private, hashed.Sum(nil))
+	sum := blake2b.Sum512(content)
+	over := ed25519.Sign(s.private, sum[:])
 	global := ed25519.Sign(s.private, slices.Concat(over, []byte(comment)))
 
 	return []byte("untrusted comment: a test's signature\n" +
