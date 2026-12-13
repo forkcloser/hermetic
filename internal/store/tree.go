@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 )
@@ -392,4 +393,42 @@ func (s *Store) Executables(name digest.Digest) ([]string, error) {
 	}
 
 	return executables, nil
+}
+
+// Programs is [Store.Executables] for a tree made for the operating system
+// system, as Go names it: on Windows, where no archive marks what runs, the
+// files named as programs are.
+func (s *Store) Programs(name digest.Digest, system string) ([]string, error) {
+	if system != windows {
+		return s.Executables(name)
+	}
+
+	tree, held, err := s.Tree(name)
+	if err != nil {
+		return nil, err
+	}
+
+	if !held {
+		return nil, fmt.Errorf("the tree %s: %w", name, fs.ErrNotExist)
+	}
+
+	listing, err := os.ReadFile(filepath.Join(filepath.Dir(tree), listingName))
+	if err != nil {
+		return nil, fmt.Errorf("the tree %s: %w", name, err)
+	}
+
+	listed, err := parse(listing)
+	if err != nil {
+		return nil, err
+	}
+
+	var programs []string
+
+	for _, each := range listed {
+		if !each.link && strings.EqualFold(filepath.Ext(each.path), ".exe") {
+			programs = append(programs, each.path)
+		}
+	}
+
+	return programs, nil
 }
