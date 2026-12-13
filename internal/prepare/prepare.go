@@ -73,6 +73,10 @@ func (p Preparer) Tools(
 		return "", fmt.Errorf("%w: %s is not among the manifest's platforms", ErrPlatform, target)
 	}
 
+	if err := p.use(owner, lock, target); err != nil {
+		return "", err
+	}
+
 	links := map[string]string{}
 	owners := map[string]string{}
 

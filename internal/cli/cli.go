@@ -102,6 +102,10 @@ const usage = `usage:
   hermetic path [--offline] [--json] <tool>
                                    the directory a tool is unpacked in
   hermetic root [--json]           where hermetic keeps its files
+  hermetic store prune [--unused-for <period>] [--dry-run] [--json]
+                                   remove from the store what no project prepared
+                                   within the period (30d) runs from, and every
+                                   download
   hermetic version
 
 exit status, of hermetic's own failures (exec exits with its command's):
@@ -269,6 +273,8 @@ func (a App) dispatch(ctx context.Context) error {
 		return a.path(ctx, arguments)
 	case "root":
 		return a.root(arguments)
+	case "store":
+		return a.storeCommand(arguments)
 	default:
 		return errUsage
 	}

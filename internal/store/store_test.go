@@ -1206,3 +1206,76 @@ func TestExecutablesAreTheFilesMarkedSo(t *testing.T) {
 		t.Errorf("Executables of a tree the store does not hold: %v", err)
 	}
 }
+
+func TestPrune(t *testing.T) {
+	t.Parallel()
+
+	held := open(t)
+
+	archive := held.put(t, targz(t, tool()...))
+	kept := held.put(t, "kept")
+	loose := held.put(t, "nobody's")
+
+	tree, err := held.Unpack(archive, store.FormatTarGz, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	later := time.Now().Add(time.Hour)
+	keep := map[digest.Digest]bool{kept: true}
+
+	// What was committed since the moment given is spared: its writer may not
+	// have said yet what it is for.
+	if spared, failed := held.Prune(
+		keep,
+		time.Now().Add(-time.Hour),
+		false,
+	); failed != nil ||
+		spared != (store.Pruned{}) {
+		t.Errorf("Prune of entries just committed = %+v, %v; want nothing removed", spared, failed)
+	}
+
+	would, err := held.Prune(keep, later, true)
+	if err != nil || would.Trees != 1 || would.Blobs != 2 || would.Bytes == 0 {
+		t.Errorf("Prune, dry = %+v, %v; want a tree and two blobs", would, err)
+	}
+
+	if _, found, failed := held.Tree(tree); !found || failed != nil {
+		t.Errorf("a dry pruning removed the tree: %v, %v", found, failed)
+	}
+
+	removed, err := held.Prune(keep, later, false)
+	if err != nil || removed != would {
+		t.Errorf("Prune = %+v, %v; want %+v", removed, err, would)
+	}
+
+	if _, found, failed := held.Tree(tree); found || failed != nil {
+		t.Errorf("the tree after pruning: held %v, %v", found, failed)
+	}
+
+	for name, gone := range map[string]digest.Digest{"the archive": archive, "a blob nobody named": loose} {
+		if _, found, failed := held.Blob(gone); found || failed != nil {
+			t.Errorf("%s after pruning: held %v, %v", name, found, failed)
+		}
+	}
+
+	if _, found, failed := held.Blob(kept); !found || failed != nil {
+		t.Errorf("the blob kept: held %v, %v", found, failed)
+	}
+
+	if left := held.leftovers(t); len(left) != 0 {
+		t.Errorf("pruning left %v behind", left)
+	}
+
+	// What was removed is made again as if it had never been.
+	again, err := held.Unpack(held.put(t, targz(t, tool()...)), store.FormatTarGz, "")
+	if err != nil || again != tree {
+		t.Errorf("Unpack after pruning = %v, %v; want %v", again, err, tree)
+	}
+
+	// A store restored from elsewhere checks what it holds: a removed entry
+	// left no record that it was.
+	if _, found, failed := held.restored(t).Tree(tree); !found || failed != nil {
+		t.Errorf("the tree made again, seen by another root: held %v, %v", found, failed)
+	}
+}
