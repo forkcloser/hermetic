@@ -22,9 +22,9 @@ func path(of digest.Digest) string {
 func ask(t *testing.T, served *releasetest.Server, of digest.Digest) ([][]byte, error) {
 	t.Helper()
 
-	client := github.Client{Fetch: fetch.New(fetch.Options{Roots: served.Roots}), API: served.URL}
+	client := github.Client{Fetch: newFetch(t, fetch.Options{Roots: served.Roots}), API: served.URL}
 
-	return client.Attestations(t.Context(), repository, of, fetch.HybridOnly)
+	return client.Attestations(t.Context(), repository, of, fetch.Hybrid)
 }
 
 func TestAttestationsAreReadInlineOrFromWhereGitHubKeepsThem(t *testing.T) {
@@ -95,11 +95,23 @@ func TestAttestationsRefuses(t *testing.T) {
 	}
 
 	served := releasetest.Serve(t, nil)
-	client := github.Client{Fetch: fetch.New(fetch.Options{Roots: served.Roots}), API: served.URL}
+	client := github.Client{Fetch: newFetch(t, fetch.Options{Roots: served.Roots}), API: served.URL}
 
-	if _, err := client.Attestations(t.Context(), "acme/fmt/../../x", file, fetch.HybridOnly); !errors.Is(
+	if _, err := client.Attestations(t.Context(), "acme/fmt/../../x", file, fetch.Hybrid); !errors.Is(
 		err, github.ErrAnswer,
 	) {
 		t.Fatalf("got %v, want a repository refused", err)
 	}
+}
+
+// newFetch is a client, or the end of the test.
+func newFetch(t *testing.T, options fetch.Options) *fetch.Client {
+	t.Helper()
+
+	client, err := fetch.New(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return client
 }

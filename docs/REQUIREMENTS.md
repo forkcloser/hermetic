@@ -333,8 +333,10 @@ already implies, asked before any typed name resolves to the project.
   (`HERMETIC_GITHUB_TOKEN`), never the ambient `GITHUB_TOKEN` or `GH_TOKEN`.
 - **H4** A `HERMETIC_*` variable hermetic does not know is refused by name.
 - **H5** Transport is TLS 1.3 with post-quantum hybrid key exchange, required. A
-  source whose host offers less is a protection opt-out on that package
-  (`opt-out.tls-pq = "<why>"`), shown like any other. TLS 1.3 itself has no opt-out.
+  source whose host offers less is a protection opt-out on that package, shown
+  like any other: `opt-out.tls-classical = "<why>"` for TLS 1.3 with a key
+  exchange on the curve P-384 or P-521 alone, `opt-out.tls-legacy = "<why>"` for
+  whatever the host has, TLS 1.2 and the curves of 256 bits included.
 - **H6** `--offline` (or `HERMETIC_OFFLINE`) turns any network access into an error
   naming what was needed.
 - **H7** The host configuration, one file, never layered, holds the pass-list,

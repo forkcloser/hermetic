@@ -28,7 +28,7 @@ func (r Resolver) authenticate(
 	target platform.Platform,
 	file string,
 	blob digest.Digest,
-	exchange fetch.KeyExchange,
+	exchange fetch.Level,
 ) (bool, error) {
 	provenance := false
 
@@ -76,7 +76,7 @@ func (r Resolver) keyed(
 	target platform.Platform,
 	file string,
 	blob digest.Digest,
-	exchange fetch.KeyExchange,
+	exchange fetch.Level,
 ) error {
 	if signed := entry.Authenticity.Minisign; signed != nil {
 		signature, checksums := entry.Minisigned(target)
@@ -113,7 +113,7 @@ func (r Resolver) minisigned(
 	ctx context.Context,
 	publisher, signatureAddress, checksumsAddress, file string,
 	blob digest.Digest,
-	exchange fetch.KeyExchange,
+	exchange fetch.Level,
 ) error {
 	key, err := minisign.ParseKey(publisher)
 	if err != nil {
@@ -157,7 +157,7 @@ func (r Resolver) attested(
 	ctx context.Context,
 	who verify.Identity,
 	blob digest.Digest,
-	exchange fetch.KeyExchange,
+	exchange fetch.Level,
 ) (bool, error) {
 	bundles, err := r.GitHub.Attestations(ctx, who.Source.Repository, blob, exchange)
 	if err != nil {
@@ -195,7 +195,7 @@ func (r Resolver) signed(
 	who verify.Identity,
 	bundleAddress, checksumsAddress, file string,
 	blob digest.Digest,
-	exchange fetch.KeyExchange,
+	exchange fetch.Level,
 ) (verify.Statement, error) {
 	bundle, covered, err := r.covered(ctx, bundleAddress, checksumsAddress, file, blob, exchange)
 	if err != nil {
@@ -212,7 +212,7 @@ func (r Resolver) covered(
 	ctx context.Context,
 	bundleAddress, checksumsAddress, file string,
 	blob digest.Digest,
-	exchange fetch.KeyExchange,
+	exchange fetch.Level,
 ) ([]byte, digest.Digest, error) {
 	bundle, err := r.Fetch.Read(ctx, bundleAddress, exchange, maxEvidence)
 	if err != nil {

@@ -118,7 +118,7 @@ func (c Client) Source(address string) (string, bool) {
 
 // Release returns a repository's release of a tag. None published is
 // [ErrNoRelease].
-func (c Client) Release(ctx context.Context, repo, tag string, exchange fetch.KeyExchange) (Release, error) {
+func (c Client) Release(ctx context.Context, repo, tag string, exchange fetch.Level) (Release, error) {
 	if !Repository(repo) {
 		return Release{}, fmt.Errorf("%w: %q is not a repository of GitHub", ErrAnswer, repo)
 	}
@@ -154,7 +154,7 @@ func (c Client) Release(ctx context.Context, repo, tag string, exchange fetch.Ke
 
 // Releases returns a repository's published releases, the latest created first:
 // the hundred latest, and no more.
-func (c Client) Releases(ctx context.Context, repo string, exchange fetch.KeyExchange) ([]Release, error) {
+func (c Client) Releases(ctx context.Context, repo string, exchange fetch.Level) ([]Release, error) {
 	if !Repository(repo) {
 		return nil, fmt.Errorf("%w: %q is not a repository of GitHub", ErrAnswer, repo)
 	}
@@ -189,7 +189,7 @@ const tagPages = 30
 
 // Tags returns the names of a repository's tags, every one. GitHub says nothing
 // of when a tag was made: a tag's commit carries the date its author gave it.
-func (c Client) Tags(ctx context.Context, repo string, exchange fetch.KeyExchange) ([]string, error) {
+func (c Client) Tags(ctx context.Context, repo string, exchange fetch.Level) ([]string, error) {
 	if !Repository(repo) {
 		return nil, fmt.Errorf("%w: %q is not a repository of GitHub", ErrAnswer, repo)
 	}
@@ -231,7 +231,7 @@ func (c Client) Tags(ctx context.Context, repo string, exchange fetch.KeyExchang
 // Describe returns what GitHub knows a repository as: its name today and the
 // numbers that identify it. A name that was another repository's before answers
 // with that one's, under its new name.
-func (c Client) Describe(ctx context.Context, repo string, exchange fetch.KeyExchange) (Described, error) {
+func (c Client) Describe(ctx context.Context, repo string, exchange fetch.Level) (Described, error) {
 	if !Repository(repo) {
 		return Described{}, fmt.Errorf("%w: %q is not a repository of GitHub", ErrAnswer, repo)
 	}

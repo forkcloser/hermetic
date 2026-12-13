@@ -79,7 +79,7 @@ func (c Client) Attestations(
 	ctx context.Context,
 	repo string,
 	file digest.Digest,
-	exchange fetch.KeyExchange,
+	exchange fetch.Level,
 ) ([][]byte, error) {
 	if !Repository(repo) {
 		return nil, fmt.Errorf("%w: %q is not a repository of GitHub", ErrAnswer, repo)
@@ -132,7 +132,7 @@ func (c Client) bundle(
 	ctx context.Context,
 	inline json.RawMessage,
 	address string,
-	exchange fetch.KeyExchange,
+	exchange fetch.Level,
 ) ([]byte, error) {
 	if len(inline) > 0 && string(inline) != "null" {
 		return inline, nil

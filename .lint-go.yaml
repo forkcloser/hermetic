@@ -22,6 +22,8 @@ golangci:
               - github.com/forkcloser/go-toml
               # The fleet's digest type, file locks and atomic write.
               - github.com/mycophonic/primordium
+              # The fleet's HTTP transports, by level of TLS: internal/fetch alone.
+              - github.com/forkcloser/go-xhttp
               # The fleet's xz and zstd readers: the standard library has neither.
               - github.com/forkcloser/go-compress
               # The reference verifier of sigstore bundles, and the TUF client

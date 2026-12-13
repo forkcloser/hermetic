@@ -412,11 +412,18 @@ an approved name excepted (R7).
 - **D23. One door.** `fetch` is the only package that opens a connection: TLS 1.3
   with post-quantum hybrid key exchange required (H5), the forge credential per
   host, mirror rewrites and the added CA from the host configuration, and offline
-  mode as an error naming the URL. A request made for a package that carries
-  `opt-out.tls-pq` offers the classical exchanges as well, and no other request
-  does. The error for a host that refuses names the host and the opt-out. The rule
-  is per request, so `fetch` sets it on `net/http` itself: primordium's transporter
-  prefers the hybrid and falls back, for every connection alike.
+  mode as an error naming the URL. The transports are `forkcloser/go-xhttp`'s,
+  and the levels are its own: any hybrid by default; for a package that carries
+  `opt-out.tls-classical`, TLS 1.3 with the curve P-384 or P-521 alone as well;
+  for one that carries `opt-out.tls-legacy`, TLS as Go defaults it, 1.2 and the
+  curves of 256 bits included. No level stands between the last two: a host
+  with TLS 1.3 and nothing but X25519 or P-256 is a legacy host. A level is a
+  transport's, for every connection it makes, so `fetch` keeps one transport for
+  each and picks by the package a request is for; no request falls back. The
+  error for a host that refuses names the host and the opt-outs left to it.
+  go-xhttp also ends an exchange the server leaves silent for a minute, the
+  read of a body included, and sends a credential to its host alone, never
+  after a redirect from another.
 - Downloads resume by range with a strong validator, so a file republished mid-way
   is an error and never a splice.
 - The forge client is small and hermetic's own: releases, assets, tags, repository
@@ -541,9 +548,11 @@ opt-out. None of them changes a requirement (principle 12).
   X25519MLKEM768 was tried on 2026-11-23: `github.com` and `api.github.com` refuse
   it; `release-assets.githubusercontent.com`, `objects.githubusercontent.com`,
   `raw.githubusercontent.com`, `dl.google.com`, `static.rust-lang.org`,
-  `ziglang.org` and sigstore's hosts accept it. Until GitHub offers it, every
-  package whose source is a GitHub repository carries `opt-out.tls-pq`, and says so
-  in `list`.
+  `ziglang.org` and sigstore's hosts accept it. Tried again on 2026-12-13, one
+  exchange at a time under TLS 1.3: the two take X25519 and P-256 and nothing
+  else, no hybrid and no long curve, which is below go-xhttp's classical level.
+  Until GitHub offers better, every package whose source is a GitHub repository
+  carries `opt-out.tls-legacy`, and says so in `list`.
 - **A forge credential in every recipe's environment.** Passed only where the
   project asks (R17).
 

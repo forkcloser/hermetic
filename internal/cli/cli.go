@@ -366,17 +366,16 @@ func (a App) open(offline bool) (session, error) {
 
 	// The token goes to the API's host, and to no host an answer of the API
 	// names.
-	if parsed, err := url.Parse(api); err == nil && settings.GitHubToken != "" {
+	if parsed, parseErr := url.Parse(api); parseErr == nil && settings.GitHubToken != "" {
 		credentials[parsed.Host] = settings.GitHubToken
 	}
 
-	return session{
-		settings: settings,
-		project:  found,
-		store:    held,
-		fetch:    fetch.New(fetch.Options{Offline: settings.Offline, Roots: a.Roots, Credentials: credentials}),
-		github:   api,
-	}, nil
+	client, err := fetch.New(fetch.Options{Offline: settings.Offline, Roots: a.Roots, Credentials: credentials})
+	if err != nil {
+		return session{}, err
+	}
+
+	return session{settings: settings, project: found, store: held, fetch: client, github: api}, nil
 }
 
 // resolver is what writes a lock: the store, the network, and a verifier whose
@@ -386,7 +385,7 @@ func (a App) resolver(opened session) resolve.Resolver {
 
 	if !opened.settings.Offline {
 		trust.Get = func(ctx context.Context, address string, limit int64) ([]byte, error) {
-			return opened.fetch.Read(ctx, address, fetch.HybridOnly, limit)
+			return opened.fetch.Read(ctx, address, fetch.Hybrid, limit)
 		}
 	}
 
