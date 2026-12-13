@@ -173,7 +173,8 @@ What is there, and holds:
   its sections and leaves the rest.
 - **An artifact is a file the project uses and hermetic never runs**: a test
   corpus, a source archive, a model. `[artifacts.<name>]` names its `source`, an
-  https URL that may write `{version}` and `{tag}`, and whether to `extract` it;
+  https URL that may write `{version}`, `{major}` and `{tag}`, and whether to
+  `extract` it;
   it is the same file on every platform, held to the same evidence as a tool,
   locked by digest and installed with the tools. Nothing it holds is a name of
   the environment. `hermetic path <name>` prints where it is, the directory of
@@ -217,9 +218,10 @@ What is there, and holds:
   adds, then the operating system's own. A directory outside the project cannot be
   added.
 - A description says what a release's files are called without a template
-  language: `{version}`, `{tag}`, `{os}`, `{arch}`, `{ext}`, `{exe}`, the
-  publisher's names for systems and architectures, an extension by system, and a
-  table for the platform that differs.
+  language: `{version}`, `{major}` (the version's first number), `{tag}`, `{os}`,
+  `{arch}`, `{ext}`, `{exe}`, the publisher's names for systems and
+  architectures, an extension by system, and a table for the platform that
+  differs.
 - A manifest that says `requires.hermetic` is refused by an earlier hermetic, which
   names the release to install.
 - Every connection is TLS 1.3 with the post-quantum hybrid key exchange; a tool
