@@ -252,6 +252,17 @@ func (r Root) Checkout(repository, checkout string) string {
 	return index.Checkout(r.state, repository, checkout)
 }
 
+// Uses is the file recording when a working tree was last prepared, and what
+// of the store it runs from. Both names are digests of paths, taken as given: a
+// pattern finds every record.
+func (r Root) Uses(repository, checkout string) string {
+	if repository == "*" && checkout == "*" {
+		return filepath.Join(r.state, "projects", "*", "checkouts", "*", "uses")
+	}
+
+	return filepath.Join(r.Checkout(repository, checkout), "uses")
+}
+
 // Writing is the file a command locks while it writes the lock of the project
 // in a working tree. It is in the root and not beside the lock, so that nothing
 // of it is ever committed.

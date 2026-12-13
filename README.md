@@ -123,6 +123,12 @@ What is there, and holds:
   a released file, or a signature that no longer holds, fails it. It writes
   nothing. `--no-opt-outs` fails on any protection a package gives up, naming
   each with its reason.
+- **`hermetic store prune` removes what nothing runs from.** Each prepared
+  working tree records when, and which trees; a pruning spares those recorded
+  within the window (`--unused-for`, thirty days), and whatever was committed in
+  the last hour. Downloads go: a tree needs none. An entry leaves by one rename,
+  and what was removed is fetched again at its next use. `--dry-run` says what
+  would go.
 - **A version is taken once it has been published for the cooldown**, three days
   unless the manifest says (`cooldown = { default = "7d", "github:acme/*" = "0" }`,
   by origin: `github:<owner>/<repository>` or `https://<host>`), and never one
@@ -255,7 +261,11 @@ What is not there:
 - A `lock` that fails writes nothing, and fetches every file of the stale tools
   again the next time.
 - One `hermetic lock` writes at a time; one that waits does not say for whom.
-- Nothing is ever removed from the store but what a dead writer left: no pruning.
+- `store prune` counts a use when a project is prepared (`install`, `exec`, a
+  typed name's first call after a change), not each time a launcher replays: a
+  project typed daily and never changed is pruned after the window, and fetched
+  again at its next call. It spares no download on purpose, holds nothing a
+  running command uses, and leaves the directories of working trees it emptied.
 - On Windows, an entry restored from elsewhere is checked, then recorded as
   checked, without being flushed to disk first: a read-only file cannot be.
 - Windows: everything builds for it and a Windows platform locks; nothing here was
