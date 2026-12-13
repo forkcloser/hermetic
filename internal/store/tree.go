@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 
+	xos "github.com/forkcloser/go-xos"
+
 	"github.com/forkcloser/hermetic/internal/digest"
 )
 
@@ -96,7 +98,7 @@ func (s *Store) Unpack(blob digest.Digest, format Format, file string) (digest.D
 
 	defer done()
 
-	work, err := os.MkdirTemp(s.temporary(trees), "tree-")
+	work, err := xos.MkdirTemp(s.temporary(trees), "tree-")
 	if err != nil {
 		return digest.Digest{}, fmt.Errorf("unpack %s: %w", blob, err)
 	}
@@ -133,7 +135,7 @@ func build(source string, format Format, file, work string, limits Limits) (dige
 		return digest.Digest{}, fmt.Errorf("create the tree: %w", err)
 	}
 
-	blob, err := os.Open(source) // #nosec G304 -- a path of the store's own making.
+	blob, err := xos.Open(source) // #nosec G304 -- a path of the store's own making.
 	if err != nil {
 		return digest.Digest{}, fmt.Errorf("open the blob: %w", err)
 	}
@@ -183,7 +185,7 @@ func build(source string, format Format, file, work string, limits Limits) (dige
 // writeListing writes a tree's listing, read-only, and hands it over to the disk.
 func writeListing(path string, listing []byte) error {
 	// #nosec G304 -- a path of the store's own making.
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, sealedFileMode)
+	file, err := xos.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, sealedFileMode)
 	if err != nil {
 		return fmt.Errorf("write the listing: %w", err)
 	}
@@ -209,7 +211,7 @@ func writeListing(path string, listing []byte) error {
 // has that digest, and what is on disk is what the listing says, no more and no
 // less.
 func verifyTree(path string, name digest.Digest) error {
-	listing, err := os.ReadFile(filepath.Join(path, listingName)) // #nosec G304 -- a path of the store's own making.
+	listing, err := xos.ReadFile(filepath.Join(path, listingName)) // #nosec G304 -- a path of the store's own making.
 	if err != nil {
 		return fmt.Errorf("%w: the tree at %s has no listing: %w", ErrCorrupt, path, err)
 	}
@@ -376,7 +378,7 @@ func (s *Store) Executables(name digest.Digest) ([]string, error) {
 		return nil, fmt.Errorf("the tree %s: %w", name, fs.ErrNotExist)
 	}
 
-	listing, err := os.ReadFile(filepath.Join(filepath.Dir(tree), listingName))
+	listing, err := xos.ReadFile(filepath.Join(filepath.Dir(tree), listingName))
 	if err != nil {
 		return nil, fmt.Errorf("the tree %s: %w", name, err)
 	}
@@ -414,7 +416,7 @@ func (s *Store) Programs(name digest.Digest, system string) ([]string, error) {
 		return nil, fmt.Errorf("the tree %s: %w", name, fs.ErrNotExist)
 	}
 
-	listing, err := os.ReadFile(filepath.Join(filepath.Dir(tree), listingName))
+	listing, err := xos.ReadFile(filepath.Join(filepath.Dir(tree), listingName))
 	if err != nil {
 		return nil, fmt.Errorf("the tree %s: %w", name, err)
 	}

@@ -7,6 +7,7 @@ require (
 	github.com/forkcloser/go-filesystem v0.0.0-20261213083509-9c1909d6d138
 	github.com/forkcloser/go-toml v0.0.0-20261123021535-13b3dce63361
 	github.com/forkcloser/go-xhttp v0.0.0-20261206183941-9eb57732f38e
+	github.com/forkcloser/go-xos v1.0.0-rc.1
 	github.com/klauspost/compress v1.20.5
 	github.com/mycophonic/primordium v0.15.2-0.20261201160320-33cd200c86a7
 	github.com/sigstore/sigstore-go v1.4.1
@@ -23,7 +24,6 @@ require (
 	github.com/digitorus/pkcs7 v0.0.0-20260821105541-05f79448fa77 // indirect
 	github.com/digitorus/timestamp v0.0.0-20231217203849-220c5c2851b7 // indirect
 	github.com/forkcloser/go-blake3/v2 v2.0.0-rc.5 // indirect
-	github.com/forkcloser/go-xos v1.0.0-rc.1 // indirect
 	github.com/forkcloser/go-xz/v2 v2.0.0-rc.4 // indirect
 	github.com/forkcloser/xos v0.1.2 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect

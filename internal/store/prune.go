@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"time"
 
+	xos "github.com/forkcloser/go-xos"
+
 	"github.com/forkcloser/hermetic/internal/digest"
 )
 
@@ -112,12 +114,12 @@ func (s *Store) remove(kind string, name digest.Digest, path string) error {
 		}
 	}
 
-	aside, err := os.MkdirTemp(s.temporary(kind), "pruned-")
+	aside, err := xos.MkdirTemp(s.temporary(kind), "pruned-")
 	if err != nil {
 		return fmt.Errorf("remove %s from the store: %w", name, err)
 	}
 
-	if err := os.Rename(path, filepath.Join(aside, "entry")); err != nil {
+	if err := xos.Rename(path, filepath.Join(aside, "entry")); err != nil {
 		return fmt.Errorf("remove %s from the store: %w", name, err)
 	}
 

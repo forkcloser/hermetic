@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+
+	xos "github.com/forkcloser/go-xos"
 )
 
 // linkName makes path, with the extension of an executable, a hard link to the
@@ -24,7 +26,7 @@ func linkName(launcher, path string) error {
 		return nil
 	}
 
-	content, err := os.ReadFile(launcher) // #nosec G304 -- the launcher hermetic installed.
+	content, err := xos.ReadFile(launcher) // #nosec G304 -- the launcher hermetic installed.
 	if err != nil {
 		return fmt.Errorf("make %s: %w", path, err)
 	}

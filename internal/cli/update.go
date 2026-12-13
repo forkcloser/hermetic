@@ -6,10 +6,11 @@ import (
 	"flag"
 	"fmt"
 	"maps"
-	"os"
 	"slices"
 	"strings"
 	"time"
+
+	xos "github.com/forkcloser/go-xos"
 
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/resolve"
@@ -107,7 +108,7 @@ type updateFlags struct {
 func (a App) updateLocked(ctx context.Context, opened session, named []string, said updateFlags) error {
 	// Read under the lock: the manifest another update just rewrote, not the one
 	// found before waiting for it.
-	content, err := os.ReadFile(opened.project.ManifestPath())
+	content, err := xos.ReadFile(opened.project.ManifestPath())
 	if err != nil {
 		return fmt.Errorf("read the manifest: %w", err)
 	}

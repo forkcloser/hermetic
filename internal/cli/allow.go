@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	filesystem "github.com/forkcloser/go-filesystem"
+	xos "github.com/forkcloser/go-xos"
 
 	"github.com/forkcloser/hermetic/internal/approval"
 	hostconfig "github.com/forkcloser/hermetic/internal/host"
@@ -194,7 +195,7 @@ func (a App) launcher(kept root.Root) (string, error) {
 
 	shipped := filepath.Join(filepath.Dir(self), file)
 
-	content, err := os.ReadFile(shipped) // #nosec G304 -- the launcher installed beside this executable.
+	content, err := xos.ReadFile(shipped) // #nosec G304 -- the launcher installed beside this executable.
 	if err != nil {
 		return "", fmt.Errorf("install the launcher, which ships beside hermetic: %w", err)
 	}
@@ -434,7 +435,7 @@ func (a App) tell(opened session, refused error) {
 	told := filepath.Join(opened.settings.Root.Repository(opened.project.Repository), "told")
 	state := opened.project.Manifest.Decisions().String() + "\n" + refused.Error() + "\n"
 
-	if before, err := os.ReadFile(told); err == nil && string(before) == state { // #nosec G304 -- hermetic's own note.
+	if before, err := xos.ReadFile(told); err == nil && string(before) == state { // #nosec G304 -- hermetic's own note.
 		return
 	}
 

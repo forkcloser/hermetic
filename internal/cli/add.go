@@ -6,9 +6,10 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
 	"slices"
 	"strings"
+
+	xos "github.com/forkcloser/go-xos"
 
 	"github.com/forkcloser/hermetic/internal/github"
 	"github.com/forkcloser/hermetic/internal/manifest"
@@ -113,7 +114,7 @@ func (a App) add(ctx context.Context, arguments []string) error {
 
 	defer done()
 
-	content, err := os.ReadFile(opened.project.ManifestPath())
+	content, err := xos.ReadFile(opened.project.ManifestPath())
 	if err != nil {
 		return fmt.Errorf("read the manifest: %w", err)
 	}
@@ -223,7 +224,7 @@ func (a App) remove(ctx context.Context, arguments []string) error {
 
 	defer done()
 
-	content, err := os.ReadFile(opened.project.ManifestPath())
+	content, err := xos.ReadFile(opened.project.ManifestPath())
 	if err != nil {
 		return fmt.Errorf("read the manifest: %w", err)
 	}

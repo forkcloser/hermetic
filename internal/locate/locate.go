@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	xos "github.com/forkcloser/go-xos"
 )
 
 // ErrNone is the error for a directory that is in no project.
@@ -97,7 +99,7 @@ func linkedGitDirectory(file string) (string, error) {
 // pointer reads a file that holds a path after a prefix, and returns that path,
 // taken from the file's directory when it is relative.
 func pointer(file, prefix string) (string, error) {
-	content, err := os.ReadFile(file) // #nosec G304 -- git's own pointer files, in the repository asked about.
+	content, err := xos.ReadFile(file) // #nosec G304 -- git's own pointer files, in the repository asked about.
 	if err != nil {
 		return "", fmt.Errorf("read %s: %w", file, err)
 	}
