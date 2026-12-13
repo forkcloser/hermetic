@@ -74,6 +74,11 @@ const (
 )
 
 const usage = `usage:
+  hermetic add <owner>/<repository>[@<version>] [--name <name>] [--signer <workflow>]
+               [--ref <ref>] [--opt-out <protection>=<why>]…
+                                   describe a tool from its release on GitHub,
+                                   and lock it
+  hermetic remove <tool>           take a tool out of the manifest and the lock
   hermetic lock [--offline]        resolve the manifest into the lock
   hermetic update [--allow-downgrade] [--no-cooldown] [<tool>[@<version>]…]
                                    take the latest version past the cooldown,
@@ -219,6 +224,10 @@ func (a App) dispatch(ctx context.Context) error {
 		return a.version(arguments)
 	case "lock":
 		return a.lock(ctx, arguments)
+	case "add":
+		return a.add(ctx, arguments)
+	case "remove":
+		return a.remove(ctx, arguments)
 	case "update":
 		return a.update(ctx, arguments)
 	case "outdated":
