@@ -219,12 +219,17 @@ What is not there:
   name, a signer that is an account or a runner GitHub does not host are entries
   written by hand. It fetches every platform's file, and locking fetches them
   again.
-- Versions are listed, and a release dated, on GitHub alone, from the source's
-  `https://github.com/<owner>/<repository>/releases/download/…`: the hundred
-  latest releases. Elsewhere (`https://go.dev`) `update` takes a version only by
-  name, and `lock` takes a new one only when the manifest sets that origin's
-  cooldown to `"0"`. Versions are ordered when they are numbers and dots, with a
-  pre-release after a dash; any other is taken only by name.
+- Versions are listed from the releases of GitHub the source is in, or from the
+  tags of a repository the entry names (`versions = { github-tags = "golang/go" }`,
+  read through `tag`: `tag = "go{version}"`); a source elsewhere with neither is
+  updated only by name. Only a release of GitHub is dated. A tag is not, so a
+  version from tags is taken by `update` when its origin's cooldown is `"0"`, and
+  otherwise named and left; `lock` takes a new undated version on the same
+  condition. Tags are read through GitHub's API, which refuses the hybrid key
+  exchange: such a tool gives `tls-pq` up for its downloads too. Versions are
+  ordered when they are numbers and dots, with a pre-release after a dash; any
+  other is taken only by name. No `prefix`, and nothing says which tags are
+  versions beyond `tag`.
 - `update` does not re-read a description: a release that renames its files is an
   edit of the entry. `--accept-signer` reads the signer from the first platform's
   file; locking then holds every platform to it.

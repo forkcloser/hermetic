@@ -128,6 +128,17 @@ type Tool struct {
 	OptOut map[string]string
 	// Authenticity is the evidence the publisher offers, and whom from.
 	Authenticity Authenticity
+	// Versions is where the tool's versions are listed, when that is not where
+	// its file is.
+	Versions Versions
+}
+
+// Versions is where a tool's versions are listed.
+type Versions struct {
+	// GitHubTags is owner/repository on GitHub, whose tags are the versions, as
+	// the entry's tag writes them; empty, versions are the releases of the
+	// source.
+	GitHubTags string
 }
 
 // file and tool are the manifest as TOML holds it.
@@ -158,6 +169,11 @@ type tool struct {
 	Names        names               `toml:"names"`
 	OptOut       map[string]string   `toml:"opt-out"`
 	Authenticity authenticity        `toml:"authenticity"`
+	Versions     versions            `toml:"versions"`
+}
+
+type versions struct {
+	GitHubTags string `toml:"github-tags"`
 }
 
 type names struct {
@@ -348,6 +364,8 @@ func checkTool(name string, entry tool) (Tool, error) {
 		return Tool{}, invalid("unpack is required, or ext with a default")
 	case len(entry.Provides) == 0:
 		return Tool{}, invalid("provides names nothing to run")
+	case entry.Versions.GitHubTags != "" && !repositoryName.MatchString(entry.Versions.GitHubTags):
+		return Tool{}, invalid("versions.github-tags = %q is not owner/repository", entry.Versions.GitHubTags)
 	}
 
 	overrides, err := checkDescription(table, entry)
@@ -375,6 +393,7 @@ func checkTool(name string, entry tool) (Tool, error) {
 		Source: entry.Source, Version: entry.Version, Tag: entry.Tag, Unpack: entry.Unpack, Ext: entry.Ext,
 		Provides: entry.Provides, Platform: overrides,
 		OS: entry.Names.OS, Arch: entry.Names.Arch, OptOut: entry.OptOut, Authenticity: evidence,
+		Versions: Versions(entry.Versions),
 	}
 
 	if err := checked.checkExt(table); err != nil {
