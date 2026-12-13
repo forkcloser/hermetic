@@ -1,0 +1,265 @@
+package cli_test
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/forkcloser/hermetic/internal/cli"
+	"github.com/forkcloser/hermetic/internal/lockfile"
+	"github.com/forkcloser/hermetic/internal/platform"
+	"github.com/forkcloser/hermetic/internal/releasetest"
+	"github.com/forkcloser/hermetic/internal/store/storetest"
+)
+
+// other is a platform that is not the host's.
+func other(t *testing.T, host platform.Platform) platform.Platform {
+	t.Helper()
+
+	name := "linux/amd64"
+	if host.String() == name {
+		name = "darwin/arm64"
+	}
+
+	target, err := platform.Parse(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return target
+}
+
+// unaddedRig is a project with no tool, and a GitHub the rig plays where
+// acme/greet released 1.0.0 and 1.1.0 long ago and 1.2.0 yesterday, each as an
+// archive for the host and for another platform, with no evidence.
+func unaddedRig(t *testing.T) (rig, string) {
+	t.Helper()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("the tool under test is a shell script")
+	}
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	elsewhere := other(t, host)
+	spelt := map[string]string{"darwin": "macOS", "linux": "linux", "amd64": "x86_64", "arm64": "arm64"}
+	file := func(version string, target platform.Platform) string {
+		return "greet_" + version + "_" + spelt[target.OS()] + "_" + spelt[target.Arch()] + ".tar.gz"
+	}
+
+	publisher := releasetest.Serve(t, nil)
+	publisher.Describe(t, greetRepository, 4242, 77)
+
+	var releases []releasetest.Release
+
+	for version, day := range map[string]int{"1.0.0": 1, "1.1.0": 10, "1.2.0": 19} {
+		releases = append(releases, releasetest.Release{
+			Tag: "v" + version, Published: march(day),
+			Files: []string{file(version, host), file(version, elsewhere), "checksums.txt", "greet.deb"},
+		})
+
+		for _, target := range []platform.Platform{host, elsewhere} {
+			publisher.Set("/"+greetRepository+"/releases/download/v"+version+"/"+file(version, target),
+				releasetest.TarGz(
+					t,
+					releasetest.File{
+						Name: "greet-" + version + "/bin/greet", Body: "#!/bin/sh\necho greet " + version + "\n",
+						Executable: true,
+					},
+					releasetest.File{
+						Name:       "greet-" + version + "/libexec/helper",
+						Body:       "#!/bin/sh\n",
+						Executable: true,
+					},
+					releasetest.File{Name: "greet-" + version + "/README", Body: "read me"},
+				))
+		}
+	}
+
+	publisher.Publish(t, greetRepository, releases...)
+
+	projectDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	home := t.TempDir()
+	storetest.Writable(t, home)
+
+	rigged := rig{
+		t: t, publisher: publisher, project: projectDir, home: home,
+		now: func() time.Time { return march(20) },
+	}
+
+	written := `schema = 1
+platforms = ["` + host.String() + `", "` + elsewhere.String() + `"]   # where we work
+`
+	rigged.write(written)
+
+	return rigged, written
+}
+
+func (r rig) manifestText() string {
+	r.t.Helper()
+
+	content, err := os.ReadFile(filepath.Join(r.project, ".hermetic", "hermetic.toml"))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+
+	return string(content)
+}
+
+func TestAddRefusesWhatNobodyDecided(t *testing.T) {
+	t.Parallel()
+
+	rigged, written := unaddedRig(t)
+
+	refused := rigged.hermetic(rigged.environ(), "add", greetRepository)
+	if refused.status != cli.ExitFailure || !strings.Contains(refused.stderr, `--opt-out authenticity="<why>"`) {
+		t.Errorf("add of an unsigned tool: %+v", refused)
+	}
+
+	for name, args := range map[string][]string{
+		"an opt-out with no reason": {"add", greetRepository, "--opt-out", "authenticity"},
+		"an opt-out of nothing":     {"add", greetRepository, "--opt-out", "checksums=none"},
+		"what is no repository":     {"add", "greet"},
+		"two repositories":          {"add", greetRepository, "acme/other"},
+		"no repository":             {"add"},
+	} {
+		if got := rigged.hermetic(rigged.environ(), args...); got.status != cli.ExitUsage {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+
+	if got := rigged.hermetic(
+		rigged.environ(),
+		"add",
+		"acme/absent",
+		"--opt-out",
+		"authenticity=none",
+	); got.status == 0 {
+		t.Errorf("add of a repository GitHub does not have: %+v", got)
+	}
+
+	if got := rigged.hermetic(
+		rigged.environ(),
+		"add",
+		greetRepository+"@9.9.9",
+		"--opt-out",
+		"authenticity=none",
+	); got.status == 0 ||
+		!strings.Contains(got.stderr, "9.9.9") {
+		t.Errorf("add of a version never released: %+v", got)
+	}
+
+	if now := rigged.manifestText(); now != written {
+		t.Errorf("a refused add changed the manifest:\n%s", now)
+	}
+}
+
+func TestAddDescribesAndLocks(t *testing.T) {
+	t.Parallel()
+
+	rigged, written := unaddedRig(t)
+
+	added := rigged.hermetic(rigged.environ(), "add", "--opt-out", "authenticity=a test's tool, signed by nobody",
+		greetRepository)
+	if added.status != 0 {
+		t.Fatalf("add: %+v", added)
+	}
+
+	// The latest past the cooldown, with what a reviewer is trusting.
+	for _, said := range []string{
+		"greet 1.1.0, published 10 days ago", "acme/greet (GitHub's repository 4242, owner 77)",
+		"provides  greet\n", "gives up  authenticity: a test's tool, signed by nobody",
+	} {
+		if !strings.Contains(added.stdout, said) {
+			t.Errorf("add does not say %q:\n%s", said, added.stdout)
+		}
+	}
+
+	if !strings.Contains(added.stderr, "greet 1.2.0 was published 24 hours ago, inside the cooldown of 3 days") {
+		t.Errorf("add does not say what waits:\n%s", added.stderr)
+	}
+
+	now := rigged.manifestText()
+	if !strings.HasPrefix(now, written) {
+		t.Errorf("add changed what the manifest held:\n%s", now)
+	}
+
+	for _, line := range []string{
+		"[tools.greet]", `version = "1.1.0"`, `tag = "v{version}"`, `unpack = "tar.gz"`,
+		`/acme/greet/releases/download/{tag}/greet_{version}_{os}_{arch}.tar.gz"`,
+		`provides = { greet = "greet-{version}/bin/greet" }`,
+		`opt-out.authenticity = "a test's tool, signed by nobody"`,
+	} {
+		if !strings.Contains(now, line) {
+			t.Errorf("the manifest has no %s:\n%s", line, now)
+		}
+	}
+
+	// It runs, and from the lock add wrote.
+	if ran := rigged.child(rigged.environ(), "exec", "--", "greet"); ran.status != 0 || ran.stdout != "greet 1.1.0\n" {
+		t.Errorf("exec greet: %+v", ran)
+	}
+
+	again := rigged.hermetic(rigged.environ(), "add", greetRepository, "--opt-out", "authenticity=none")
+	if again.status != cli.ExitUsage || !strings.Contains(again.stderr, "--name") {
+		t.Errorf("add of a name the project has: %+v", again)
+	}
+
+	// A version named is taken inside the cooldown, and said to be.
+	named := rigged.hermetic(rigged.environ(), "add", greetRepository+"@1.2.0", "--name", "greet-next",
+		"--opt-out", "authenticity=none")
+	if named.status != 0 ||
+		!strings.Contains(named.stderr, "greet-next 1.2.0 is inside the cooldown of 3 days; taken") {
+		t.Errorf("add of a version named: %+v", named)
+	}
+}
+
+func TestRemove(t *testing.T) {
+	t.Parallel()
+
+	rigged, written := unaddedRig(t)
+
+	rigged.must("add", greetRepository, "--opt-out", "authenticity=none")
+	rigged.must("add", greetRepository+"@1.0.0", "--name", "old", "--opt-out", "authenticity=none")
+
+	if got := rigged.hermetic(rigged.environ(), "remove", "absent"); got.status != cli.ExitUnknown {
+		t.Errorf("remove of a tool the project has not: %+v", got)
+	}
+
+	rigged.must("remove", "greet")
+
+	content, err := os.ReadFile(filepath.Join(rigged.project, ".hermetic", "hermetic.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	lock, err := lockfile.Parse(content)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, kept := lock.Tools["old"]; !kept || len(lock.Tools) != 1 {
+		t.Errorf("the lock holds %d tools after remove; want old alone", len(lock.Tools))
+	}
+
+	// The project is not stale, and the name is gone from its environment.
+	if ran := rigged.child(rigged.environ(), "exec", "--", "greet"); ran.status != 0 || ran.stdout != "greet 1.0.0\n" {
+		t.Errorf("exec greet, which old provides: %+v", ran)
+	}
+
+	rigged.must("remove", "old")
+
+	if now := rigged.manifestText(); strings.TrimRight(now, "\n") != strings.TrimRight(written, "\n") {
+		t.Errorf("with every tool removed, the manifest is not what it was:\n%s", now)
+	}
+}
