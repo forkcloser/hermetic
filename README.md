@@ -88,7 +88,7 @@ provides = { just = "just.exe" }
 uses the operating system's own places for an application's configuration, data
 and state. `HERMETIC_GITHUB_TOKEN` is the token hermetic presents to GitHub's
 API, and to nothing else; without one, GitHub answers a few dozen requests an
-hour.
+hour, and a host that answers no more is said to, with when it will again.
 
 What is there, and holds:
 
