@@ -188,7 +188,7 @@ func (u *updating) latest(
 
 	// Among every tool, one whose versions are not listed is said and left
 	// as it is; named, it is the failure of what was asked.
-	if errors.Is(err, resolve.ErrUnlisted) && !u.explicit {
+	if (errors.Is(err, resolve.ErrUnlisted) || errors.Is(err, resolve.ErrUndated)) && !u.explicit {
 		u.app.report(fmt.Sprintf("%s %s: %v", name, entry.Version, err))
 
 		return "", nil
@@ -356,7 +356,7 @@ func (a App) outdated(ctx context.Context, arguments []string) error {
 		cooldown := from.CooldownOf(resolver.Origin(entry))
 
 		latest, err := resolver.Latest(ctx, name, entry, cooldown)
-		if errors.Is(err, resolve.ErrUnlisted) {
+		if errors.Is(err, resolve.ErrUnlisted) || errors.Is(err, resolve.ErrUndated) {
 			fmt.Fprintf(a.Stdout, "%s %s: %v\n", name, entry.Version, err)
 
 			continue
@@ -366,9 +366,12 @@ func (a App) outdated(ctx context.Context, arguments []string) error {
 			return err
 		}
 
-		if latest.Take == nil {
+		switch {
+		case latest.Take == nil:
 			fmt.Fprintf(a.Stdout, "%s %s is the latest\n", name, entry.Version)
-		} else {
+		case latest.Take.Since.IsZero():
+			fmt.Fprintf(a.Stdout, "%s %s → %s\n", name, entry.Version, latest.Take.Version)
+		default:
 			fmt.Fprintf(a.Stdout, "%s %s → %s, published %s ago\n",
 				name, entry.Version, latest.Take.Version, resolve.Period(resolver.Age(latest.Take.Since)))
 		}

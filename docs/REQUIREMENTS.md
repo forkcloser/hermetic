@@ -410,7 +410,8 @@ signer = { workflow = "acme/fmt/.github/workflows/release.yaml" }
 # Described here, served from the publisher's site, unsigned: the manifest says why.
 [tools.lang]
 source = "https://dl.acme.example/lang/lang{version}.{os}-{arch}.{ext}"
-versions = { github-tags = "acme/lang", prefix = "lang" }
+versions = { github-tags = "acme/lang" }
+tag = "lang{version}"
 version = "1.31.2"
 ext = { default = "tar.gz", windows = "zip" }
 provides = { lang = "lang/bin/lang", langfmt = "lang/bin/langfmt" }

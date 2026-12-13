@@ -183,6 +183,51 @@ func (c Client) Releases(ctx context.Context, repo string, exchange fetch.KeyExc
 	return releases, nil
 }
 
+// tagPages is how many pages of tags are read: a repository with more is one
+// whose versions hermetic does not list.
+const tagPages = 30
+
+// Tags returns the names of a repository's tags, every one. GitHub says nothing
+// of when a tag was made: a tag's commit carries the date its author gave it.
+func (c Client) Tags(ctx context.Context, repo string, exchange fetch.KeyExchange) ([]string, error) {
+	if !Repository(repo) {
+		return nil, fmt.Errorf("%w: %q is not a repository of GitHub", ErrAnswer, repo)
+	}
+
+	var names []string
+
+	for number := 1; number <= tagPages; number++ {
+		address := fmt.Sprintf("%s/repos/%s/tags?per_page=%d&page=%d", c.API, repo, page, number)
+
+		content, err := c.Fetch.Read(ctx, address, exchange, maxAnswer)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("%w: GitHub has no repository %s", ErrNoRelease, repo)
+		}
+
+		if err != nil {
+			return nil, err
+		}
+
+		var answered []struct {
+			Name string `json:"name"`
+		}
+
+		if err := json.Unmarshal(content, &answered); err != nil {
+			return nil, fmt.Errorf("%w: %s: %w", ErrAnswer, address, err)
+		}
+
+		for _, each := range answered {
+			names = append(names, each.Name)
+		}
+
+		if len(answered) < page {
+			return names, nil
+		}
+	}
+
+	return nil, fmt.Errorf("%w: %s has more than %d tags", ErrAnswer, repo, tagPages*page)
+}
+
 // Describe returns what GitHub knows a repository as: its name today and the
 // numbers that identify it. A name that was another repository's before answers
 // with that one's, under its new name.
