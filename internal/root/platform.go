@@ -32,5 +32,10 @@ func Platform() (Locations, error) {
 		return Locations{}, fmt.Errorf("the state directory: %w", err)
 	}
 
-	return Locations{Config: config, Data: data, State: state}, nil
+	cache, err := dirs.CacheDir()
+	if err != nil {
+		return Locations{}, fmt.Errorf("the cache directory: %w", err)
+	}
+
+	return Locations{Config: config, Data: data, State: state, Cache: cache}, nil
 }

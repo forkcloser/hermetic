@@ -213,7 +213,7 @@ func TestRoot(t *testing.T) {
 	rigged := newRig(t)
 
 	want := "config\t" + rigged.home + "\ndata\t" + rigged.home + "\nstate\t" + rigged.home +
-		"\nstore\t" + filepath.Join(rigged.home, "store") + "\n"
+		"\ncache\t" + rigged.home + "\n"
 
 	// It needs no project.
 	elsewhere := rigged
@@ -229,9 +229,9 @@ func TestRoot(t *testing.T) {
 		Config string `json:"config"`
 		Data   string `json:"data"`
 		State  string `json:"state"`
-		Store  string `json:"store"`
+		Cache  string `json:"cache"`
 	}](t, elsewhere.must("root", "--json"))
-	if report.Home != rigged.home || report.Store != filepath.Join(rigged.home, "store") {
+	if report.Home != rigged.home || report.Data != rigged.home || report.Cache != rigged.home {
 		t.Errorf("root --json: %+v", report)
 	}
 }

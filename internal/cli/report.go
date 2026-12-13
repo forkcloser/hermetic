@@ -62,7 +62,7 @@ type rootReport struct {
 	Config string `json:"config"`
 	Data   string `json:"data"`
 	State  string `json:"state"`
-	Store  string `json:"store"`
+	Cache  string `json:"cache"`
 }
 
 func (a App) root(arguments []string) error {
@@ -82,11 +82,11 @@ func (a App) root(arguments []string) error {
 	report := rootReport{
 		Schema: reportSchema, Home: home,
 		Config: settings.Root.Config(), Data: settings.Root.Data(),
-		State: settings.Root.State(), Store: settings.Root.Store(),
+		State: settings.Root.State(), Cache: settings.Root.Cache(),
 	}
 
 	return a.write(asJSON, report,
-		"config\t"+report.Config, "data\t"+report.Data, "state\t"+report.State, "store\t"+report.Store)
+		"config\t"+report.Config, "data\t"+report.Data, "state\t"+report.State, "cache\t"+report.Cache)
 }
 
 // givenUp is a protection a tool's entry gives up, and the reason it states.
