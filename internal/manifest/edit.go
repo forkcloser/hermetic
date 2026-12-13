@@ -26,3 +26,24 @@ func SetVersion(content []byte, tool, wanted string) ([]byte, error) {
 
 	return changed, nil
 }
+
+// SetSigner returns a manifest with the workflow that signs one kind of a
+// tool's evidence changed, and every other byte as it was.
+func SetSigner(content []byte, tool, kind, workflow string) ([]byte, error) {
+	document, err := toml.Parse(content)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+
+	if err := document.Set(toml.Key("tools", tool, "authenticity", kind, "signer", "workflow"), workflow); err != nil {
+		return nil, fmt.Errorf("set the signer of %s: %w", tool, err)
+	}
+
+	changed := document.Bytes()
+
+	if _, err := Parse(changed); err != nil {
+		return nil, err
+	}
+
+	return changed, nil
+}

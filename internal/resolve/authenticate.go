@@ -162,27 +162,42 @@ func (r Resolver) signed(
 	blob digest.Digest,
 	exchange fetch.KeyExchange,
 ) (verify.Statement, error) {
-	bundle, err := r.Fetch.Read(ctx, bundleAddress, exchange, maxEvidence)
+	bundle, covered, err := r.covered(ctx, bundleAddress, checksumsAddress, file, blob, exchange)
 	if err != nil {
 		return verify.Statement{}, err
 	}
 
-	covered := blob
+	return r.Verify.Bundle(ctx, bundle, covered, who)
+}
 
-	if checksumsAddress != "" {
-		checksums, err := r.Fetch.Read(ctx, checksumsAddress, exchange, maxEvidence)
-		if err != nil {
-			return verify.Statement{}, err
-		}
-
-		if err := listed(checksums, file, blob); err != nil {
-			return verify.Statement{}, fmt.Errorf("%s: %w", checksumsAddress, err)
-		}
-
-		covered = digest.Of(checksums)
+// covered fetches a bundle the publisher serves, and returns it with the digest
+// it must sign: the file's, or that of a file of checksums that lists the file
+// under its name with its digest.
+func (r Resolver) covered(
+	ctx context.Context,
+	bundleAddress, checksumsAddress, file string,
+	blob digest.Digest,
+	exchange fetch.KeyExchange,
+) ([]byte, digest.Digest, error) {
+	bundle, err := r.Fetch.Read(ctx, bundleAddress, exchange, maxEvidence)
+	if err != nil {
+		return nil, digest.Digest{}, err
 	}
 
-	return r.Verify.Bundle(ctx, bundle, covered, who)
+	if checksumsAddress == "" {
+		return bundle, blob, nil
+	}
+
+	checksums, err := r.Fetch.Read(ctx, checksumsAddress, exchange, maxEvidence)
+	if err != nil {
+		return nil, digest.Digest{}, err
+	}
+
+	if err := listed(checksums, file, blob); err != nil {
+		return nil, digest.Digest{}, fmt.Errorf("%s: %w", checksumsAddress, err)
+	}
+
+	return bundle, digest.Of(checksums), nil
 }
 
 // listed reports whether a file of checksums, in the form sha256sum writes,

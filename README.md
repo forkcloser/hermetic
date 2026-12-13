@@ -112,6 +112,12 @@ What is there, and holds:
   signer may be another repository's workflow, a release lane several share: the
   source's ref is what ties its signature to this release. A refusal names each
   field that differs, with both values.
+- **A new signer of the same source is accepted by name.** When a publisher moves
+  its release to another workflow, `update` refuses the release and names
+  `--accept-signer`; with it, `update` finds the workflow whose signature holds
+  for the same repository, by GitHub's numbers, at the ref the entry names, says
+  the old and the new, and writes the new in the manifest. Another repository is
+  never a change of signer.
 - **A version is taken once it has been published for the cooldown**, three days
   unless the manifest says (`cooldown = { default = "7d", "github:acme/*" = "0" }`,
   by origin: `github:<owner>/<repository>` or `https://<host>`), and never one
@@ -214,7 +220,8 @@ What is not there:
   cooldown to `"0"`. Versions are ordered when they are numbers and dots, with a
   pre-release after a dash; any other is taken only by name.
 - `update` does not re-read a description: a release that renames its files is an
-  edit of the entry. It accepts no new signer (`--accept-signer`).
+  edit of the entry. `--accept-signer` reads the signer from the first platform's
+  file; locking then holds every platform to it.
 - An artifact is written by hand: `add`, `remove`, `update`, `outdated` and `show`
   know tools alone. `{path:<name>}` is read in `env`, and nowhere else.
 - The launcher: no tool has an environment of its own or runs unsealed
