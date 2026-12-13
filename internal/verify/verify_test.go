@@ -3,6 +3,7 @@ package verify_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -186,5 +187,64 @@ func TestOfflineWithNoTrustRootKeptIsRefused(t *testing.T) {
 	_, err := offline.Bundle(t.Context(), fixture(t, attestation), digest.Of(fixture(t, sbom)), curl())
 	if !errors.Is(err, verify.ErrTrust) {
 		t.Fatalf("got %v, want no trust root", err)
+	}
+}
+
+func TestSignedSaysWhoAndARepositoryAccountsForThem(t *testing.T) {
+	t.Parallel()
+
+	source := curl().Source
+
+	for name, bundle := range map[string][]byte{
+		"the attestation": fixture(t, attestation), "the signature": fixture(t, signature),
+	} {
+		signedFile := digest.Of(fixture(t, sbom))
+		if name == "the signature" {
+			signedFile = digest.Of(fixture(t, checksums))
+		}
+
+		holder, err := verifier(t).Signed(t.Context(), bundle, signedFile)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+
+		if holder.Workflow != verifytest.Workflow || holder.Repository != verifytest.Repository ||
+			holder.Ref != verifytest.Tag {
+			t.Errorf("%s: signed by %+v", name, holder)
+		}
+
+		// The workflow is another repository's: nobody named it.
+		if err := holder.Accounts(source, ""); !errors.Is(err, verify.ErrOutsider) ||
+			!strings.Contains(fmt.Sprint(err), verifytest.Workflow) {
+			t.Errorf("%s, no workflow trusted: %v, want ErrOutsider naming it", name, err)
+		}
+
+		if err := holder.Accounts(source, verifytest.Workflow); err != nil {
+			t.Errorf("%s, its workflow trusted: %v", name, err)
+		}
+
+		for what, change := range map[string]func(*verify.Source){
+			"another repository":      func(from *verify.Source) { from.Repository = "packcloser/wget" },
+			"the name, re-registered": func(from *verify.Source) { from.ID++ },
+			"a new owner of the name": func(from *verify.Source) { from.OwnerID++ },
+			"another release":         func(from *verify.Source) { from.Ref = "refs/tags/v9.9.9" },
+		} {
+			other := source
+			change(&other)
+
+			if err := holder.Accounts(other, verifytest.Workflow); !errors.Is(err, verify.ErrIdentity) {
+				t.Errorf("%s, for %s: %v, want ErrIdentity", name, what, err)
+			}
+		}
+	}
+
+	// What does not hold is signed by nobody.
+	if _, err := verifier(
+		t,
+	).Signed(t.Context(), fixture(t, attestation), digest.Of([]byte("another file"))); !errors.Is(
+		err,
+		verify.ErrEvidence,
+	) {
+		t.Errorf("an attestation of another file: %v, want ErrEvidence", err)
 	}
 }
