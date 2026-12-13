@@ -250,7 +250,7 @@ func TestPutBlob(t *testing.T) {
 		t.Errorf("the blob holds %q, %v", read, readErr)
 	}
 
-	if mode := modeOf(t, path); mode != 0o444 {
+	if mode := modeOf(t, path); mode != 0o400 {
 		t.Errorf("the blob has mode %v, want a read-only file", mode)
 	}
 
@@ -542,10 +542,10 @@ func TestUnpack(t *testing.T) {
 	}
 
 	for path, want := range map[string]fs.FileMode{
-		"tool/bin/tool": 0o555,
-		"tool/README":   0o444,
-		"tool/bin":      0o555 | fs.ModeDir,
-		".":             0o555 | fs.ModeDir,
+		"tool/bin/tool": 0o500,
+		"tool/README":   0o400,
+		"tool/bin":      0o500 | fs.ModeDir,
+		".":             0o500 | fs.ModeDir,
 	} {
 		if mode := modeOf(t, filepath.Join(tree, path)); mode != want {
 			t.Errorf("%s has mode %v, want %v", path, mode, want)
@@ -986,7 +986,7 @@ func TestUnpackAFileThatIsTheTool(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if mode := modeOf(t, filepath.Join(tree, "tool-linux-amd64")); mode != 0o555 {
+	if mode := modeOf(t, filepath.Join(tree, "tool-linux-amd64")); mode != 0o500 {
 		t.Errorf("the tool has mode %v, want an executable, read-only file", mode)
 	}
 

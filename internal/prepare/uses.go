@@ -24,7 +24,7 @@ var ErrUses = errors.New("read what is used")
 
 const (
 	usesVersion = 1
-	usesMode    = 0o644
+	usesMode    = 0o600
 )
 
 // uses is the record of the last time a working tree was prepared, and of the

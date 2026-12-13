@@ -204,6 +204,8 @@ What is there, and holds:
   gives the hybrid up by name, and TLS 1.3 never.
 - An unknown `HERMETIC_` variable, an unknown manifest key, an archive entry that
   leaves its tree: refused.
+- Everything under the root is its principal's alone: directories `0700`, files
+  `0600`, a store entry read-only for its owner and unreadable by anyone else.
 - hermetic's own failures exit with a status per kind: 10 not locked or stale, 11
   not verified, 12 offline, 13 network, 14 no such project, tool or name.
 
