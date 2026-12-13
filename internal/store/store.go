@@ -59,15 +59,16 @@ var (
 )
 
 const (
-	directoryMode = 0o755
+	// A store is one principal's: nobody else reads it.
+	directoryMode = 0o700
 	// A file while it is written, before it is sealed.
-	writingFileMode = 0o644
+	writingFileMode = 0o600
 	// Any of them set makes a file executable.
 	executableBits = 0o111
 	// Modes of committed entries: nobody writes them again.
-	sealedFileMode       = 0o444
-	sealedExecutableMode = 0o555
-	sealedDirectoryMode  = 0o555
+	sealedFileMode       = 0o400
+	sealedExecutableMode = 0o500
+	sealedDirectoryMode  = 0o500
 
 	blobs = "blobs"
 	trees = "trees"

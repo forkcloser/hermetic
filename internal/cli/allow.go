@@ -30,8 +30,8 @@ var ErrLinks = errors.New("allowed, and not every name could be linked")
 
 const (
 	launcherName   = "hermetic-launch"
-	executableMode = 0o755
-	recordMode     = 0o644
+	executableMode = 0o700
+	recordMode     = 0o600
 )
 
 // names is every name the manifest's tools are run by, sorted.

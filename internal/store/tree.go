@@ -116,6 +116,7 @@ func (s *Store) Unpack(blob digest.Digest, format Format, file string) (digest.D
 
 	// Last, and after the rename: a directory cannot be moved once it is
 	// read-only.
+	// #nosec G302 -- a directory: it is entered by its execute bit.
 	if err := os.Chmod(committed, sealedDirectoryMode); err != nil {
 		return digest.Digest{}, fmt.Errorf("unpack %s: %w", blob, err)
 	}
@@ -166,6 +167,7 @@ func build(source string, format Format, file, work string, limits Limits) (dige
 	}
 
 	// The entry's own directory stays writable until it is in place.
+	// #nosec G302 -- a directory: it is entered by its execute bit.
 	if err := os.Chmod(work, directoryMode); err != nil {
 		return digest.Digest{}, fmt.Errorf("prepare the tree: %w", err)
 	}

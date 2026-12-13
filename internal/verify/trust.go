@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	trustDirectoryMode = 0o755
-	trustLockMode      = 0o644
+	trustDirectoryMode = 0o700
+	trustLockMode      = 0o600
 	trustLock          = "lock"
 )
 
