@@ -221,6 +221,22 @@ func TestAnOriginThatDatesNothingNeedsADecision(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 
+	// Both tools wait, and the command that takes one would be refused for the
+	// other: they are refused together, before anything is fetched.
+	if !strings.Contains(err.Error(), "published query v0.9.0") ||
+		!strings.Contains(err.Error(), "hermetic update fmt@v1.4.2 query@v0.9.0") || len(*rigged.reported) != 0 {
+		t.Errorf("two versions that wait: got %v, having reported %v", err, *rigged.reported)
+	}
+
+	_, err = rigged.resolver.Lock(
+		t.Context(), rigged.manifestFor(t, `cooldown = { default = "0" }`, ``), lockfile.Lock{},
+		resolve.Allowed{Young: map[string]bool{"fmt": true}},
+	)
+	if !errors.Is(err, resolve.ErrFreshness) || strings.Contains(err.Error(), "versions wait") ||
+		!strings.Contains(err.Error(), "to take this version: hermetic update query@v0.9.0") {
+		t.Errorf("one version that waits: got %v", err)
+	}
+
 	named := rigged.manifestFor(t, `cooldown = { default = "0" }`, `cooldown = { "`+origin+`" = "0" }`)
 
 	if _, err := rigged.resolver.Lock(t.Context(), named, lockfile.Lock{}, resolve.Allowed{}); err != nil {
