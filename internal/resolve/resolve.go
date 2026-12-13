@@ -74,7 +74,7 @@ func (r Resolver) Lock(
 	for _, name := range slices.Sorted(maps.Keys(from.Tools)) {
 		entry := from.Tools[name]
 
-		if kept, current := keep(previous.Tools[name], entry, from.Platforms); current {
+		if kept, current := keep(previous.Tools[name], entry, entry.For(from.Platforms)); current {
 			lock.Tools[name] = kept
 
 			continue
@@ -84,7 +84,7 @@ func (r Resolver) Lock(
 			return lockfile.Lock{}, err
 		}
 
-		resolved, err := r.tool(ctx, name, entry, from.Platforms)
+		resolved, err := r.tool(ctx, name, entry, entry.For(from.Platforms))
 		if err != nil {
 			return lockfile.Lock{}, err
 		}

@@ -45,7 +45,9 @@ func (p Preparer) use(owner project.Project, lock lockfile.Lock, target platform
 	record := uses{Version: usesVersion, Project: owner.Dir, Used: time.Now().UTC(), Trees: []string{}}
 
 	for _, tool := range lock.Tools {
-		record.Trees = append(record.Trees, tool.Assets[target].Tree.String())
+		if asset, published := tool.Assets[target]; published {
+			record.Trees = append(record.Trees, asset.Tree.String())
+		}
 	}
 
 	for _, artifact := range lock.Artifacts {

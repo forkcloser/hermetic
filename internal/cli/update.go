@@ -279,7 +279,7 @@ func (u *updating) tool(ctx context.Context, asked wanted) error {
 // tool's evidence, where it is no longer the one the entry trusts and the
 // source is the same; it says each, old and new.
 func (u *updating) signers(ctx context.Context, name string, entry manifest.Tool) error {
-	signing, err := u.resolver.Signers(ctx, entry, u.from.Platforms[0])
+	signing, err := u.resolver.Signers(ctx, entry, entry.For(u.from.Platforms)[0])
 	if err != nil {
 		return fmt.Errorf("%s %s: %w", name, entry.Version, err)
 	}
