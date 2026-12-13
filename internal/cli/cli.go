@@ -31,6 +31,7 @@ import (
 
 	filesystem "github.com/forkcloser/go-filesystem"
 	"github.com/forkcloser/go-filesystem/flock"
+	xos "github.com/forkcloser/go-xos"
 
 	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/github"
@@ -443,7 +444,7 @@ func writing(path string) (func(), error) {
 	}
 
 	// #nosec G304 -- a path under hermetic's root, of hermetic's own making.
-	file, err := os.OpenFile(path, os.O_RDONLY|os.O_CREATE, stateFileMode)
+	file, err := xos.OpenFile(path, os.O_RDONLY|os.O_CREATE, stateFileMode)
 	if err == nil {
 		err = file.Close()
 	}
@@ -465,7 +466,7 @@ func writing(path string) (func(), error) {
 // previousLock is the lock the project has, for what it still resolves; an absent
 // or unreadable one resolves nothing, and locking writes it anew.
 func previousLock(of project.Project) lockfile.Lock {
-	content, err := os.ReadFile(of.LockPath())
+	content, err := xos.ReadFile(of.LockPath())
 	if err != nil {
 		return lockfile.Lock{}
 	}

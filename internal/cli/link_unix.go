@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+
+	xos "github.com/forkcloser/go-xos"
 )
 
 // linkName makes path a symbolic link to the launcher, replacing a link that
@@ -38,7 +40,7 @@ func linkName(launcher, path string) error {
 		return fmt.Errorf("make %s: %w", path, err)
 	}
 
-	if err := os.Rename(aside, path); err != nil {
+	if err := xos.Rename(aside, path); err != nil {
 		return fmt.Errorf("make %s: %w", path, err)
 	}
 

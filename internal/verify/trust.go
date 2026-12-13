@@ -15,6 +15,7 @@ import (
 	"github.com/theupdateframework/go-tuf/v2/metadata"
 
 	"github.com/forkcloser/go-filesystem/flock"
+	xos "github.com/forkcloser/go-xos"
 )
 
 const (
@@ -85,7 +86,7 @@ func (t Trust) lock() (func(), error) {
 		var file *os.File
 
 		// #nosec G304 -- a path under hermetic's root, of hermetic's own making.
-		if file, err = os.OpenFile(path, os.O_RDONLY|os.O_CREATE, trustLockMode); err == nil {
+		if file, err = xos.OpenFile(path, os.O_RDONLY|os.O_CREATE, trustLockMode); err == nil {
 			err = file.Close()
 		}
 	}

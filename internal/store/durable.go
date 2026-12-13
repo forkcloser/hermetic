@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	xos "github.com/forkcloser/go-xos"
 )
 
 // An entry is on disk before the store says it checked it: a mark that survived a
@@ -28,7 +30,7 @@ func flushDirectory(path string, flush func(*os.File) error) error {
 		return nil
 	}
 
-	directory, err := os.Open(path) // #nosec G304 -- a path of the store's own making.
+	directory, err := xos.Open(path) // #nosec G304 -- a path of the store's own making.
 	if err != nil {
 		return fmt.Errorf("flush %s: %w", path, err)
 	}
@@ -58,7 +60,7 @@ func persist(path string) error {
 		}
 
 		// #nosec G304 G122 -- flushed, neither read nor written: a swapped link loses nothing.
-		file, err := os.Open(visited)
+		file, err := xos.Open(visited)
 		if err != nil {
 			return err //nolint:wrapcheck // wrapped below, with the entry.
 		}

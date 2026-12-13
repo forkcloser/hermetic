@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/forkcloser/go-filesystem/flock"
+	xos "github.com/forkcloser/go-xos"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 )
@@ -26,7 +27,7 @@ func (s *Store) writers(kind string) string {
 // creates nothing.
 func lockFile(path string) error {
 	// #nosec G304 -- a path of the store's own making.
-	file, err := os.OpenFile(path, os.O_RDONLY|os.O_CREATE, writingFileMode)
+	file, err := xos.OpenFile(path, os.O_RDONLY|os.O_CREATE, writingFileMode)
 	if err != nil {
 		return err //nolint:wrapcheck // wrapped by each caller, which says what the lock is for.
 	}
@@ -60,7 +61,7 @@ func (s *Store) sweep(kind string) error {
 
 	defer lock.Unlock() //nolint:errcheck // closing it gives it back, whatever this returns.
 
-	left, err := os.ReadDir(s.temporary(kind))
+	left, err := xos.ReadDir(s.temporary(kind))
 	if err != nil {
 		return fmt.Errorf("sweep the store: %w", err)
 	}

@@ -13,8 +13,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
+
+	xos "github.com/forkcloser/go-xos"
 
 	"github.com/forkcloser/hermetic/internal/seal"
 )
@@ -41,7 +42,7 @@ type Input struct {
 
 // Look is the file at path as it looks now.
 func Look(path string) Input {
-	info, err := os.Stat(path)
+	info, err := xos.Stat(path)
 	if err != nil {
 		return Input{Path: path}
 	}
@@ -81,7 +82,7 @@ func (e Entry) Fresh(name string) bool {
 	}
 
 	// The link's target is in the store, which a prune may have emptied.
-	_, err := os.Stat(filepath.Join(e.Rules.Tools, name))
+	_, err := xos.Stat(filepath.Join(e.Rules.Tools, name))
 
 	return err == nil
 }
@@ -164,7 +165,7 @@ func encode(value any) ([]byte, error) {
 }
 
 func decode(path string, into any) error {
-	content, err := os.ReadFile(path) // #nosec G304 -- a file hermetic wrote in its own root.
+	content, err := xos.ReadFile(path) // #nosec G304 -- a file hermetic wrote in its own root.
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUnusable, err)
 	}

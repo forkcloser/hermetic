@@ -10,8 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
+
+	xos "github.com/forkcloser/go-xos"
 
 	"github.com/forkcloser/hermetic/internal/locate"
 	"github.com/forkcloser/hermetic/internal/lockfile"
@@ -57,7 +58,7 @@ func Find(start, named string) (Project, error) {
 		return Project{}, fmt.Errorf("%w: %w", ErrNone, err)
 	}
 
-	content, err := os.ReadFile(manifestPath(dir)) // #nosec G304 -- the manifest of the project asked for.
+	content, err := xos.ReadFile(manifestPath(dir)) // #nosec G304 -- the manifest of the project asked for.
 	if errors.Is(err, fs.ErrNotExist) {
 		return Project{}, fmt.Errorf("%w: %s has no %s", ErrNone, dir, filepath.Join(manifest.Directory, manifest.File))
 	}
@@ -97,7 +98,7 @@ func (p Project) Lock() (lockfile.Lock, error) {
 // LockAsWritten reads the project's lock, whatever manifest it was resolved for.
 // A project with none is [ErrNotLocked].
 func (p Project) LockAsWritten() (lockfile.Lock, error) {
-	content, err := os.ReadFile(p.LockPath()) // #nosec G304 -- the lock beside the project's manifest.
+	content, err := xos.ReadFile(p.LockPath()) // #nosec G304 -- the lock beside the project's manifest.
 	if errors.Is(err, fs.ErrNotExist) {
 		return lockfile.Lock{}, fmt.Errorf("%w: %s is missing; to make it: hermetic lock", ErrNotLocked, p.LockPath())
 	}

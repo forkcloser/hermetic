@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"os"
 
+	xos "github.com/forkcloser/go-xos"
+
 	"github.com/forkcloser/hermetic/internal/digest"
 )
 
@@ -21,7 +23,7 @@ func (s *Store) Digest(name digest.Digest, into io.Writer) error {
 		return fmt.Errorf("%w: the store does not hold %s", fs.ErrNotExist, name)
 	}
 
-	file, err := os.Open(path) // #nosec G304 -- a blob of the store, named by its digest.
+	file, err := xos.Open(path) // #nosec G304 -- a blob of the store, named by its digest.
 	if err != nil {
 		return fmt.Errorf("read %s: %w", name, err)
 	}
@@ -102,7 +104,7 @@ func (s *Store) write(content io.Reader, accept func(written) error) (written, e
 
 	defer done()
 
-	file, err := os.CreateTemp(s.temporary(blobs), "blob-")
+	file, err := xos.CreateTemp(s.temporary(blobs), "blob-")
 	if err != nil {
 		return written{}, fmt.Errorf("store a blob: %w", err)
 	}
@@ -155,7 +157,7 @@ func finish(file *os.File) error {
 
 // digestOfFile is the digest of a file's content.
 func digestOfFile(path string) (digest.Digest, error) {
-	file, err := os.Open(path) // #nosec G304 -- a path of the store's own making.
+	file, err := xos.Open(path) // #nosec G304 -- a path of the store's own making.
 	if err != nil {
 		return digest.Digest{}, fmt.Errorf("hash %s: %w", path, err)
 	}
