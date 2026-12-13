@@ -123,3 +123,40 @@ func TestDecisionCoversTheDescription(t *testing.T) {
 		}
 	}
 }
+
+const numbered = `
+schema = 1
+platforms = ["linux/amd64"]
+
+[artifacts.kernel]
+source = "https://example.org/pub/v{major}.x/linux-{version}.tar.xz"
+version = "7.3.4"
+
+[artifacts.kernel.authenticity.openpgp]
+checksums = "https://example.org/pub/v{major}.x/sha256sums.asc"
+key = "https://example.org/keys.asc"
+fingerprint = "B8868C80BA62A1FFFAF5FDA9632D3A06589DA6B1"
+`
+
+func TestMajorIsTheVersionsFirstNumber(t *testing.T) {
+	t.Parallel()
+
+	target := platformNamed(t, "linux/amd64")
+	kernel := parse(t, numbered).Artifacts["kernel"]
+
+	if got := kernel.Asset(target).URL; got != "https://example.org/pub/v7.x/linux-7.3.4.tar.xz" {
+		t.Errorf("source: %s", got)
+	}
+
+	if _, checksums, _ := kernel.OpenPGPSigned(target); checksums != "https://example.org/pub/v7.x/sha256sums.asc" {
+		t.Errorf("checksums: %s", checksums)
+	}
+
+	// A version that begins with no number has no major to write.
+	for _, version := range []string{"rc.7.3", "v7.3.4", "nightly"} {
+		_, err := manifest.Parse([]byte(strings.Replace(numbered, `"7.3.4"`, `"`+version+`"`, 1)))
+		if !errors.Is(err, manifest.ErrInvalid) {
+			t.Errorf("version %q: got %v, want an invalid manifest", version, err)
+		}
+	}
+}

@@ -471,8 +471,9 @@ provides = { fmt = "fmt" }
   lock. A change of whom the project trusts is always a manifest diff.
 - `source = "github:acme/fmt"` is a forge and a repository, not a URL. The lock's
   `url` is where the publisher serves the file; a mirror rewrites it at fetch time.
-- Placeholders in descriptions: `{version}`, `{tag}`, `{os}`, `{arch}`, `{ext}`,
-  `{exe}`. `tag = "v{version}"` names a release whose tag carries a prefix;
+- Placeholders in descriptions: `{version}`, `{major}` (the version's first
+  number, for a publisher that files releases by it), `{tag}`, `{os}`, `{arch}`,
+  `{ext}`, `{exe}`. `tag = "v{version}"` names a release whose tag carries a prefix;
   `[tools.<name>.platform."<platform>"]` says what differs for one platform:
   `source`, `unpack`, `provides`. A sigstore bundle's `bundle` and `checksums` may
   also write `{url}`, the file's own address.

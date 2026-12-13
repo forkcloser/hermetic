@@ -62,7 +62,8 @@ func checkArtifact(name string, entry artifact) (Tool, error) {
 		return fmt.Errorf("%w: %s: %s", ErrInvalid, table, fmt.Sprintf(format, args...))
 	}
 
-	versioned := strings.Contains(entry.Source, versionPlaceholder) || strings.Contains(entry.Source, tagPlaceholder)
+	versioned := strings.Contains(entry.Source, versionPlaceholder) ||
+		strings.Contains(entry.Source, majorPlaceholder) || strings.Contains(entry.Source, tagPlaceholder)
 
 	switch {
 	case !toolName.MatchString(name):
@@ -75,7 +76,9 @@ func checkArtifact(name string, entry artifact) (Tool, error) {
 		return Tool{}, invalid("source or tag writes a version, and the entry has none")
 	}
 
-	if err := checkPlaceholders(table+".source", entry.Source, versionPlaceholder, tagPlaceholder); err != nil {
+	if err := checkPlaceholders(
+		table+".source", entry.Source, versionPlaceholder, majorPlaceholder, tagPlaceholder,
+	); err != nil {
 		return Tool{}, err
 	}
 
@@ -103,6 +106,10 @@ func checkArtifact(name string, entry artifact) (Tool, error) {
 	checked := Tool{
 		Source: entry.Source, Version: entry.Version, Tag: entry.Tag, Unpack: unpack,
 		OptOut: entry.OptOut, Authenticity: evidence,
+	}
+
+	if err := checkMajor(table, checked.Version, checked.written()...); err != nil {
+		return Tool{}, err
 	}
 
 	if _, givenUp := entry.OptOut[OptOutAuthenticity]; givenUp && len(checked.Evidence()) > 0 {
