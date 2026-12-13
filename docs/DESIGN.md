@@ -64,6 +64,14 @@ Three kinds of file, three writers, no overlap:
   verifier's whole dependency tree on every call. `hermetic-launch` links the
   standard library only; a test asserts its dependency list. When it cannot answer
   from the index, it runs `hermetic` and lets it decide.
+- **D3b. The launcher is told its root; it does not compute it.** Where the root is
+  depends on the platform's directories, which `root` reads through primordium, and
+  the launcher links the standard library alone. `allow` writes `launch.json` in
+  the data directory, beside `bin/` and `libexec/`: the state directory, the links
+  directory, the root's one directory when it has one, and the hermetic that wrote
+  it. The launcher finds the file from its own, reading no variable to do so. A
+  caller whose `HERMETIC_HOME` names another root is not answered from this one's
+  index: the launcher asks hermetic, which reads the root the caller names.
 - **D4. hermetic owns its store, on primordium's parts.** The store commits finished,
   checked, read-only entries, and trees as well as files. primordium's cache is a
   different component: it needs the digest before the first byte, where `lock`
@@ -100,6 +108,7 @@ $HERMETIC_HOME/
   hermetic.toml, .lock        the global manifest (R11)
   bin/                        links: one launcher per declared name (R4)
   libexec/hermetic-launch     the launcher the links point at
+  launch.json                 the root, as the launcher is told it (D3b)
   store/
     blobs/sha256/<aa>/<digest>      files as downloaded
     trees/sha256/<aa>/<digest>/     archives unpacked; the digest is the tree's
@@ -108,6 +117,7 @@ $HERMETIC_HOME/
   trust/                      trust-root snapshots (V13, V14)
   projects/<repository>/      keyed by the git directory, shared by worktrees
     approval.json             what was allowed, and each name's approved version (R7)
+    told                      what was last said of a project not allowed (R8)
     state/                    {state} (R12)
     checkouts/<checkout>/     keyed by the project directory
       index/<name>            what the name runs here (R10)
@@ -120,7 +130,7 @@ $HERMETIC_HOME/
 `HERMETIC_HOME` names that one directory. Unset, the same tree is laid over the
 platform's directories, named by primordium's `filesystem/dirs`: `config.toml`,
 `policy.toml` and the global manifest in the configuration directory; `store/trees`,
-`bin/`, `libexec/` and `shared/` in the data directory; `verified/`, `trust/` and
+`bin/`, `libexec/`, `launch.json` and `shared/` in the data directory; `verified/`, `trust/` and
 `projects/` in the state directory; `store/blobs` in the cache directory. The trees
 are data and the blobs are cache: a tree is checked against its own listing and
 runs with its blob gone, so a cache emptied at any time takes nothing that is
@@ -213,8 +223,9 @@ that contract. Dependencies point downward in this list; the CLI composes them.
 | **root** | Every path under `HERMETIC_HOME`; refuses unknown `HERMETIC_*` variables. |
 | **policy** | Load every applicable policy, fail closed on an unreadable one, answer whether a manifest or an operation is allowed. |
 
-`cmd/hermetic-launch` imports `index`, `seal` and `root`'s path half, and nothing
-else of hermetic.
+`cmd/hermetic-launch` imports `index`, `seal`, `locate` and `run`, and nothing else
+of hermetic: `root` reads the platform's directories through primordium, which the
+launcher does not link (D3b).
 
 ## Flows
 
@@ -263,11 +274,15 @@ over. No approval is involved (R9).
    identity; one `stat` each says whether it is fresh.
 4. Fresh: build the environment and hand over (`execve`; on Windows a child process,
    R14).
-5. Not fresh, or absent: run `hermetic launch <name> -- <args>`, which prepares and
-   then runs the tool, or says once that the project is not allowed and falls
-   through (R8).
-6. No project, or the project does not provide the name: the same against the global
-   manifest's index, then the next `PATH` entry after the links directory.
+5. Not fresh, or absent: run `hermetic launch <name> -- <args>`, which prepares,
+   writes the entry of every name the project provides, and runs the tool. For a
+   project that is not allowed, or a name it does not provide, it writes an entry
+   that says the name stands aside, says once that the project is not allowed
+   (R8), and runs the next `PATH` entry after the links directory. The launcher
+   replays that entry too: a name typed in a project not allowed starts hermetic
+   once, not every time.
+6. No project: the same against the global manifest's index, then the next `PATH`
+   entry after the links directory.
 
 Freshness by `stat` is a shortcut, not the authority: `hermetic` decides from
 content, compares the decisions with the approval, and only then writes an index.

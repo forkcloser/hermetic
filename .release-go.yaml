@@ -44,6 +44,28 @@ builds:
     # Reproducible builds: stamp the commit time, not the build time.
     mod_timestamp: "{{ .CommitTimestamp }}"
 
+  # The launcher every link points at ships beside hermetic, in the same
+  # archive: allow installs it from there.
+  - main: ./cmd/hermetic-launch
+    binary: hermetic-launch
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    buildmode: pie
+    tags:
+      - netgo
+      - osusergo
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    targets:
+      - darwin_arm64
+      - linux_amd64
+      - linux_arm64
+      - windows_amd64
+      - windows_arm64
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
 # One archive per platform, named after the binary it carries, not the
 # repository: hermetic_<version>_<os>_<arch>.tar.gz is what the
 # installer scripts and the setup action fetch.

@@ -34,7 +34,6 @@ import (
 
 	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/github"
-	hostconfig "github.com/forkcloser/hermetic/internal/host"
 	"github.com/forkcloser/hermetic/internal/lockfile"
 	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/prepare"
@@ -87,6 +86,10 @@ const usage = `usage:
   hermetic install [--offline]     fetch what the lock names for this host
   hermetic exec [--offline] [--explain] -- <command> [<argument>…]
                                    run a command in the sealed environment
+  hermetic allow                   show what the manifest decides for the names it
+                                   provides, and let them be typed: each runs
+                                   sealed, as under exec, wherever in the project
+  hermetic disallow                take that back
   hermetic list [--json]           the project's tools, and what each gives up
   hermetic show [--json] <tool>    everything about one tool
   hermetic which [--offline] [--json] <name>
@@ -176,8 +179,15 @@ func (a App) Run(ctx context.Context) int {
 		return ExitUsage
 	}
 
-	if status, exited := exitStatus(err); exited {
+	if status, exited := run.Exited(err); exited {
 		return status
+	}
+
+	// What launch says is read where a tool's own output was expected.
+	if len(a.Args) > 0 && a.Args[0] == "launch" {
+		fmt.Fprintf(a.Stderr, "hermetic: %v\n", err)
+
+		return status(err)
 	}
 
 	fmt.Fprintf(a.Stderr, "error: %v\n", err)
@@ -232,6 +242,12 @@ func (a App) dispatch(ctx context.Context) error {
 		return a.update(ctx, arguments)
 	case "outdated":
 		return a.outdated(ctx, arguments)
+	case "allow":
+		return a.allow(arguments)
+	case "disallow":
+		return a.disallow(arguments)
+	case "launch":
+		return a.launch(ctx, arguments)
 	case "install":
 		return a.install(ctx, arguments)
 	case "exec":
@@ -548,35 +564,12 @@ func (a App) exec(ctx context.Context, arguments []string) error {
 		return err
 	}
 
-	configured, err := hostconfig.Read(opened.settings.Root.HostConfiguration())
+	rules, err := a.rules(ctx, opened)
 	if err != nil {
 		return err
 	}
 
-	tools, err := a.tools(ctx, opened)
-	if err != nil {
-		return err
-	}
-
-	referred, err := places(opened)
-	if err != nil {
-		return err
-	}
-
-	// With no one directory to name, a command that calls hermetic finds the
-	// root as this process did: by the platform's own variables, which pass.
-	home, _ := opened.settings.Root.Home()
-
-	sealed := seal.Environment(seal.Rules{
-		Tools:   tools,
-		Path:    opened.project.Manifest.Paths(opened.project.Dir),
-		Host:    configured.PassEnv,
-		Pass:    opened.project.Manifest.PassEnv,
-		Set:     opened.project.Manifest.Environment(opened.project.Dir, referred),
-		Home:    home,
-		Project: opened.project.Dir,
-		Offline: opened.settings.Offline,
-	}, a.Environ, runtime.GOOS)
+	sealed := seal.Environment(rules, a.Environ, runtime.GOOS)
 
 	if explain {
 		for _, variable := range sealed {
