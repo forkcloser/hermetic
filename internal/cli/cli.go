@@ -27,6 +27,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"time"
 
 	filesystem "github.com/forkcloser/go-filesystem"
@@ -207,6 +208,15 @@ func (a App) Run(ctx context.Context) int {
 	}
 
 	fmt.Fprintf(a.Stderr, "error: %v\n", err)
+
+	if errors.Is(err, fetch.ErrLimited) && !slices.ContainsFunc(a.Environ, func(set string) bool {
+		token, found := strings.CutPrefix(set, root.GitHubTokenVariable+"=")
+
+		return found && token != ""
+	}) {
+		fmt.Fprintf(a.Stderr, "GitHub allows more to a caller it knows: set %s to a token of yours\n",
+			root.GitHubTokenVariable)
+	}
 
 	return status(err)
 }
