@@ -1,0 +1,123 @@
+package prepare
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/mycophonic/primordium/filesystem"
+
+	"github.com/forkcloser/hermetic/internal/digest"
+	"github.com/forkcloser/hermetic/internal/lockfile"
+	"github.com/forkcloser/hermetic/internal/platform"
+	"github.com/forkcloser/hermetic/internal/project"
+	"github.com/forkcloser/hermetic/internal/root"
+)
+
+// ErrUses is the error for a record of what is used that cannot be read: what
+// it would have spared is not known.
+var ErrUses = errors.New("read what is used")
+
+const (
+	usesVersion = 1
+	usesMode    = 0o644
+)
+
+// uses is the record of the last time a working tree was prepared, and of the
+// trees it runs from: what a pruning of the store spares.
+type uses struct {
+	Version int `json:"version"`
+	// Project is the working tree, for whoever reads the record.
+	Project string    `json:"project"`
+	Used    time.Time `json:"used"`
+	Trees   []string  `json:"trees"`
+}
+
+// use records that a project is prepared now with the trees its lock names for a
+// platform. It is written before any tree is looked for, so that no tree made
+// for the project is ever one that nothing names.
+func (p Preparer) use(owner project.Project, lock lockfile.Lock, target platform.Platform) error {
+	record := uses{Version: usesVersion, Project: owner.Dir, Used: time.Now().UTC(), Trees: []string{}}
+
+	for _, tool := range lock.Tools {
+		record.Trees = append(record.Trees, tool.Assets[target].Tree.String())
+	}
+
+	for _, artifact := range lock.Artifacts {
+		record.Trees = append(record.Trees, artifact.Asset.Tree.String())
+	}
+
+	content, err := json.MarshalIndent(record, "", "  ")
+	if err != nil {
+		return fmt.Errorf("record the use: %w", err)
+	}
+
+	path := p.Root.Uses(owner.Repository, owner.Dir)
+
+	if err := os.MkdirAll(filepath.Dir(path), directoryMode); err != nil {
+		return fmt.Errorf("record the use: %w", err)
+	}
+
+	if err := filesystem.WriteFile(path, append(content, '\n'), usesMode); err != nil {
+		return fmt.Errorf("record the use: %w", err)
+	}
+
+	return nil
+}
+
+// Used is the trees that the working trees prepared under a root since a moment
+// run from. A record that cannot be read is [ErrUses].
+func Used(under root.Root, since time.Time) (map[digest.Digest]bool, error) {
+	records, err := filepath.Glob(under.Uses("*", "*"))
+	if err != nil {
+		return nil, fmt.Errorf("list what is used: %w", err)
+	}
+
+	used := map[digest.Digest]bool{}
+
+	for _, path := range records {
+		record, found, err := read(path)
+		if err != nil {
+			return nil, err
+		}
+
+		if !found || record.Used.Before(since) {
+			continue
+		}
+
+		for _, written := range record.Trees {
+			tree, err := digest.Parse(written)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %s: %w", ErrUses, path, err)
+			}
+
+			used[tree] = true
+		}
+	}
+
+	return used, nil
+}
+
+// read reads one record, and reports whether it is still there.
+func read(path string) (uses, bool, error) {
+	content, err := os.ReadFile(path) // #nosec G304 -- a record hermetic keeps in its own root.
+	if errors.Is(err, fs.ErrNotExist) {
+		return uses{}, false, nil
+	}
+
+	if err != nil {
+		return uses{}, false, fmt.Errorf("%w: %w", ErrUses, err)
+	}
+
+	var record uses
+
+	if err := json.Unmarshal(content, &record); err != nil || record.Version != usesVersion {
+		return uses{}, false, fmt.Errorf("%w: %s is not a record this hermetic reads", ErrUses, path)
+	}
+
+	return record, true, nil
+}

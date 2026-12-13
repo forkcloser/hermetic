@@ -46,6 +46,12 @@ func parseCooldown(written string) (time.Duration, bool) {
 	return time.Duration(count) * time.Hour, true
 }
 
+// ParsePeriod reads a period as a manifest writes one: "0", a count of days
+// ("3d") or of hours ("12h").
+func ParsePeriod(written string) (time.Duration, bool) {
+	return parseCooldown(written)
+}
+
 // checkCooldown reads the manifest's cooldown: a period by origin, an origin
 // being "github:<owner>/<repository>" or "https://<host>", with "*" for any run
 // of characters, and "default" for the others.
