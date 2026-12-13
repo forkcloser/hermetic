@@ -158,6 +158,12 @@ func (a App) add(ctx context.Context, arguments []string) error {
 		return fmt.Errorf("%s: %w", opened.project.ManifestPath(), err)
 	}
 
+	// Among the project's packages, an include's as much as its own.
+	if _, _, found := opened.project.Manifest.Package(read.name); found {
+		return fmt.Errorf("%w: the project already has a tool named %s; to add this one under another: --name <name>",
+			errUsage, read.name)
+	}
+
 	if _, found := from.Tools[read.name]; found {
 		return fmt.Errorf("%w: the project already has a tool named %s; to add this one under another: --name <name>",
 			errUsage, read.name)
@@ -265,6 +271,9 @@ func (a App) remove(ctx context.Context, arguments []string) error {
 	}
 
 	defer done()
+
+	// It is taken out of the manifest that has it.
+	opened.project, _ = opened.project.In(opened.project.Manifest.From[rest[0]])
 
 	content, err := xos.ReadFile(opened.project.ManifestPath())
 	if err != nil {

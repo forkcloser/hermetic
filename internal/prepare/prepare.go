@@ -90,17 +90,8 @@ func (p Preparer) Tools(
 			return "", err
 		}
 
-		for provided, where := range asset.Provides {
-			if err := claim(owners, provided, name); err != nil {
-				return "", err
-			}
-
-			executable, err := p.Store.Executable(asset.Tree, where)
-			if err != nil {
-				return "", fmt.Errorf("%s: %s: %w", name, provided, err)
-			}
-
-			links[provided] = executable
+		if err := p.provide(links, owners, name, asset, owner.Manifest); err != nil {
+			return "", err
 		}
 	}
 
@@ -113,6 +104,35 @@ func (p Preparer) Tools(
 	}
 
 	return p.link(owner, links)
+}
+
+// provide adds to links each name a tool provides that is its own, with where
+// its program is.
+func (p Preparer) provide(
+	links, owners map[string]string,
+	name string,
+	asset lockfile.Asset,
+	from manifest.Manifest,
+) error {
+	for provided, where := range asset.Provides {
+		mine, err := claim(owners, provided, name, from)
+		if err != nil {
+			return err
+		}
+
+		if !mine {
+			continue
+		}
+
+		executable, err := p.Store.Executable(asset.Tree, where)
+		if err != nil {
+			return fmt.Errorf("%s: %s: %w", name, provided, err)
+		}
+
+		links[provided] = executable
+	}
+
+	return nil
 }
 
 // published is the names of the tools a lock holds for a platform, in order: a
@@ -146,18 +166,35 @@ func (p Preparer) artifacts(
 
 // claim records that a tool provides a name, which no other may: hermetic's own
 // is taken before any tool's.
-func claim(owners map[string]string, provided, tool string) error {
+//
+// A name two tools provide is the one's whose entry overrides the include the
+// other is from, and nobody's otherwise. Mine is whether the name is the
+// tool's.
+func claim(owners map[string]string, provided, tool string, from manifest.Manifest) (mine bool, err error) {
 	if provided == selfName {
-		return fmt.Errorf("%w: %s, by %s: the name is hermetic's own", ErrConflict, provided, tool)
+		return false, fmt.Errorf("%w: %s, by %s: the name is hermetic's own", ErrConflict, provided, tool)
 	}
 
-	if other, taken := owners[provided]; taken {
-		return fmt.Errorf("%w: %s, by %s and by %s", ErrConflict, provided, other, tool)
+	other, taken := owners[provided]
+
+	// An override is of an include: the manifest's own packages, which are from
+	// none, override nothing of each other.
+	overrides := func(winner, loser string) bool {
+		include, included := from.From[loser]
+
+		return included && from.Tools[winner].Overrides == include
+	}
+
+	switch {
+	case taken && overrides(other, tool):
+		return false, nil
+	case taken && !overrides(tool, other):
+		return false, fmt.Errorf("%w: %s, by %s and by %s", ErrConflict, provided, other, tool)
 	}
 
 	owners[provided] = tool
 
-	return nil
+	return true, nil
 }
 
 // hold makes sure the store holds the tree of one tool, fetching and unpacking its

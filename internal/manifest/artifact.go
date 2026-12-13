@@ -122,6 +122,17 @@ func checkArtifact(name string, entry artifact) (Tool, error) {
 // checkReferences checks the values the project sets: each refers to nothing
 // but the project's directory and where its own packages are.
 func (m Manifest) checkReferences() error {
+	// What a variable refers to may be an include's, which is read after this
+	// manifest: [Manifest.Merge] checks the references of one that includes.
+	if len(m.Includes) > 0 {
+		return nil
+	}
+
+	return m.references()
+}
+
+// references refuses a variable that refers to a package the manifest has not.
+func (m Manifest) references() error {
 	for _, name := range slices.Sorted(maps.Keys(m.Env)) {
 		value := m.Env[name]
 

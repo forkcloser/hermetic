@@ -450,12 +450,22 @@ func (a App) lock(ctx context.Context, arguments []string) error {
 
 	defer done()
 
-	lock, err := a.resolver(opened).Lock(ctx, opened.project.Manifest, previousLock(opened.project), resolve.Allowed{})
-	if err != nil {
-		return err
+	// Each manifest of the project has its own lock, resolved for itself: what
+	// the project includes first, then its own.
+	for _, unit := range opened.project.Units {
+		within, _ := opened.project.In(unit.Include)
+
+		lock, err := a.resolver(opened).Lock(ctx, unit.Manifest, previousLock(within), resolve.Allowed{})
+		if err != nil {
+			return within.Named(err)
+		}
+
+		if err = replace(within.LockPath(), lock.Render()); err != nil {
+			return err
+		}
 	}
 
-	return replace(opened.project.LockPath(), lock.Render())
+	return nil
 }
 
 // writing waits for the lock on the file at path, creating it, and returns what

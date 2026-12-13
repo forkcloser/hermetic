@@ -190,6 +190,20 @@ What is there, and holds:
   the program itself is run by the tool's name. The entry is written after what the
   manifest holds, every byte of which stays; `remove` takes an entry out with
   its sections and leaves the rest.
+- **A manifest includes others of the same project**, each with its own lock
+  beside it: `[[include]]` with `path = ".limen/hermetic.toml"`, whose lock is
+  `.limen/hermetic.lock`. The project has every package of what it includes,
+  but those the include leaves out (`exclude = ["<name>"]`). A name two
+  packages have is an error, never settled by order: an entry of the project
+  that takes the place of an include's says `overrides = "<path>"`, and a
+  program name both provide is then its own. An include describes packages:
+  one that sets `env`, `path` or `pass-env` is refused, as is one that is
+  outside the project, or that includes what includes it. Each lock is
+  resolved for its own manifest and platforms, so the lock of a baseline is the
+  same in every project that carries it, and a project that needs a platform
+  the include is not for is refused. `lock` writes each lock; `update` and
+  `remove` change the manifest that has the package; a lock of an include that
+  is stale makes the project stale.
 - **An artifact is a file the project uses and hermetic never runs**: a test
   corpus, a source archive, a model. `[artifacts.<name>]` names its `source`, an
   https URL that may write `{version}`, `{major}` and `{tag}`, and whether to
@@ -304,8 +318,12 @@ What is not there:
 - One file answers to the names `provides` lists, each at its path. A platform
   that runs another's build says so as its own `source`, under `platform`:
   nothing records that it is emulated.
-- No includes, locations, policy, mirrors or global manifest. A directory a
+- No locations, policy, mirrors or global manifest. A directory a
   variable names (`TMPDIR`) is not made by hermetic.
+- An include is of the project's own files: nothing fetches a manifest from
+  another repository. `list` and `show` do not say which manifest a package is
+  from, `lock` refuses the versions that wait one manifest at a time, and `add`
+  writes the project's own manifest alone.
 - The operating system's directories are always on the sealed `PATH`.
 - A `lock` that fails writes nothing, and fetches every file of the stale tools
   again the next time.
