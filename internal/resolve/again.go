@@ -25,7 +25,7 @@ func (r Resolver) Again(ctx context.Context, from manifest.Manifest, locked lock
 	recorded, found := empty(), empty()
 
 	if entry, tool := from.Tools[name]; tool {
-		resolved, err := r.tool(ctx, name, entry, from.Platforms)
+		resolved, err := r.tool(ctx, name, entry, entry.For(from.Platforms))
 		if err != nil {
 			return err
 		}

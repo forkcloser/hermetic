@@ -76,7 +76,7 @@ const (
 
 const usage = `usage:
   hermetic add <owner>/<repository>[@<version>] [--name <name>] [--signer <workflow>]
-               [--ref <ref>] [--opt-out <protection>=<why>]…
+               [--ref <ref>] [--exclude <platform>=<why>]… [--opt-out <protection>=<why>]…
                                    describe a tool from its release on GitHub,
                                    and lock it
   hermetic remove <tool>           take a tool out of the manifest and the lock

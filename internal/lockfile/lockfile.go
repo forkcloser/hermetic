@@ -358,7 +358,7 @@ func (l Lock) Check(against manifest.Manifest) error {
 		case locked.Decision != wanted.Decision() || locked.Version != wanted.Version:
 			stale = append(stale, name+" changed in the manifest since it was locked")
 		default:
-			for _, target := range against.Platforms {
+			for _, target := range wanted.For(against.Platforms) {
 				if _, resolved := locked.Assets[target]; !resolved {
 					stale = append(stale, fmt.Sprintf("%s is not locked for %s", name, target))
 				}

@@ -331,3 +331,46 @@ opt-out.authenticity = "unsigned"
 		}
 	}
 }
+
+func TestAToolIsNotForThePlatformsItExcludes(t *testing.T) {
+	t.Parallel()
+
+	const unpacked = `unpack = "tar.gz"`
+
+	excluding := func(written string) string {
+		return strings.Replace(valid, unpacked, unpacked+"\n"+written, 1)
+	}
+
+	everywhere := parse(t, valid)
+	narrowed := parse(t, excluding(`exclude = { "darwin/arm64" = "no build", "windows/amd64" = "no build" }`))
+
+	if got := everywhere.Tools["fmt"].For(everywhere.Platforms); len(got) != 2 {
+		t.Errorf("a tool that excludes no platform is for %v; want the project's two", got)
+	}
+
+	linux := platformNamed(t, "linux/amd64")
+	if got := narrowed.Tools["fmt"].For(narrowed.Platforms); len(got) != 1 || got[0] != linux {
+		t.Errorf("a tool that excludes darwin/arm64 is for %v; want linux/amd64", got)
+	}
+
+	decided := narrowed.Tools["fmt"].Decision()
+	if decided == everywhere.Tools["fmt"].Decision() {
+		t.Error("excluding a platform left the tool's decision unchanged")
+	}
+
+	reworded := parse(t, excluding(`exclude = { "darwin/arm64" = "none yet", "windows/amd64" = "no build" }`))
+	if reworded.Tools["fmt"].Decision() != decided {
+		t.Error("rewording why a platform is excluded changed the tool's decision")
+	}
+
+	for title, written := range map[string]string{
+		"every platform of the project": `exclude = { "darwin/arm64" = "no build", "linux/amd64" = "no build" }`,
+		"no reason":                     `exclude = { "darwin/arm64" = " " }`,
+		"not a platform":                `exclude = { darwin = "no build" }`,
+		"a platform it describes":       `exclude = { "darwin/arm64" = "no build" }` + "\n" + `platform."darwin/arm64" = { unpack = "zip" }`,
+	} {
+		if _, err := manifest.Parse([]byte(excluding(written))); !errors.Is(err, manifest.ErrInvalid) {
+			t.Errorf("%s: Parse = %v; want ErrInvalid", title, err)
+		}
+	}
+}
