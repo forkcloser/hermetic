@@ -113,6 +113,15 @@ func (t Tool) render(name string) []byte {
 		pair(&text, "fingerprint", signed.Fingerprint)
 	}
 
+	if signed := t.Authenticity.CMS; signed != nil {
+		fmt.Fprintf(&text, "\n[%s.authenticity.cms]\n", table)
+		pair(&text, "signature", signed.Signature)
+		pair(&text, "organization", signed.Organization)
+		pair(&text, "common-name", signed.CommonName)
+		pair(&text, "root", signed.Root)
+		pair(&text, "fingerprint", signed.Fingerprint)
+	}
+
 	targets := slices.SortedFunc(maps.Keys(t.Platform), func(one, other platform.Platform) int {
 		return strings.Compare(one.String(), other.String())
 	})

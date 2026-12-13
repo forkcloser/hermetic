@@ -145,6 +145,13 @@ func summarise(name string, entry manifest.Tool, locked lockfile.Tool, platforms
 		said.Trusts = append(said.Trusts, trusted{Evidence: manifest.EvidenceOpenPGP, Key: signed.Fingerprint})
 	}
 
+	if signed := entry.Authenticity.CMS; signed != nil {
+		said.Trusts = append(said.Trusts, trusted{
+			Evidence: manifest.EvidenceCMS, Signer: signed.CommonName,
+			Organization: signed.Organization, Root: signed.Fingerprint,
+		})
+	}
+
 	return said
 }
 
@@ -165,6 +172,10 @@ type trusted struct {
 	// Key is the public key a signature must be by, for evidence that is a
 	// key's and no workflow's or account's.
 	Key string `json:"key,omitempty"`
+	// Organization is whom a certificate's authority vouches for, with Signer
+	// the name it gave it, and Root the fingerprint of the authority's root.
+	Organization string `json:"organization,omitempty"`
+	Root         string `json:"root,omitempty"`
 }
 
 func trust(kind string, who manifest.Identity, ref string) trusted {
@@ -182,6 +193,11 @@ func trust(kind string, who manifest.Identity, ref string) trusted {
 func (t trusted) line() string {
 	if t.Key != "" {
 		return fmt.Sprintf("%s by the key %s", t.Evidence, t.Key)
+	}
+
+	if t.Root != "" {
+		return fmt.Sprintf("%s by the certificate of %s (%s), under the root %s",
+			t.Evidence, t.Signer, t.Organization, t.Root)
 	}
 
 	if t.Issuer != "" {

@@ -26,6 +26,11 @@ const (
 	// checksums that lists it, or within such a file, clearsigned. It says who
 	// released the file, and nothing of how it was built.
 	EvidenceOpenPGP = "openpgp"
+	// EvidenceCMS is a detached CMS signature the publisher serves, by a
+	// code-signing certificate the entry names by its subject, under a root
+	// the entry pins by its fingerprint. It says who released the file, and
+	// nothing of how it was built.
+	EvidenceCMS = "cms"
 )
 
 // Runners a signing workflow may have run on.
@@ -40,7 +45,7 @@ const urlPlaceholder = "{url}"
 
 // Kinds is every kind of evidence there is.
 func Kinds() []string {
-	return []string{EvidenceAttestation, EvidenceSigstore, EvidenceMinisign, EvidenceOpenPGP}
+	return []string{EvidenceAttestation, EvidenceSigstore, EvidenceMinisign, EvidenceOpenPGP, EvidenceCMS}
 }
 
 // Authenticity is the evidence an entry says its publisher offers, and whom each
@@ -54,6 +59,24 @@ type Authenticity struct {
 	Minisign *Minisign
 	// OpenPGP, when set, is a signature the publisher serves.
 	OpenPGP *OpenPGP
+	// CMS, when set, is a signature the publisher serves.
+	CMS *CMS
+}
+
+// CMS is a signature the publisher serves, and the certificate it must be by.
+type CMS struct {
+	// Signature is where the detached signature of the tool's file is, with
+	// placeholders.
+	Signature string
+	// Organization and CommonName are the signer's certificate's subject: the
+	// organization its authority vouches for, and the name it gave it.
+	Organization, CommonName string
+	// Root, when set, is where the authority's root certificate is. It is
+	// transport: one from anywhere serves when it has Fingerprint, and none is
+	// needed when the signature carries it.
+	Root string
+	// Fingerprint is the root's: its SHA-256, 64 hexadecimal digits, small.
+	Fingerprint string
 }
 
 // OpenPGP is a signature the publisher serves, and the key it must be by.
@@ -139,6 +162,10 @@ func (t Tool) Evidence() []string {
 		kinds = append(kinds, EvidenceOpenPGP)
 	}
 
+	if t.Authenticity.CMS != nil {
+		kinds = append(kinds, EvidenceCMS)
+	}
+
 	return kinds
 }
 
@@ -168,6 +195,14 @@ func (t Tool) OpenPGPSigned(target platform.Platform) (signature, checksums, key
 	return expand.Replace(signed.Signature), expand.Replace(signed.Checksums), expand.Replace(signed.Key)
 }
 
+// CMSSigned is where the tool's CMS signature and the authority's root are for a
+// platform; root is empty when the entry names none.
+func (t Tool) CMSSigned(target platform.Platform) (signature, root string) {
+	expand := strings.NewReplacer(append(t.expansions(target), urlPlaceholder, t.Asset(target).URL)...)
+
+	return expand.Replace(t.Authenticity.CMS.Signature), expand.Replace(t.Authenticity.CMS.Root)
+}
+
 // Ref is the ref a source of the tool is built from, for the tool's version.
 func (t Tool) Ref(from Source) string {
 	return strings.NewReplacer(versionPlaceholder, t.Version, tagPlaceholder, t.Release()).Replace(from.Ref)
@@ -179,6 +214,15 @@ type authenticity struct {
 	Sigstore    *sigstore   `toml:"sigstore"`
 	Minisign    *minisigned `toml:"minisign"`
 	OpenPGP     *openPGP    `toml:"openpgp"`
+	CMS         *cmsSigned  `toml:"cms"`
+}
+
+type cmsSigned struct {
+	Signature    string `toml:"signature"`
+	Organization string `toml:"organization"`
+	CommonName   string `toml:"common-name"`
+	Root         string `toml:"root"`
+	Fingerprint  string `toml:"fingerprint"`
 }
 
 type openPGP struct {
@@ -227,6 +271,7 @@ var (
 	)
 	refPattern     = regexp.MustCompile(`^refs/(heads|tags)/[A-Za-z0-9._/{}*+-]+$`)
 	pgpFingerprint = regexp.MustCompile(`^[0-9A-Fa-f]{40}$`)
+	sha256Hex      = regexp.MustCompile(`^[0-9A-Fa-f]{64}$`)
 )
 
 // checkAuthenticity checks the evidence an entry names; table names the entry.
@@ -292,7 +337,46 @@ func checkKeyed(table string, read authenticity, checked Authenticity) (Authenti
 		checked.OpenPGP = &signed
 	}
 
+	if read.CMS != nil {
+		signed, err := checkCMS(table+".authenticity.cms", *read.CMS)
+		if err != nil {
+			return Authenticity{}, err
+		}
+
+		checked.CMS = &signed
+	}
+
 	return checked, nil
+}
+
+// checkCMS checks a signature an entry names, and the certificate it must be by.
+func checkCMS(where string, read cmsSigned) (CMS, error) {
+	if err := checkMaterial(where+".signature", read.Signature, true); err != nil {
+		return CMS{}, err
+	}
+
+	if err := checkMaterial(where+".root", read.Root, false); err != nil {
+		return CMS{}, err
+	}
+
+	if read.Organization == "" || read.CommonName == "" {
+		return CMS{}, fmt.Errorf(
+			"%w: %s names the signer by organization and common-name, both as its certificate writes them: "+
+				"a public authority's root alone vouches for every organization it sold a certificate to",
+			ErrInvalid, where,
+		)
+	}
+
+	if !sha256Hex.MatchString(read.Fingerprint) {
+		return CMS{}, fmt.Errorf(
+			"%w: %s.fingerprint = %q is not the SHA-256 of the authority's root certificate, 64 hexadecimal digits",
+			ErrInvalid, where, read.Fingerprint,
+		)
+	}
+
+	read.Fingerprint = strings.ToLower(read.Fingerprint)
+
+	return CMS(read), nil
 }
 
 // checkOpenPGP checks a signature an entry names, and the key it must be by.
@@ -456,6 +540,16 @@ func (a Authenticity) decisions() []string {
 			line("authenticity.openpgp.checksums", a.OpenPGP.Checksums),
 			line("authenticity.openpgp.key", a.OpenPGP.Key),
 			line("authenticity.openpgp.fingerprint", a.OpenPGP.Fingerprint),
+		)
+	}
+
+	if a.CMS != nil {
+		lines = append(lines,
+			line("authenticity.cms.signature", a.CMS.Signature),
+			line("authenticity.cms.organization", a.CMS.Organization),
+			line("authenticity.cms.common-name", a.CMS.CommonName),
+			line("authenticity.cms.root", a.CMS.Root),
+			line("authenticity.cms.fingerprint", a.CMS.Fingerprint),
 		)
 	}
 

@@ -204,6 +204,10 @@ func (t Tool) checkExt(table string) error {
 		written = append(written, signed.Signature, signed.Checksums, signed.Key)
 	}
 
+	if signed := t.Authenticity.CMS; signed != nil {
+		written = append(written, signed.Signature, signed.Root)
+	}
+
 	for _, value := range written {
 		if strings.Contains(value, extPlaceholder) {
 			return fmt.Errorf("%w: %s writes %s, and its ext names no default", ErrInvalid, table, extPlaceholder)
