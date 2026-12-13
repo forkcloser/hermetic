@@ -200,7 +200,8 @@ What is there, and holds:
   `hermetic-launch`: it runs the name as the project of the current directory
   provides it, sealed as under `exec`, from what hermetic last prepared, and asks
   hermetic when the manifest, the lock, the approval or the host configuration
-  changed since. It links the standard library alone and reads no manifest.
+  changed since. It links the standard library, with `go-xos` and `go-filesystem`
+  at most, and reads no manifest.
 - An approval covers every working tree of the repository, and a later version of
   what was allowed. A changed source, signer, opt-out, variable or `PATH`
   addition, or an earlier version, is not covered: the names then run what comes
@@ -296,7 +297,7 @@ What is not there:
 
 ```
 cmd/hermetic         the executable
-cmd/hermetic-launch  the launcher every link points at; the standard library alone
+cmd/hermetic-launch  the launcher every link points at; little beyond the standard library
 internal/cli         the command line; the only package that prints
 internal/prepare     a lock and a host to a directory of tools
 internal/resolve     a manifest to a lock, authenticated

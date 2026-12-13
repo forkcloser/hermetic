@@ -7,8 +7,9 @@ import (
 )
 
 // The launcher runs for every typed name: whatever it links is paid for, and
-// exposed, on each.
-func TestTheLauncherLinksTheStandardLibraryAlone(t *testing.T) {
+// exposed, on each. Beyond the standard library it may link two modules of file
+// primitives, and what they link is held to the same list.
+func TestTheLauncherLinksLittle(t *testing.T) {
 	t.Parallel()
 
 	const module = "github.com/forkcloser/hermetic/"
@@ -26,11 +27,21 @@ func TestTheLauncherLinksTheStandardLibraryAlone(t *testing.T) {
 		module + "internal/seal":       true,
 	}
 
+	allowed := func(dependency string) bool {
+		for _, primitives := range []string{"github.com/forkcloser/go-xos", "github.com/forkcloser/go-filesystem"} {
+			if dependency == primitives || strings.HasPrefix(dependency, primitives+"/") {
+				return true
+			}
+		}
+
+		return ours[dependency]
+	}
+
 	for dependency := range strings.FieldsSeq(string(listed)) {
 		first, _, _ := strings.Cut(dependency, "/")
 
 		// A package of the standard library has no host in its path.
-		if strings.Contains(first, ".") && !ours[dependency] {
+		if strings.Contains(first, ".") && !allowed(dependency) {
 			t.Errorf("the launcher links %s", dependency)
 		}
 	}
