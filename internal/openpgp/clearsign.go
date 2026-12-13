@@ -43,6 +43,10 @@ func VerifyClearsigned(message []byte, keys []Key) (Verified, error) {
 	}
 
 	packets, err := readPackets(blk.body)
+	if err == nil {
+		err = bounded(packets)
+	}
+
 	if err != nil {
 		return Verified{}, err
 	}

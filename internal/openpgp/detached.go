@@ -30,6 +30,10 @@ func Bytes(data []byte) Content {
 // the last signature's.
 func VerifyDetached(data Content, signature []byte, keys []Key) (Fingerprint, error) {
 	packets, err := signaturePackets(signature)
+	if err == nil {
+		err = bounded(packets)
+	}
+
 	if err != nil {
 		return "", err
 	}
@@ -51,6 +55,28 @@ func VerifyDetached(data Content, signature []byte, keys []Key) (Fingerprint, er
 	}
 
 	return "", err
+}
+
+// maxSignatures is how many signature packets one file may hold. A packet that
+// names no signer is tried against every key, and whoever serves the file
+// writes as many as they like.
+const maxSignatures = 64
+
+// bounded refuses packets that hold more signatures than a file may.
+func bounded(packets []packet) error {
+	count := 0
+
+	for _, pkt := range packets {
+		if pkt.tag == tagSignature {
+			count++
+		}
+	}
+
+	if count > maxSignatures {
+		return fmt.Errorf("%w: %d signatures, and a file holds %d at most", ErrPacket, count, maxSignatures)
+	}
+
+	return nil
 }
 
 // signaturePackets reads a signature's packets, dearmoring first when it is

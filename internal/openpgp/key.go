@@ -34,6 +34,9 @@ const (
 	// rsaMinBits is the shortest RSA modulus accepted; anything under is
 	// refused as unsupported rather than verified as weak.
 	rsaMinBits = 2048
+	// rsaMaxBits is the longest: a key is its maker's, and a check with one
+	// costs the square of its length.
+	rsaMaxBits = 8192
 	// rsaMaxExponentBits bounds a public exponent to what rsa.PublicKey
 	// carries as an int.
 	rsaMaxExponentBits = 31
@@ -147,7 +150,7 @@ func parseRSA(material []byte) (*rsa.PublicKey, error) {
 
 	public := &rsa.PublicKey{N: new(big.Int).SetBytes(modulus)}
 
-	if public.N.BitLen() < rsaMinBits {
+	if public.N.BitLen() < rsaMinBits || public.N.BitLen() > rsaMaxBits {
 		return nil, fmt.Errorf("%w: RSA modulus of %d bits", ErrUnsupported, public.N.BitLen())
 	}
 
