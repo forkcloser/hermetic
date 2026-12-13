@@ -48,14 +48,15 @@ import (
 	toml "github.com/forkcloser/go-toml"
 
 	"github.com/forkcloser/hermetic/internal/digest"
+	"github.com/forkcloser/hermetic/internal/locate"
 	"github.com/forkcloser/hermetic/internal/platform"
 )
 
 const (
 	// Directory is the directory of a project that holds its manifest.
-	Directory = ".hermetic"
+	Directory = locate.Directory
 	// File is the manifest's name in [Directory].
-	File = "hermetic.toml"
+	File = locate.File
 	// Schema is the format this package reads.
 	Schema = 1
 )
