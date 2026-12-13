@@ -367,7 +367,11 @@ an approved name excepted (R7).
   a DSSE envelope without a bundle, needs a transparency-log lookup; it is added
   when a package needs it, without `slsa-verifier`.
 - **D19. minisign is implemented here.** The format is Ed25519 over a BLAKE2b-512
-  prehash with a signed trusted comment: a small, fuzzed package, no dependency.
+  prehash with a signed trusted comment: a small, fuzzed package, whose one
+  dependency is `golang.org/x/crypto/blake2b`, a hash the standard library does
+  not have. A signature of the file itself, which minisign stopped writing in
+  2021, is refused. minisign 2 signs with SLH-DSA keys by default (`.minisig2`):
+  that form is not verified, and is an open point.
 - **D20. OpenPGP is the fleet's verifier.** limen has one (standard library only,
   keys pinned by full fingerprint, RSA and Ed25519, SHA-2 only). It moves to a
   shared module and gains detached binary signatures.

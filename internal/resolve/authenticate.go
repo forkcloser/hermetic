@@ -11,6 +11,7 @@ import (
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/manifest"
+	"github.com/forkcloser/hermetic/internal/minisign"
 	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/verify"
 )
@@ -59,7 +60,58 @@ func (r Resolver) authenticate(
 		provenance = provenance || statement.Provenance()
 	}
 
+	if signed := entry.Authenticity.Minisign; signed != nil {
+		signature, checksums := entry.Minisigned(target)
+
+		if err := r.minisigned(ctx, signed.Key, signature, checksums, file, blob, exchange); err != nil {
+			return false, fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceMinisign, err)
+		}
+	}
+
 	return provenance, nil
+}
+
+// minisigned verifies a minisign signature the publisher serves, by the key the
+// entry holds: over the file, or over a file of checksums that lists the file
+// under its name with its digest.
+func (r Resolver) minisigned(
+	ctx context.Context,
+	publisher, signatureAddress, checksumsAddress, file string,
+	blob digest.Digest,
+	exchange fetch.KeyExchange,
+) error {
+	key, err := minisign.ParseKey(publisher)
+	if err != nil {
+		return fmt.Errorf("%w: %w", verify.ErrIdentity, err)
+	}
+
+	signature, err := r.Fetch.Read(ctx, signatureAddress, exchange, maxEvidence)
+	if err != nil {
+		return err
+	}
+
+	hashed := minisign.Hash()
+
+	if checksumsAddress != "" {
+		checksums, err := r.Fetch.Read(ctx, checksumsAddress, exchange, maxEvidence)
+		if err != nil {
+			return err
+		}
+
+		if err := listed(checksums, file, blob); err != nil {
+			return fmt.Errorf("%s: %w", checksumsAddress, err)
+		}
+
+		hashed.Write(checksums)
+	} else if err := r.Store.Digest(blob, hashed); err != nil {
+		return err
+	}
+
+	if _, err := key.Verify(signature, hashed.Sum(nil)); err != nil {
+		return fmt.Errorf("%w: %s: %w", verify.ErrEvidence, signatureAddress, err)
+	}
+
+	return nil
 }
 
 // attested verifies the attestations GitHub holds for a file. GitHub holds

@@ -429,7 +429,7 @@ env = { GIT_CONFIG_NOSYSTEM = "1" }
 [artifacts.corpus]
 source = "https://downloads.example.org/corpus/corpus-2026-10.tar.zst"
 extract = true
-authenticity.minisign = { material = ["{url}.minisig"], key = "RWT<example.org corpus key>" }
+authenticity.minisign = { signature = "{url}.minisig", key = "RWT<example.org corpus key>" }
 ```
 
 ```toml

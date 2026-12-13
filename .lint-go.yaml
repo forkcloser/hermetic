@@ -28,6 +28,9 @@ golangci:
               # its trust root is refreshed with: internal/verify alone.
               - github.com/sigstore/sigstore-go
               - github.com/theupdateframework/go-tuf/v2
+              # BLAKE2b, the digest a minisign signature signs, which the
+              # standard library does not have: internal/minisign alone.
+              - golang.org/x/crypto/blake2b
               # GitHub serves an attestation compressed with snappy, which the
               # standard library does not read: internal/github alone.
               - github.com/klauspost/compress/snappy

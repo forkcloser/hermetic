@@ -137,6 +137,10 @@ func summarise(name string, entry manifest.Tool, locked lockfile.Tool, platforms
 		said.Trusts = append(said.Trusts, trust(manifest.EvidenceSigstore, signed.Identity, entry.Ref(signed.Source)))
 	}
 
+	if signed := entry.Authenticity.Minisign; signed != nil {
+		said.Trusts = append(said.Trusts, trusted{Evidence: manifest.EvidenceMinisign, Key: signed.Key})
+	}
+
 	return said
 }
 
@@ -154,6 +158,9 @@ type trusted struct {
 	OwnerID      int64  `json:"ownerId,omitempty"`
 	Ref          string `json:"ref,omitempty"`
 	Runners      string `json:"runners,omitempty"`
+	// Key is the public key a signature must be by, for evidence that is a
+	// key's and no workflow's or account's.
+	Key string `json:"key,omitempty"`
 }
 
 func trust(kind string, who manifest.Identity, ref string) trusted {
@@ -169,6 +176,10 @@ func trust(kind string, who manifest.Identity, ref string) trusted {
 }
 
 func (t trusted) line() string {
+	if t.Key != "" {
+		return fmt.Sprintf("%s by the key %s", t.Evidence, t.Key)
+	}
+
 	if t.Issuer != "" {
 		return fmt.Sprintf("%s by the account %s, vouched for by %s", t.Evidence, t.Signer, t.Issuer)
 	}
