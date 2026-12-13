@@ -17,7 +17,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/forkcloser/hermetic/internal/digest"
+	"github.com/forkcloser/hermetic/internal/index"
 )
 
 // The variables hermetic reads. Any other name starting with [Prefix] is refused.
@@ -249,7 +249,7 @@ func (r Root) Trust() string {
 // repository is the directory its approval is bound to, checkout the project
 // directory. Both are named by a digest of their path, which no project chooses.
 func (r Root) Checkout(repository, checkout string) string {
-	return filepath.Join(r.state, "projects", key(repository), "checkouts", key(checkout))
+	return index.Checkout(r.state, repository, checkout)
 }
 
 // Writing is the file a command locks while it writes the lock of the project
@@ -259,6 +259,28 @@ func (r Root) Writing(repository, checkout string) string {
 	return filepath.Join(r.Checkout(repository, checkout), "writing")
 }
 
-func key(path string) string {
-	return digest.Of([]byte(path)).Hex()
+// Repository is the directory holding what hermetic recorded for a repository,
+// whatever the working tree: what was allowed there.
+func (r Root) Repository(repository string) string {
+	return index.Repository(r.state, repository)
+}
+
+// Approval is the file recording what was allowed in a repository.
+func (r Root) Approval(repository string) string {
+	return filepath.Join(r.Repository(repository), "approval.json")
+}
+
+// Links is the directory of the links: the one a principal puts on PATH.
+func (r Root) Links() string {
+	return filepath.Join(r.data, "bin")
+}
+
+// Launcher is where the launcher the links point at is kept.
+func (r Root) Launcher() string {
+	return filepath.Join(r.data, "libexec")
+}
+
+// LauncherRoot is the file telling the launcher which root it belongs to.
+func (r Root) LauncherRoot() string {
+	return filepath.Join(r.data, index.RootFile)
 }
