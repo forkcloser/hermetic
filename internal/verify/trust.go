@@ -10,10 +10,11 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/mycophonic/primordium/filesystem/flock"
 	"github.com/sigstore/sigstore-go/pkg/root"
 	"github.com/sigstore/sigstore-go/pkg/tuf"
 	"github.com/theupdateframework/go-tuf/v2/metadata"
+
+	"github.com/forkcloser/go-filesystem/flock"
 )
 
 const (
@@ -93,13 +94,13 @@ func (t Trust) lock() (func(), error) {
 		return nil, fmt.Errorf("%w: %w", ErrTrust, err)
 	}
 
-	held, err := flock.Lock(path)
+	held, err := flock.Exclusive(path)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrTrust, err)
 	}
 
 	return func() {
-		_ = flock.Unlock(held)
+		_ = held.Unlock()
 	}, nil
 }
 

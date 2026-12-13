@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mycophonic/primordium/filesystem"
+	filesystem "github.com/forkcloser/go-filesystem"
 
 	"github.com/forkcloser/hermetic/internal/approval"
 	hostconfig "github.com/forkcloser/hermetic/internal/host"

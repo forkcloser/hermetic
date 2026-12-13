@@ -20,8 +20,13 @@ golangci:
             allow:
               # The fleet's TOML: strict decoding of the manifest and the lock.
               - github.com/forkcloser/go-toml
-              # The fleet's digest type, file locks and atomic write.
+              # The fleet's digest type.
               - github.com/mycophonic/primordium
+              # The fleet's file primitives: where an application keeps its files,
+              # file locks, a write that replaces a file whole; and os itself with
+              # files that can be renamed while open on Windows.
+              - github.com/forkcloser/go-filesystem
+              - github.com/forkcloser/go-xos
               # The fleet's HTTP transports, by level of TLS: internal/fetch alone.
               - github.com/forkcloser/go-xhttp
               # The fleet's xz and zstd readers: the standard library has neither.
