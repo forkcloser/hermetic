@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/forkcloser/hermetic/internal/minisign"
 	"github.com/forkcloser/hermetic/internal/platform"
 )
 
@@ -16,6 +17,10 @@ const (
 	// EvidenceSigstore is a sigstore bundle the publisher serves: over the
 	// file, or over a file of checksums that lists it.
 	EvidenceSigstore = "sigstore"
+	// EvidenceMinisign is a minisign signature the publisher serves, by a key
+	// the entry holds: over the file, or over a file of checksums that lists
+	// it. It says who released the file, and nothing of how it was built.
+	EvidenceMinisign = "minisign"
 )
 
 // Runners a signing workflow may have run on.
@@ -35,6 +40,19 @@ type Authenticity struct {
 	Attestation *Identity
 	// Sigstore, when set, is a bundle the publisher serves.
 	Sigstore *Sigstore
+	// Minisign, when set, is a signature the publisher serves.
+	Minisign *Minisign
+}
+
+// Minisign is a signature the publisher serves, and the key it must be by.
+type Minisign struct {
+	// Signature is where the signature is, with placeholders.
+	Signature string
+	// Checksums, when set, is the file the signature signs: one of checksums,
+	// which must list the tool's file.
+	Checksums string
+	// Key is the publisher's public key, as minisign writes it.
+	Key string
 }
 
 // Identity is a publisher, as the project trusts it.
@@ -86,6 +104,10 @@ func (t Tool) Evidence() []string {
 		kinds = append(kinds, EvidenceSigstore)
 	}
 
+	if t.Authenticity.Minisign != nil {
+		kinds = append(kinds, EvidenceMinisign)
+	}
+
 	return kinds
 }
 
@@ -97,6 +119,14 @@ func (t Tool) Signed(target platform.Platform) (bundle, checksums string) {
 	return expand.Replace(t.Authenticity.Sigstore.Bundle), expand.Replace(t.Authenticity.Sigstore.Checksums)
 }
 
+// Minisigned is where the tool's minisign signature is for a platform, and the
+// file of checksums it signs, or empty when it signs the tool's file.
+func (t Tool) Minisigned(target platform.Platform) (signature, checksums string) {
+	expand := strings.NewReplacer(append(t.expansions(target), urlPlaceholder, t.Asset(target).URL)...)
+
+	return expand.Replace(t.Authenticity.Minisign.Signature), expand.Replace(t.Authenticity.Minisign.Checksums)
+}
+
 // Ref is the ref a source of the tool is built from, for the tool's version.
 func (t Tool) Ref(from Source) string {
 	return strings.NewReplacer(versionPlaceholder, t.Version, tagPlaceholder, t.Release()).Replace(from.Ref)
@@ -104,8 +134,15 @@ func (t Tool) Ref(from Source) string {
 
 // authenticity, identity and the rest are the manifest as TOML holds it.
 type authenticity struct {
-	Attestation *identity `toml:"attestation"`
-	Sigstore    *sigstore `toml:"sigstore"`
+	Attestation *identity   `toml:"attestation"`
+	Sigstore    *sigstore   `toml:"sigstore"`
+	Minisign    *minisigned `toml:"minisign"`
+}
+
+type minisigned struct {
+	Signature string `toml:"signature"`
+	Checksums string `toml:"checksums"`
+	Key       string `toml:"key"`
 }
 
 type identity struct {
@@ -181,7 +218,34 @@ func checkAuthenticity(table string, read authenticity) (Authenticity, error) {
 		checked.Sigstore = &Sigstore{Identity: who, Bundle: read.Sigstore.Bundle, Checksums: read.Sigstore.Checksums}
 	}
 
+	if read.Minisign != nil {
+		signed, err := checkMinisign(table+".authenticity.minisign", *read.Minisign)
+		if err != nil {
+			return Authenticity{}, err
+		}
+
+		checked.Minisign = &signed
+	}
+
 	return checked, nil
+}
+
+// checkMinisign checks a signature an entry names, and the key it must be by.
+func checkMinisign(where string, read minisigned) (Minisign, error) {
+	if err := checkMaterial(where+".signature", read.Signature, true); err != nil {
+		return Minisign{}, err
+	}
+
+	if err := checkMaterial(where+".checksums", read.Checksums, false); err != nil {
+		return Minisign{}, err
+	}
+
+	if _, err := minisign.ParseKey(read.Key); err != nil {
+		return Minisign{}, fmt.Errorf("%w: %s.key = %q: %w: it is the line of base64 in the publisher's .pub file",
+			ErrInvalid, where, read.Key, err)
+	}
+
+	return Minisign(read), nil
 }
 
 // checkMaterial checks where a piece of evidence is: an https URL, written whole
@@ -275,6 +339,14 @@ func (a Authenticity) decisions() []string {
 		lines = append(lines,
 			line("authenticity.sigstore.bundle", a.Sigstore.Bundle),
 			line("authenticity.sigstore.checksums", a.Sigstore.Checksums),
+		)
+	}
+
+	if a.Minisign != nil {
+		lines = append(lines,
+			line("authenticity.minisign.signature", a.Minisign.Signature),
+			line("authenticity.minisign.checksums", a.Minisign.Checksums),
+			line("authenticity.minisign.key", a.Minisign.Key),
 		)
 	}
 

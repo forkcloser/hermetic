@@ -102,6 +102,10 @@ What is there, and holds:
   checksums that lists it. A bundle holds when its signature does, its certificate
   comes from sigstore's authority and is logged, and its signature is in the
   transparency log.
+- **A minisign signature is evidence of who released a file**, and of nothing
+  about how it was built: `authenticity.minisign = { signature = "{url}.minisig",
+  key = "RW…" }`, over the file or over a file of checksums that lists it
+  (`checksums`). The key is the entry's, written by whoever writes the manifest.
 - **An identity is a source and a signer**, each matched against its own field of
   the certificate: the repository by name and by GitHub's numbers for it and its
   owner, the ref it was built from, the signing workflow, hosted runners. The
@@ -188,8 +192,11 @@ What is there, and holds:
 
 What is not there:
 
-- Evidence: no minisign, no OpenPGP, no release attestation, no sigstore signature
-  that is not a bundle. Only sigstore's public trust root: GitHub's own, which
+- Evidence: no OpenPGP, no release attestation, no sigstore signature that is not
+  a bundle. minisign is Ed25519 over the file's digest: a signature of the file
+  itself (minisign before 0.10) is refused, and so is one by an SLH-DSA key
+  (`.minisig2`, minisign 2), which nothing here verifies. `add` finds no minisign
+  signature: the key is not the release's to give. Only sigstore's public trust root: GitHub's own, which
   signs for private repositories, is not there. Bundles are not kept, so nothing is verified
   again offline, and there is no `verify` command.
 - The refresh of the trust root over TUF has no test of its own; it was run
@@ -252,6 +259,7 @@ internal/run         hand the process over to a command
 internal/fetch       the one door to the network
 internal/lockfile    the lock: read, write, stale or not
 internal/manifest    the manifest: read, strictly
+internal/minisign    a minisign signature against a key
 internal/store       blobs and trees by digest
 internal/host        the host configuration
 internal/root        hermetic's variables, and every path under the root
