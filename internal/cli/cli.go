@@ -312,7 +312,9 @@ func (a App) open(offline bool) (session, error) {
 
 	settings.Offline = settings.Offline || offline
 
-	held, err := store.Open(settings.Root.Store(), settings.Root.Verified(), store.Limits{})
+	held, err := store.Open(store.Places{
+		Trees: settings.Root.Store(), Blobs: settings.Root.Downloads(), Verified: settings.Root.Verified(),
+	}, store.Limits{})
 	if err != nil {
 		return session{}, err
 	}
