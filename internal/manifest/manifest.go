@@ -272,6 +272,31 @@ func Parse(content []byte) (Manifest, error) {
 	return parsed, nil
 }
 
+// The tables of a manifest that hold its packages.
+const (
+	tableTools     = "tools"
+	tableArtifacts = "artifacts"
+)
+
+// Package is the entry of a tool or of an artifact, by its name: the two share
+// their names, and what moves a version or reads an entry does not tell them
+// apart. Artifact says which it is.
+func (m Manifest) Package(name string) (entry Tool, artifact, found bool) {
+	if entry, found = m.Tools[name]; found {
+		return entry, false, true
+	}
+
+	entry, found = m.Artifacts[name]
+
+	return entry, found, found
+}
+
+// Packages is the names of the manifest's tools, then of its artifacts, each in
+// order.
+func (m Manifest) Packages() []string {
+	return slices.Concat(slices.Sorted(maps.Keys(m.Tools)), slices.Sorted(maps.Keys(m.Artifacts)))
+}
+
 // artifacts checks the artifacts of a manifest whose tools are read, and keeps
 // them.
 func (m Manifest) artifacts(read map[string]artifact) error {

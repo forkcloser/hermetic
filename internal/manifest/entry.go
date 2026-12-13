@@ -45,15 +45,15 @@ func Add(content []byte, name string, entry Tool) ([]byte, error) {
 	return added, nil
 }
 
-// Remove returns a manifest without a tool's entry, the comments above its
-// sections gone with them, and every other byte as it was.
+// Remove returns a manifest without the entry of a tool or of an artifact, the
+// comments above its sections gone with them, and every other byte as it was.
 func Remove(content []byte, name string) ([]byte, error) {
 	document, err := toml.Parse(content)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 
-	if err := document.Delete(toml.Key("tools", name)); err != nil {
+	if err := document.Delete(toml.Key(tableOf(content, name), name)); err != nil {
 		return nil, fmt.Errorf("remove %s: %w", name, err)
 	}
 

@@ -141,3 +141,109 @@ func TestAnArtifactThatChangesIsStale(t *testing.T) {
 	rigged.must("lock")
 	rigged.must("install")
 }
+
+// releasedArtifactRig is [releasedRig], with a file of each release the project
+// uses and never runs, and one that has no version.
+func releasedArtifactRig(t *testing.T) rig {
+	t.Helper()
+
+	rigged := releasedRig(t)
+
+	for _, version := range []string{"1.0.0", "1.1.0", "1.2.0"} {
+		rigged.publisher.Set("/"+greetRepository+"/releases/download/v"+version+"/notes.txt",
+			[]byte("notes of "+version+"\n"))
+	}
+
+	rigged.publisher.Set("/words/words.txt", []byte("one two\n"))
+
+	rigged.write(rigged.read(rigged.manifestPath()) + `
+[artifacts.notes]
+source = "` + rigged.publisher.URL + `/` + greetRepository + `/releases/download/{tag}/notes.txt"
+version = "1.0.0"   # the notes read
+tag = "v{version}"
+opt-out.authenticity = "a test's file, signed by nobody"
+
+[artifacts.words]
+source = "` + rigged.publisher.URL + `/words/words.txt"
+opt-out.authenticity = "a test's file, signed by nobody"
+`)
+	rigged.must("lock")
+
+	return rigged
+}
+
+func TestAnArtifactIsUpdatedAsAToolIs(t *testing.T) {
+	t.Parallel()
+
+	rigged := releasedArtifactRig(t)
+	before := rigged.read(rigged.manifestPath())
+
+	outdated := rigged.must("outdated")
+	if !strings.Contains(outdated, "notes 1.0.0 → 1.1.0, published") || strings.Contains(outdated, "words") {
+		t.Errorf("outdated: %q", outdated)
+	}
+
+	ran := rigged.hermetic(rigged.environ(), "update")
+	if ran.status != 0 || ran.stdout != "greet 1.0.0 → 1.1.0\nnotes 1.0.0 → 1.1.0\n" {
+		t.Fatalf("update: status %d, stdout %q, stderr %q", ran.status, ran.stdout, ran.stderr)
+	}
+
+	// The versions' bytes, and no other: the comments are still there.
+	if got, want := rigged.read(rigged.manifestPath()), strings.ReplaceAll(before, `"1.0.0"`, `"1.1.0"`); got != want {
+		t.Errorf("the manifest:\n%s\nwant:\n%s", got, want)
+	}
+
+	// The version named, inside the cooldown: taken, and said to be young.
+	ran = rigged.hermetic(rigged.environ(), "update", "notes@1.2.0")
+	if ran.status != 0 || ran.stdout != "notes 1.1.0 → 1.2.0\n" ||
+		!strings.Contains(ran.stderr, "inside the cooldown") {
+		t.Fatalf("update notes@1.2.0: status %d, stdout %q, stderr %q", ran.status, ran.stdout, ran.stderr)
+	}
+
+	shown := rigged.must("show", "notes")
+	for _, line := range []string{
+		"notes 1.2.0\n", "every platform\n",
+		"  url\t" + rigged.publisher.URL + "/" + greetRepository + "/releases/download/v1.2.0/notes.txt\n",
+		"gives up\tauthenticity: a test's file, signed by nobody\n",
+	} {
+		if !strings.Contains(shown, line) {
+			t.Errorf("show does not say %q:\n%s", line, shown)
+		}
+	}
+
+	if where := rigged.must("path", "notes"); rigged.read(strings.TrimSpace(where)) != "notes of 1.2.0\n" {
+		t.Errorf("path: %q", where)
+	}
+
+	// One file, with no version, is nothing an update moves.
+	if ran = rigged.hermetic(rigged.environ(), "update", "words"); ran.status != cli.ExitFailure ||
+		!strings.Contains(ran.stderr, "words has no version") {
+		t.Errorf("update words: %+v", ran)
+	}
+
+	if ran = rigged.hermetic(rigged.environ(), "update", "nothing"); ran.status != cli.ExitUnknown {
+		t.Errorf("update nothing: %+v", ran)
+	}
+}
+
+func TestAnArtifactIsRemovedAsAToolIs(t *testing.T) {
+	t.Parallel()
+
+	rigged := releasedArtifactRig(t)
+
+	rigged.must("remove", "notes")
+
+	if written := rigged.read(rigged.manifestPath()); strings.Contains(written, "notes") ||
+		!strings.Contains(written, "[artifacts.words]") || !strings.Contains(written, "[tools.greet]") {
+		t.Errorf("the manifest:\n%s", written)
+	}
+
+	if listed := rigged.must("list"); strings.Contains(listed, "notes") || !strings.Contains(listed, "words") {
+		t.Errorf("list: %q", listed)
+	}
+
+	if gone := rigged.hermetic(rigged.environ(), "show", "notes"); gone.status != cli.ExitUnknown ||
+		!strings.Contains(gone.stderr, "greet, words") {
+		t.Errorf("show notes: %+v", gone)
+	}
+}

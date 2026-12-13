@@ -17,18 +17,26 @@ import (
 	"github.com/forkcloser/hermetic/internal/verify"
 )
 
-// wanted is one tool an update is asked for, and the version when one is named.
+// errNoVersion is the error for an update of what has no version.
+var errNoVersion = errors.New("nothing to update")
+
+// wanted is one tool or artifact an update is asked for, and the version when
+// one is named.
 type wanted struct {
 	name, version string
 }
 
-// targets reads what an update names, "<tool>" or "<tool>@<version>"; every
-// tool of the manifest when it names none.
+// targets reads what an update names, "<name>" or "<name>@<version>"; every
+// tool and artifact of the manifest when it names none.
 func targets(named []string, from manifest.Manifest) ([]wanted, error) {
 	if len(named) == 0 {
-		all := make([]wanted, 0, len(from.Tools))
-		for _, name := range slices.Sorted(maps.Keys(from.Tools)) {
-			all = append(all, wanted{name: name})
+		var all []wanted
+
+		for _, name := range from.Packages() {
+			// An artifact with no version is one file, which nothing updates.
+			if entry, _, _ := from.Package(name); entry.Version != "" {
+				all = append(all, wanted{name: name})
+			}
 		}
 
 		return all, nil
@@ -39,8 +47,14 @@ func targets(named []string, from manifest.Manifest) ([]wanted, error) {
 	for _, each := range named {
 		name, version, _ := strings.Cut(each, "@")
 
-		if _, found := from.Tools[name]; !found {
-			return nil, fmt.Errorf("%w: the project has no tool named %s", ErrUnknown, name)
+		entry, _, found := from.Package(name)
+
+		switch {
+		case !found:
+			return nil, fmt.Errorf("%w: the project has no tool and no artifact named %s", ErrUnknown, name)
+		case entry.Version == "":
+			return nil, fmt.Errorf("%w: %s has no version: its source is one file, which nothing updates",
+				errNoVersion, name)
 		}
 
 		if slices.ContainsFunc(asked, func(other wanted) bool { return other.name == name }) {
@@ -219,7 +233,7 @@ func (u *updating) latest(
 // tool decides the version one tool is updated to, and writes it in the
 // manifest's bytes.
 func (u *updating) tool(ctx context.Context, asked wanted) error {
-	entry := u.from.Tools[asked.name]
+	entry, _, _ := u.from.Package(asked.name)
 	cooldown := u.from.CooldownOf(u.resolver.Origin(entry))
 	target := asked.version
 
@@ -249,7 +263,7 @@ func (u *updating) tool(ctx context.Context, asked wanted) error {
 
 		u.content = changed
 		u.changes = append(u.changes, fmt.Sprintf("%s %s → %s", asked.name, entry.Version, target))
-		entry = rewritten.Tools[asked.name]
+		entry, _, _ = rewritten.Package(asked.name)
 	}
 
 	if u.acceptSigner {
@@ -352,8 +366,12 @@ func (a App) outdated(ctx context.Context, arguments []string) error {
 
 	resolver, from := a.resolver(opened), opened.project.Manifest
 
-	for _, name := range slices.Sorted(maps.Keys(from.Tools)) {
-		entry := from.Tools[name]
+	for _, name := range from.Packages() {
+		entry, _, _ := from.Package(name)
+		if entry.Version == "" {
+			continue
+		}
+
 		cooldown := from.CooldownOf(resolver.Origin(entry))
 
 		latest, err := resolver.Latest(ctx, name, entry, cooldown)

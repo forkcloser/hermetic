@@ -234,8 +234,8 @@ func (a App) remove(ctx context.Context, arguments []string) error {
 		return fmt.Errorf("%s: %w", opened.project.ManifestPath(), err)
 	}
 
-	if _, found := from.Tools[rest[0]]; !found {
-		return fmt.Errorf("%w: the project has no tool named %s", ErrUnknown, rest[0])
+	if _, _, found := from.Package(rest[0]); !found {
+		return fmt.Errorf("%w: the project has no tool and no artifact named %s", ErrUnknown, rest[0])
 	}
 
 	changed, err := manifest.Remove(content, rest[0])
