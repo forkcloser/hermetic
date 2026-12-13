@@ -299,6 +299,30 @@ func TestAnEntryThatNamesNoExecutableIsToldWhichThereAre(t *testing.T) {
 	}
 }
 
+func TestAnEntryForWindowsIsToldWhichProgramsThereAre(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+
+	// An archive made on Windows marks nothing executable.
+	rigged.publisher.Set("/fmt/v1.4.2/fmt_windows_amd64.tar.gz", releasetest.TarGz(t,
+		releasetest.File{Name: "fmt/bin/fmt.exe", Body: "fmt for Windows"},
+		releasetest.File{Name: "fmt/README", Body: "read me"}))
+
+	_, err := rigged.resolver.Lock(
+		t.Context(),
+		rigged.manifestFor(t,
+			`platforms = ["darwin/arm64", "linux/amd64"]`, `platforms = ["windows/amd64"]`,
+			`"fmt/bin/fmt"`, `"fmt.exe"`),
+		lockfile.Lock{},
+		resolve.Allowed{},
+	)
+	if !errors.Is(err, resolve.ErrDescription) ||
+		!strings.Contains(err.Error(), "its executable files: fmt/bin/fmt.exe") {
+		t.Fatalf("Lock = %v, want the program the archive holds named", err)
+	}
+}
+
 // newFetch is a client, or the end of the test.
 func newFetch(t *testing.T, options fetch.Options) *fetch.Client {
 	t.Helper()
