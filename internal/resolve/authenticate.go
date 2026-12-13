@@ -60,11 +60,29 @@ func (r Resolver) authenticate(
 		provenance = provenance || statement.Provenance()
 	}
 
+	if err := r.keyed(ctx, entry, target, file, blob, exchange); err != nil {
+		return false, err
+	}
+
+	return provenance, nil
+}
+
+// keyed verifies the evidence an entry names that is by a key or a certificate
+// the entry holds or pins: it says who released the file, and nothing of how it
+// was built.
+func (r Resolver) keyed(
+	ctx context.Context,
+	entry manifest.Tool,
+	target platform.Platform,
+	file string,
+	blob digest.Digest,
+	exchange fetch.KeyExchange,
+) error {
 	if signed := entry.Authenticity.Minisign; signed != nil {
 		signature, checksums := entry.Minisigned(target)
 
 		if err := r.minisigned(ctx, signed.Key, signature, checksums, file, blob, exchange); err != nil {
-			return false, fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceMinisign, err)
+			return fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceMinisign, err)
 		}
 	}
 
@@ -73,11 +91,19 @@ func (r Resolver) authenticate(
 
 		err := r.openPGPSigned(ctx, pgp{signed.Fingerprint, key, signature, checksums}, file, blob, exchange)
 		if err != nil {
-			return false, fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceOpenPGP, err)
+			return fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceOpenPGP, err)
 		}
 	}
 
-	return provenance, nil
+	if signed := entry.Authenticity.CMS; signed != nil {
+		signature, root := entry.CMSSigned(target)
+
+		if err := r.cmsSigned(ctx, *signed, signature, root, blob, exchange); err != nil {
+			return fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceCMS, err)
+		}
+	}
+
+	return nil
 }
 
 // minisigned verifies a minisign signature the publisher serves, by the key the
