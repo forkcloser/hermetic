@@ -105,6 +105,14 @@ func (t Tool) render(name string) []byte {
 		pair(&text, "key", signed.Key)
 	}
 
+	if signed := t.Authenticity.OpenPGP; signed != nil {
+		fmt.Fprintf(&text, "\n[%s.authenticity.openpgp]\n", table)
+		pair(&text, "signature", signed.Signature)
+		pair(&text, "checksums", signed.Checksums)
+		pair(&text, "key", signed.Key)
+		pair(&text, "fingerprint", signed.Fingerprint)
+	}
+
 	targets := slices.SortedFunc(maps.Keys(t.Platform), func(one, other platform.Platform) int {
 		return strings.Compare(one.String(), other.String())
 	})

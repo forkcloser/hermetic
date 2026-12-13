@@ -21,6 +21,11 @@ const (
 	// the entry holds: over the file, or over a file of checksums that lists
 	// it. It says who released the file, and nothing of how it was built.
 	EvidenceMinisign = "minisign"
+	// EvidenceOpenPGP is an OpenPGP signature the publisher serves, by a key
+	// the entry pins by its fingerprint: over the file, over a file of
+	// checksums that lists it, or within such a file, clearsigned. It says who
+	// released the file, and nothing of how it was built.
+	EvidenceOpenPGP = "openpgp"
 )
 
 // Runners a signing workflow may have run on.
@@ -33,6 +38,11 @@ const (
 
 const urlPlaceholder = "{url}"
 
+// Kinds is every kind of evidence there is.
+func Kinds() []string {
+	return []string{EvidenceAttestation, EvidenceSigstore, EvidenceMinisign, EvidenceOpenPGP}
+}
+
 // Authenticity is the evidence an entry says its publisher offers, and whom each
 // must be from. Every piece named is verified; none is optional.
 type Authenticity struct {
@@ -42,6 +52,23 @@ type Authenticity struct {
 	Sigstore *Sigstore
 	// Minisign, when set, is a signature the publisher serves.
 	Minisign *Minisign
+	// OpenPGP, when set, is a signature the publisher serves.
+	OpenPGP *OpenPGP
+}
+
+// OpenPGP is a signature the publisher serves, and the key it must be by.
+type OpenPGP struct {
+	// Signature, when set, is where a detached signature is, with
+	// placeholders: of the tool's file, or of Checksums when that is set.
+	Signature string
+	// Checksums is a file of checksums, which must list the tool's file. With
+	// no Signature it is clearsigned, and only the text signed is read.
+	Checksums string
+	// Key is where the publisher's public key block is. It is transport: a
+	// block from anywhere serves when it holds the key with Fingerprint.
+	Key string
+	// Fingerprint is the key's, whole: 40 hexadecimal digits, in capitals.
+	Fingerprint string
 }
 
 // Minisign is a signature the publisher serves, and the key it must be by.
@@ -108,6 +135,10 @@ func (t Tool) Evidence() []string {
 		kinds = append(kinds, EvidenceMinisign)
 	}
 
+	if t.Authenticity.OpenPGP != nil {
+		kinds = append(kinds, EvidenceOpenPGP)
+	}
+
 	return kinds
 }
 
@@ -127,6 +158,16 @@ func (t Tool) Minisigned(target platform.Platform) (signature, checksums string)
 	return expand.Replace(t.Authenticity.Minisign.Signature), expand.Replace(t.Authenticity.Minisign.Checksums)
 }
 
+// OpenPGPSigned is where the tool's OpenPGP signature, the file of checksums
+// and the publisher's key block are for a platform; signature or checksums is
+// empty when the entry names none.
+func (t Tool) OpenPGPSigned(target platform.Platform) (signature, checksums, key string) {
+	expand := strings.NewReplacer(append(t.expansions(target), urlPlaceholder, t.Asset(target).URL)...)
+	signed := t.Authenticity.OpenPGP
+
+	return expand.Replace(signed.Signature), expand.Replace(signed.Checksums), expand.Replace(signed.Key)
+}
+
 // Ref is the ref a source of the tool is built from, for the tool's version.
 func (t Tool) Ref(from Source) string {
 	return strings.NewReplacer(versionPlaceholder, t.Version, tagPlaceholder, t.Release()).Replace(from.Ref)
@@ -137,6 +178,14 @@ type authenticity struct {
 	Attestation *identity   `toml:"attestation"`
 	Sigstore    *sigstore   `toml:"sigstore"`
 	Minisign    *minisigned `toml:"minisign"`
+	OpenPGP     *openPGP    `toml:"openpgp"`
+}
+
+type openPGP struct {
+	Signature   string `toml:"signature"`
+	Checksums   string `toml:"checksums"`
+	Key         string `toml:"key"`
+	Fingerprint string `toml:"fingerprint"`
 }
 
 type minisigned struct {
@@ -176,7 +225,8 @@ var (
 	workflowPath   = regexp.MustCompile(
 		`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+/\.github/workflows/[A-Za-z0-9._-]+\.ya?ml$`,
 	)
-	refPattern = regexp.MustCompile(`^refs/(heads|tags)/[A-Za-z0-9._/{}*+-]+$`)
+	refPattern     = regexp.MustCompile(`^refs/(heads|tags)/[A-Za-z0-9._/{}*+-]+$`)
+	pgpFingerprint = regexp.MustCompile(`^[0-9A-Fa-f]{40}$`)
 )
 
 // checkAuthenticity checks the evidence an entry names; table names the entry.
@@ -218,6 +268,12 @@ func checkAuthenticity(table string, read authenticity) (Authenticity, error) {
 		checked.Sigstore = &Sigstore{Identity: who, Bundle: read.Sigstore.Bundle, Checksums: read.Sigstore.Checksums}
 	}
 
+	return checkKeyed(table, read, checked)
+}
+
+// checkKeyed checks the evidence an entry names that is by a key the entry
+// holds or pins, and adds it to what is checked.
+func checkKeyed(table string, read authenticity, checked Authenticity) (Authenticity, error) {
 	if read.Minisign != nil {
 		signed, err := checkMinisign(table+".authenticity.minisign", *read.Minisign)
 		if err != nil {
@@ -227,7 +283,51 @@ func checkAuthenticity(table string, read authenticity) (Authenticity, error) {
 		checked.Minisign = &signed
 	}
 
+	if read.OpenPGP != nil {
+		signed, err := checkOpenPGP(table+".authenticity.openpgp", *read.OpenPGP)
+		if err != nil {
+			return Authenticity{}, err
+		}
+
+		checked.OpenPGP = &signed
+	}
+
 	return checked, nil
+}
+
+// checkOpenPGP checks a signature an entry names, and the key it must be by.
+func checkOpenPGP(where string, read openPGP) (OpenPGP, error) {
+	if read.Signature == "" && read.Checksums == "" {
+		return OpenPGP{}, fmt.Errorf(
+			"%w: %s names neither a signature nor checksums: a detached signature of the file, "+
+				"one of a file of checksums, or checksums that are clearsigned",
+			ErrInvalid, where,
+		)
+	}
+
+	if err := checkMaterial(where+".signature", read.Signature, false); err != nil {
+		return OpenPGP{}, err
+	}
+
+	if err := checkMaterial(where+".checksums", read.Checksums, false); err != nil {
+		return OpenPGP{}, err
+	}
+
+	if err := checkMaterial(where+".key", read.Key, true); err != nil {
+		return OpenPGP{}, err
+	}
+
+	if !pgpFingerprint.MatchString(read.Fingerprint) {
+		return OpenPGP{}, fmt.Errorf(
+			"%w: %s.fingerprint = %q is not a key's whole fingerprint, 40 hexadecimal digits: "+
+				"a shorter key ID can be made to collide",
+			ErrInvalid, where, read.Fingerprint,
+		)
+	}
+
+	read.Fingerprint = strings.ToUpper(read.Fingerprint)
+
+	return OpenPGP(read), nil
 }
 
 // checkMinisign checks a signature an entry names, and the key it must be by.
@@ -347,6 +447,15 @@ func (a Authenticity) decisions() []string {
 			line("authenticity.minisign.signature", a.Minisign.Signature),
 			line("authenticity.minisign.checksums", a.Minisign.Checksums),
 			line("authenticity.minisign.key", a.Minisign.Key),
+		)
+	}
+
+	if a.OpenPGP != nil {
+		lines = append(lines,
+			line("authenticity.openpgp.signature", a.OpenPGP.Signature),
+			line("authenticity.openpgp.checksums", a.OpenPGP.Checksums),
+			line("authenticity.openpgp.key", a.OpenPGP.Key),
+			line("authenticity.openpgp.fingerprint", a.OpenPGP.Fingerprint),
 		)
 	}
 

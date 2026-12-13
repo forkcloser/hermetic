@@ -376,9 +376,14 @@ an approved name excepted (R7).
   publishes of its own release. A key of one kind never reads a signature of the
   other. The package is small and fuzzed; its one dependency is
   `golang.org/x/crypto/blake2b`, a hash the standard library does not have.
-- **D20. OpenPGP is the fleet's verifier.** limen has one (standard library only,
-  keys pinned by full fingerprint, RSA and Ed25519, SHA-2 only). It moves to a
-  shared module and gains detached binary signatures.
+- **D20. OpenPGP is verified here.** The verifier limen wrote for `limen pins`
+  lives in this repository (`internal/openpgp`: standard library only, version 4
+  keys and signatures, RSA and Ed25519, SHA-2 only, clearsigned text and
+  detached binary signatures), since artifacts replace `limen pins` and nothing
+  else in the fleet verifies OpenPGP. The entry pins the key by its whole
+  fingerprint; where the key block is fetched from is transport. A detached
+  signature of a file is checked over the blob as it streams from the store,
+  never over a copy in memory.
 - **D21. Trust roots are embedded, refreshed and snapshotted.** The sigstore
   public-good root and GitHub's ship in the binary and are refreshed over TUF only
   by commands that write the lock or verify from sources, under one lock in the
@@ -451,7 +456,7 @@ an approved name excepted (R7).
 | Archives | the standard library for tar, gzip, bzip2 and zip; `forkcloser/compress` for xz and zstd | nothing: the store writes every entry itself, through a handle on the tree |
 | Digests | primordium `digest`, held to SHA-256 by `internal/digest` | nothing; the tree digest is the store's |
 | HTTP | the standard library | nothing |
-| OpenPGP | limen's verifier | move to a shared module; detached binary signatures |
+| OpenPGP | `internal/openpgp`, taken from limen | limen deletes its own with `limen pins` |
 | sigstore | `sigstore-go` | nothing |
 | Errors, exit codes, logging | primordium `fault`, `app/shutdown`, `app/logger` | nothing |
 | CLI parsing | the standard library's `flag` | nothing |

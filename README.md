@@ -108,6 +108,16 @@ What is there, and holds:
   (`checksums`). The key is the entry's, written by whoever writes the manifest,
   and says which signature it reads: an Ed25519 key (`RW…`) a `.minisig`, an
   SLH-DSA key (`U0…`, minisign 2) a `.minisig2`.
+- **An OpenPGP signature is the same kind of evidence**, by a key the entry pins
+  by its whole fingerprint: `authenticity.openpgp = { signature = "{url}.asc",
+  key = "https://…", fingerprint = "<40 hexadecimal digits>" }`. The signature is
+  detached, of the file or of a file of checksums that lists it (`checksums`);
+  with `checksums` and no `signature`, the checksums are clearsigned, and only
+  the text signed is read. `key` is where a key block is, and is transport: a
+  block from anywhere serves when it holds the key pinned, and a signature by
+  any other key in it is refused. Keys and signatures are version 4, RSA or
+  Ed25519, with a SHA-2 digest; expiry and revocation are not read, the pin is
+  the decision.
 - **An identity is a source and a signer**, each matched against its own field of
   the certificate: the repository by name and by GitHub's numbers for it and its
   owner, the ref it was built from, the signing workflow, hosted runners. The
@@ -213,7 +223,7 @@ What is there, and holds:
 
 What is not there:
 
-- Evidence: no OpenPGP, no release attestation, no sigstore signature that is not
+- Evidence: no CMS, no release attestation, no sigstore signature that is not
   a bundle. A minisign signature of the file itself (minisign before 0.10) is
   refused: only one over the file's digest is read. `add` finds no minisign
   signature: the key is not the release's to give. Only sigstore's public trust root: GitHub's own, which
@@ -291,6 +301,7 @@ internal/fetch       the one door to the network
 internal/lockfile    the lock: read, write, stale or not
 internal/manifest    the manifest: read, strictly
 internal/minisign    a minisign signature against a key
+internal/openpgp     an OpenPGP signature, detached or clearsigned, against keys
 internal/store       blobs and trees by digest
 internal/host        the host configuration
 internal/root        hermetic's variables, and every path under the root

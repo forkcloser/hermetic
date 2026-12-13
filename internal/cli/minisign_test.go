@@ -18,6 +18,13 @@ import (
 // named: lines is the body of its authenticity.minisign table.
 func (r rig) minisigned(lines string) {
 	r.t.Helper()
+	r.authentic(manifest.EvidenceMinisign, lines)
+}
+
+// authentic writes the manifest of the rig's tool with one kind of evidence
+// named: lines is the body of its authenticity table of that kind.
+func (r rig) authentic(kind, lines string) {
+	r.t.Helper()
 
 	host, err := platform.Host()
 	if err != nil {
@@ -34,7 +41,7 @@ version = "v1.0.0"
 unpack = "none"
 provides = { greet = "greet-{os}-{arch}" }
 
-[tools.greet.authenticity.minisign]
+[tools.greet.authenticity.` + kind + `]
 ` + lines
 
 	if err := errors.Join(

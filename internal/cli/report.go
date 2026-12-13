@@ -141,6 +141,10 @@ func summarise(name string, entry manifest.Tool, locked lockfile.Tool, platforms
 		said.Trusts = append(said.Trusts, trusted{Evidence: manifest.EvidenceMinisign, Key: signed.Key})
 	}
 
+	if signed := entry.Authenticity.OpenPGP; signed != nil {
+		said.Trusts = append(said.Trusts, trusted{Evidence: manifest.EvidenceOpenPGP, Key: signed.Fingerprint})
+	}
+
 	return said
 }
 
