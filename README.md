@@ -189,7 +189,10 @@ What is there, and holds:
   `extract` it;
   it is the same file on every platform, held to the same evidence as a tool,
   locked by digest and installed with the tools. Nothing it holds is a name of
-  the environment. `hermetic path <name>` prints where it is, the directory of
+  the environment. `update`, `outdated`, `show` and `remove` take it by its
+  name as they take a tool, its versions listed the same way (`versions = {
+  github-tags = "…" }` when its file is not a release of GitHub's); one with no
+  version is one file, which nothing updates. `hermetic path <name>` prints where it is, the directory of
   an extracted one and the file itself otherwise, and a variable of the project
   refers to it, or to a tool's directory, as `{path:<name>}`.
 - A tool with no evidence says so: `opt-out.authenticity`, with a reason. `list`
@@ -277,8 +280,8 @@ What is not there:
 - `update` does not re-read a description: a release that renames its files is an
   edit of the entry. `--accept-signer` reads the signer from the first platform's
   file; locking then holds every platform to it.
-- An artifact is written by hand: `add`, `remove`, `update`, `outdated` and `show`
-  know tools alone. `{path:<name>}` is read in `env`, and nowhere else.
+- An artifact is written by hand: `add` knows tools alone. `{path:<name>}` is
+  read in `env`, and nowhere else.
 - The launcher: no tool has an environment of its own or runs unsealed
   (`unsealed`), nothing makes a project's names fail instead of standing aside
   (`fallthrough = "never"`), and the first typed name fetches every tool of the

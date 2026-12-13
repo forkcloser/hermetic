@@ -109,6 +109,9 @@ const usage = `usage:
                                    download
   hermetic version
 
+a <tool> is a tool or an artifact of the manifest, by its name; add takes tools
+alone.
+
 exit status, of hermetic's own failures (exec exits with its command's):
   1 failed   2 usage   10 not locked, or stale   11 not verified   12 offline
   13 network   14 no such project, tool or name   127 command not found
