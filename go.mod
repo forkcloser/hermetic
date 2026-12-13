@@ -4,6 +4,7 @@ go 1.27.0
 
 require (
 	github.com/forkcloser/go-compress v0.3.1-0.20261202005629-10943fd37b7c
+	github.com/forkcloser/go-filesystem v0.0.0-20261213083509-9c1909d6d138
 	github.com/forkcloser/go-toml v0.0.0-20261123021535-13b3dce63361
 	github.com/forkcloser/go-xhttp v0.0.0-20261206183941-9eb57732f38e
 	github.com/klauspost/compress v1.20.5
@@ -78,7 +79,7 @@ require (
 	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/net v0.62.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/term v0.48.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261026165753-2ffab32bce7e // indirect

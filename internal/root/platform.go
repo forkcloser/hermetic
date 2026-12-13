@@ -2,37 +2,38 @@ package root
 
 import (
 	"fmt"
-	"sync"
 
-	"github.com/mycophonic/primordium/filesystem/dirs"
+	"github.com/forkcloser/go-filesystem/dirs"
 )
 
 // application names hermetic's directories under the platform's.
 const application = "hermetic"
 
-var named sync.Once //nolint:gochecknoglobals // dirs takes its name once per process.
-
 // Platform is where this process's operating system puts hermetic's files, read
-// from the process's own environment. It creates the directories it names.
+// from the process's own environment. It names the directories, and creates
+// none: whoever writes under one makes it.
 func Platform() (Locations, error) {
-	named.Do(func() { dirs.SetAppName(application) })
+	hermetic, err := dirs.For(application)
+	if err != nil {
+		return Locations{}, fmt.Errorf("hermetic's directories: %w", err)
+	}
 
-	config, err := dirs.ConfigDir()
+	config, err := hermetic.Config()
 	if err != nil {
 		return Locations{}, fmt.Errorf("the configuration directory: %w", err)
 	}
 
-	data, err := dirs.DataDir()
+	data, err := hermetic.Data()
 	if err != nil {
 		return Locations{}, fmt.Errorf("the data directory: %w", err)
 	}
 
-	state, err := dirs.StateDir()
+	state, err := hermetic.State()
 	if err != nil {
 		return Locations{}, fmt.Errorf("the state directory: %w", err)
 	}
 
-	cache, err := dirs.CacheDir()
+	cache, err := hermetic.Cache()
 	if err != nil {
 		return Locations{}, fmt.Errorf("the cache directory: %w", err)
 	}
