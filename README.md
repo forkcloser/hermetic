@@ -173,7 +173,8 @@ What is there, and holds:
   and locks; it says which later version waits, and from when. `lock` never makes
   the decision: of a `version` edited by hand or by a bot it refuses one inside
   the cooldown or older, naming the command that takes it
-  (`hermetic update <tool>@<version>`, `--allow-downgrade`). A release is as young
+  (`hermetic update <tool>@<version>`, `--allow-downgrade`); versions that wait
+  are refused together, with the one command that takes them. A release is as young
   as the last file replaced in it.
 - **`add` writes an entry from a release**: the latest version past the cooldown
   or the one named, the file of each platform recognised by its name, what each
