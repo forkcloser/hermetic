@@ -520,7 +520,7 @@ requirements pass their tests on every platform of X1.
 3. **Typed names.** `hermetic-launch`, links, `allow`, `disallow`, the global
    manifest, `setup`, `doctor`, `env`, `locations`. R4–R8, R10–R15, H9.
 4. **The fleet moves.** hermetic's own registry with the fleet's tools, includes,
-   `migrate`, limen's recipes and setup step on the new CLI. M8, U5, U6, X2, X3.
+   limen's recipes and setup step on the new CLI. M8, U5, U6, X2, X3.
 5. **Administration and reach.** Policy, mirrors, `vendor`, `sbom`, `store prune`,
    the aqua importer, artifacts at a commit, other forges. P1, P2, H7, H8, A2, S4,
    U8, U10.

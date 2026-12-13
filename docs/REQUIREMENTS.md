@@ -156,7 +156,8 @@ already implies, asked before any typed name resolves to the project.
 - **M8** A manifest may include other manifests from the same repository, each with
   its own lock beside it. The effective manifest is the union. A name provided twice
   on one platform is an error unless the including entry says which include it
-  overrides; an include may exclude names; the including manifest's platforms govern.
+  overrides; an include may exclude names; the including manifest's platforms govern,
+  and a tool of an include that is for none of them is not the project's.
   Includes may nest; a cycle is an error.
 - **M9** A directory's project is the nearest manifest above it, within its
   repository: the search stops at the repository boundary. A worktree or a nested
@@ -366,11 +367,12 @@ already implies, asked before any typed name resolves to the project.
 
 - **X1** Platforms of the first release: darwin/arm64, linux/amd64, linux/arm64,
   linux/amd64-musl, linux/arm64-musl, windows/amd64, windows/arm64.
-- **X2** `hermetic migrate` reads the aqua-based hermetic's project files and writes
-  a manifest, reporting what it could not carry over. *(later)*
-- **X3** Both generations work in one repository during the switch: their project
-  files have different names. They do not share an environment: each refuses the
-  other's `HERMETIC_*` variables (H4), and a process runs one of them.
+- **X2** Nothing is migrated from the aqua-based hermetic: its project files are not
+  read, and a directory it kept its files in is refused as a root, with the command
+  that removes it.
+- **X3** The two generations share no file and no environment: their project files
+  have different names, each refuses the other's `HERMETIC_*` variables (H4), and a
+  process runs one of them.
 
 ## The manifest and the lock
 
@@ -484,7 +486,8 @@ provides = { fmt = "fmt" }
 
 ```
 hermetic init --platforms <list> [--include <path>]…
-hermetic add [--global] <source> | <registry>:<alias>[@<version>] [--from <registry>] [--signer <identity>]
+hermetic add [--global] <source> | <registry>:<alias>[@<version>] [--from <registry>] [--name <name>]
+             [--signer <identity>] [--ref <ref>]
              [--opt-out <protection>=<why>]… [--missing <record>=<why>]… [--exclude <platform>=<why>]…
 hermetic add --artifact <name> <source> […]
 hermetic update [<name>[@<version>]…] [--accept-signer] [--allow-downgrade] [--no-cooldown]
@@ -499,7 +502,8 @@ hermetic allow | disallow
 hermetic list | show <name> | path <package> | which <name> | locations     (each with --json)
 hermetic verify [--changed <base> | --refetch | --offline] [--no-opt-outs]
 hermetic setup | doctor | version | root
-hermetic vendor <dir> | sbom | store prune | migrate | cache-key             (later)
+hermetic store prune
+hermetic vendor <dir> | sbom | cache-key                                    (later)
 ```
 
 Settings with no command of their own (locations, `env`, `path`, `pass-env`,
