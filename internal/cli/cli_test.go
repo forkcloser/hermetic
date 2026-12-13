@@ -134,7 +134,8 @@ func (r rig) hermetic(environ []string, args ...string) outcome {
 		Args: args, Environ: environ, Dir: r.project,
 		Stdout: &stdout, Stderr: &stderr, Roots: r.publisher.Roots,
 		GitHub: r.publisher.URL, GitHubWeb: r.publisher.URL, Now: r.now,
-		TrustRoot: verifytest.Read(r.t, verifytest.TrustRoot),
+		TrustRoot:       verifytest.Read(r.t, verifytest.TrustRoot),
+		GitHubTrustRoot: verifytest.Read(r.t, verifytest.GitHubTrustRoot),
 	}.Run(r.t.Context())
 
 	return outcome{status, stdout.String(), stderr.String()}

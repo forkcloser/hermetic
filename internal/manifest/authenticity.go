@@ -31,6 +31,11 @@ const (
 	// the entry pins by its fingerprint. It says who released the file, and
 	// nothing of how it was built.
 	EvidenceCMS = "cms"
+	// EvidenceRelease is what GitHub itself states of a release it holds
+	// immutable: that the file is one of the release with the entry's tag, of
+	// the repository the entry names. It says where the file was published,
+	// and nothing of how it was built.
+	EvidenceRelease = "release"
 )
 
 // Runners a signing workflow may have run on.
@@ -45,7 +50,9 @@ const urlPlaceholder = "{url}"
 
 // Kinds is every kind of evidence there is.
 func Kinds() []string {
-	return []string{EvidenceAttestation, EvidenceSigstore, EvidenceMinisign, EvidenceOpenPGP, EvidenceCMS}
+	return []string{
+		EvidenceAttestation, EvidenceSigstore, EvidenceMinisign, EvidenceOpenPGP, EvidenceCMS, EvidenceRelease,
+	}
 }
 
 // Authenticity is the evidence an entry says its publisher offers, and whom each
@@ -61,6 +68,17 @@ type Authenticity struct {
 	OpenPGP *OpenPGP
 	// CMS, when set, is a signature the publisher serves.
 	CMS *CMS
+	// Release, when set, is the repository whose release GitHub must state
+	// the file is of.
+	Release *Released
+}
+
+// Released is a repository of GitHub, pinned by name and by GitHub's numbers
+// for it and for its owner: the one whose release, with the entry's tag, holds
+// the file.
+type Released struct {
+	Repository  string
+	ID, OwnerID int64
 }
 
 // CMS is a signature the publisher serves, and the certificate it must be by.
@@ -166,6 +184,10 @@ func (t Tool) Evidence() []string {
 		kinds = append(kinds, EvidenceCMS)
 	}
 
+	if t.Authenticity.Release != nil {
+		kinds = append(kinds, EvidenceRelease)
+	}
+
 	return kinds
 }
 
@@ -215,6 +237,13 @@ type authenticity struct {
 	Minisign    *minisigned `toml:"minisign"`
 	OpenPGP     *openPGP    `toml:"openpgp"`
 	CMS         *cmsSigned  `toml:"cms"`
+	Release     *released   `toml:"release"`
+}
+
+type released struct {
+	Repository string `toml:"repository"`
+	ID         int64  `toml:"id"`
+	OwnerID    int64  `toml:"owner-id"`
 }
 
 type cmsSigned struct {
@@ -344,6 +373,25 @@ func checkKeyed(table string, read authenticity, checked Authenticity) (Authenti
 		}
 
 		checked.CMS = &signed
+	}
+
+	if read.Release != nil {
+		where := table + ".authenticity.release"
+
+		switch {
+		case !repositoryName.MatchString(read.Release.Repository):
+			return Authenticity{}, fmt.Errorf("%w: %s.repository = %q is not owner/repository",
+				ErrInvalid, where, read.Release.Repository)
+		case read.Release.ID <= 0 || read.Release.OwnerID <= 0:
+			return Authenticity{}, fmt.Errorf(
+				"%w: %s: id and owner-id are required: GitHub's numbers for %s and its owner, "+
+					"which a rename or a new owner of the name does not keep (gh api repos/%s --jq '.id, .owner.id')",
+				ErrInvalid, where, read.Release.Repository, read.Release.Repository,
+			)
+		}
+
+		stated := Released(*read.Release)
+		checked.Release = &stated
 	}
 
 	return checked, nil
@@ -550,6 +598,14 @@ func (a Authenticity) decisions() []string {
 			line("authenticity.cms.common-name", a.CMS.CommonName),
 			line("authenticity.cms.root", a.CMS.Root),
 			line("authenticity.cms.fingerprint", a.CMS.Fingerprint),
+		)
+	}
+
+	if a.Release != nil {
+		lines = append(lines,
+			line("authenticity.release.repository", a.Release.Repository),
+			line("authenticity.release.id", strconv.FormatInt(a.Release.ID, 10)),
+			line("authenticity.release.owner-id", strconv.FormatInt(a.Release.OwnerID, 10)),
 		)
 	}
 

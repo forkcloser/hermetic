@@ -2,6 +2,7 @@ package verify
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -24,13 +25,33 @@ const (
 	trustLock          = "lock"
 )
 
-// Trust is where the sigstore trust root comes from: the keys of the authority
-// that issues signing certificates, and of the logs.
+// gitHubRoot is the root of trust of GitHub's own sigstore, the third version of
+// it, from which its repository leads to the current one.
+//
+//go:embed github-root.json
+var gitHubRoot []byte
+
+// gitHubMirror is where GitHub publishes the trust root of its own sigstore.
+const gitHubMirror = "https://tuf-repo.github.com"
+
+// authority is a sigstore: whose it is, the root of trust built in for it, and
+// where its trust root is published.
+type authority struct {
+	whose, mirror string
+	root          []byte
+}
+
+// Trust is where the trust roots come from: the keys of the authorities that
+// issue signing certificates, of the logs, and of who dates a signature.
 type Trust struct {
 	// Root, when set, is the trust root itself, as sigstore's trusted_root.json:
 	// for a sigstore that is not the public one. Nothing is then refreshed.
 	Root []byte
-	// Dir keeps the public trust root between runs. It starts from the root of
+	// GitHub, when set, is the trust root of GitHub's own sigstore, which
+	// signs what GitHub itself states, in the same form. Nothing is then
+	// refreshed.
+	GitHub []byte
+	// Dir keeps the trust roots between runs. Each starts from the root of
 	// trust built into hermetic.
 	Dir string
 	// Get reads what is at an https URL, up to limit bytes; what the server
@@ -39,10 +60,21 @@ type Trust struct {
 	Get func(ctx context.Context, address string, limit int64) ([]byte, error)
 }
 
-// material is the trust root, refreshed when it can be.
-func (t Trust) material(ctx context.Context) (root.TrustedMaterial, error) {
-	if t.Root != nil {
-		trusted, err := root.NewTrustedRootFromJSON(t.Root)
+// public is the trust root of the public sigstore, refreshed when it can be.
+func (t Trust) public(ctx context.Context) (root.TrustedMaterial, error) {
+	return t.material(ctx, t.Root, authority{whose: "sigstore's", mirror: tuf.DefaultMirror, root: tuf.DefaultRoot()})
+}
+
+// gitHub is the trust root of GitHub's own sigstore, refreshed when it can be.
+func (t Trust) gitHub(ctx context.Context) (root.TrustedMaterial, error) {
+	return t.material(ctx, t.GitHub, authority{whose: "GitHub's", mirror: gitHubMirror, root: gitHubRoot})
+}
+
+// material is an authority's trust root: the one given, or the one its
+// repository publishes.
+func (t Trust) material(ctx context.Context, given []byte, from authority) (root.TrustedMaterial, error) {
+	if given != nil {
+		trusted, err := root.NewTrustedRootFromJSON(given)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrTrust, err)
 		}
@@ -59,9 +91,9 @@ func (t Trust) material(ctx context.Context) (root.TrustedMaterial, error) {
 	defer done()
 
 	options := &tuf.Options{
-		Root:              tuf.DefaultRoot(),
+		Root:              from.root,
 		CachePath:         t.Dir,
-		RepositoryBaseURL: tuf.DefaultMirror,
+		RepositoryBaseURL: from.mirror,
 		Fetcher:           fetcher{ctx: ctx, get: t.Get},
 		Context:           ctx,
 	}
@@ -72,7 +104,7 @@ func (t Trust) material(ctx context.Context) (root.TrustedMaterial, error) {
 
 	trusted, err := root.FetchTrustedRootWithOptions(options)
 	if err != nil {
-		return nil, fmt.Errorf("%w: sigstore's, from %s: %w", ErrTrust, tuf.DefaultMirror, err)
+		return nil, fmt.Errorf("%w: %s, from %s: %w", ErrTrust, from.whose, from.mirror, err)
 	}
 
 	return trusted, nil

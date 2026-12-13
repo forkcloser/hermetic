@@ -68,8 +68,8 @@ func (r Resolver) authenticate(
 }
 
 // keyed verifies the evidence an entry names that is by a key or a certificate
-// the entry holds or pins: it says who released the file, and nothing of how it
-// was built.
+// the entry holds or pins, or GitHub's own word: it says who released the file,
+// and nothing of how it was built.
 func (r Resolver) keyed(
 	ctx context.Context,
 	entry manifest.Tool,
@@ -100,6 +100,12 @@ func (r Resolver) keyed(
 
 		if err := r.cmsSigned(ctx, *signed, signature, root, blob, exchange); err != nil {
 			return fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceCMS, err)
+		}
+	}
+
+	if from := entry.Authenticity.Release; from != nil {
+		if err := r.released(ctx, *from, entry.Release(), blob, exchange); err != nil {
+			return fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceRelease, err)
 		}
 	}
 
