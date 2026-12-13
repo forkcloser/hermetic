@@ -62,11 +62,15 @@ Three kinds of file, three writers, no overlap:
   program runs the initialisers of every package linked into it before `main`, so a
   launcher sharing a binary with the verifier would pay for, and be exposed to, the
   verifier's whole dependency tree on every call. `hermetic-launch` links the
-  standard library only; a test asserts its dependency list. When it cannot answer
-  from the index, it runs `hermetic` and lets it decide.
+  standard library, and of what is not, only `forkcloser/go-xos` and
+  `forkcloser/go-filesystem`: file primitives of ours that link the standard
+  library alone themselves. A test asserts its dependency list, theirs included.
+  When it cannot answer from the index, it runs `hermetic` and lets it decide.
 - **D3b. The launcher is told its root; it does not compute it.** Where the root is
   depends on the platform's directories, which `root` reads through primordium, and
-  the launcher links the standard library alone. `allow` writes `launch.json` in
+  the launcher does not link primordium. Once `root` reads them through
+  `go-filesystem`, the launcher may compute the root as hermetic does; it is still
+  told which hermetic to ask. `allow` writes `launch.json` in
   the data directory, beside `bin/` and `libexec/`: the state directory, the links
   directory, the root's one directory when it has one, and the hermetic that wrote
   it. The launcher finds the file from its own, reading no variable to do so. A
