@@ -90,7 +90,7 @@ func (r Resolver) minisigned(
 		return err
 	}
 
-	hashed := minisign.Hash()
+	hashed := key.Hash()
 
 	if checksumsAddress != "" {
 		checksums, err := r.Fetch.Read(ctx, checksumsAddress, exchange, maxEvidence)

@@ -105,7 +105,9 @@ What is there, and holds:
 - **A minisign signature is evidence of who released a file**, and of nothing
   about how it was built: `authenticity.minisign = { signature = "{url}.minisig",
   key = "RW…" }`, over the file or over a file of checksums that lists it
-  (`checksums`). The key is the entry's, written by whoever writes the manifest.
+  (`checksums`). The key is the entry's, written by whoever writes the manifest,
+  and says which signature it reads: an Ed25519 key (`RW…`) a `.minisig`, an
+  SLH-DSA key (`U0…`, minisign 2) a `.minisig2`.
 - **An identity is a source and a signer**, each matched against its own field of
   the certificate: the repository by name and by GitHub's numbers for it and its
   owner, the ref it was built from, the signing workflow, hosted runners. The
@@ -212,9 +214,8 @@ What is there, and holds:
 What is not there:
 
 - Evidence: no OpenPGP, no release attestation, no sigstore signature that is not
-  a bundle. minisign is Ed25519 over the file's digest: a signature of the file
-  itself (minisign before 0.10) is refused, and so is one by an SLH-DSA key
-  (`.minisig2`, minisign 2), which nothing here verifies. `add` finds no minisign
+  a bundle. A minisign signature of the file itself (minisign before 0.10) is
+  refused: only one over the file's digest is read. `add` finds no minisign
   signature: the key is not the release's to give. Only sigstore's public trust root: GitHub's own, which
   signs for private repositories, is not there. Bundles are not kept, so nothing is verified
   again offline: `verify` always reads the sources (`--refetch`, in the

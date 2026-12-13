@@ -366,12 +366,16 @@ an approved name excepted (R7).
 - **D18. SLSA provenance is verified when it is a bundle.** Older generator output,
   a DSSE envelope without a bundle, needs a transparency-log lookup; it is added
   when a package needs it, without `slsa-verifier`.
-- **D19. minisign is implemented here.** The format is Ed25519 over a BLAKE2b-512
-  prehash with a signed trusted comment: a small, fuzzed package, whose one
-  dependency is `golang.org/x/crypto/blake2b`, a hash the standard library does
-  not have. A signature of the file itself, which minisign stopped writing in
-  2021, is refused. minisign 2 signs with SLH-DSA keys by default (`.minisig2`):
-  that form is not verified, and is an open point.
+- **D19. minisign is implemented here**, in its two forms; the key says which.
+  An Ed25519 key signs a BLAKE2b-512 prehash, and signs the signature and the
+  trusted comment again (`.minisig`); a signature of the file itself, which
+  minisign stopped writing in 2021, is refused. An SLH-DSA key, minisign 2's
+  default, signs the file's SHA-256 and the trusted comment at once
+  (`.minisig2`): SLH-DSA-SHA2-128s verification is written here from FIPS 205,
+  since the standard library has none, and is held to the signature minisign
+  publishes of its own release. A key of one kind never reads a signature of the
+  other. The package is small and fuzzed; its one dependency is
+  `golang.org/x/crypto/blake2b`, a hash the standard library does not have.
 - **D20. OpenPGP is the fleet's verifier.** limen has one (standard library only,
   keys pinned by full fingerprint, RSA and Ed25519, SHA-2 only). It moves to a
   shared module and gains detached binary signatures.
