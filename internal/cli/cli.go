@@ -444,7 +444,7 @@ func writing(path string) (func(), error) {
 	}
 
 	// #nosec G304 -- a path under hermetic's root, of hermetic's own making.
-	file, err := os.OpenFile(path, os.O_RDONLY|os.O_CREATE, lockMode)
+	file, err := os.OpenFile(path, os.O_RDONLY|os.O_CREATE, stateFileMode)
 	if err == nil {
 		err = file.Close()
 	}
@@ -490,8 +490,11 @@ func replace(path string, content []byte) error {
 }
 
 const (
+	// The lock is a file of the project, read like any of its sources; what is
+	// in the root is its principal's alone.
 	lockMode           = 0o644
-	stateDirectoryMode = 0o755
+	stateFileMode      = 0o600
+	stateDirectoryMode = 0o700
 )
 
 // tools makes the project ready for this host, and returns its tools directory.

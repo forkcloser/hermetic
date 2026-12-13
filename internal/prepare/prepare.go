@@ -38,7 +38,8 @@ var (
 	ErrTree = errors.New("the file does not unpack to what the lock records")
 )
 
-const directoryMode = 0o755
+// A root is one principal's: nobody else reads it.
+const directoryMode = 0o700
 
 // Preparer prepares projects under one root.
 type Preparer struct {
@@ -262,6 +263,7 @@ func (p Preparer) link(owner project.Project, links map[string]string) (string, 
 		}
 	}
 
+	// #nosec G302 -- a directory: it is entered by its execute bit.
 	if err := os.Chmod(work, directoryMode); err != nil {
 		return "", fmt.Errorf("prepare the tools: %w", err)
 	}
