@@ -126,6 +126,22 @@ func TestAProjectHasThePackagesOfWhatItIncludes(t *testing.T) {
 		t.Errorf("list:\n%s", listed)
 	}
 
+	// A package says which manifest it is written in, and the project's own
+	// says nothing.
+	for line := range strings.SplitSeq(rigged.must("list"), "\n") {
+		if included := !strings.HasPrefix(line, "own\t") &&
+			line != ""; included != strings.HasSuffix(
+			line,
+			"\tfrom "+baseline,
+		) {
+			t.Errorf("list says of where a package is from: %q", line)
+		}
+	}
+
+	if shown := rigged.must("show", "greet"); !strings.Contains(shown, "from\t"+baseline) {
+		t.Errorf("show of an included package does not say where it is from:\n%s", shown)
+	}
+
 	// A package of the include is updated and removed in the include.
 	rigged.tool("greet", "v2.1.0")
 
@@ -230,4 +246,24 @@ func TestAnIncludeIsNarrowedAndOverridden(t *testing.T) {
 	rigged.must("lock")
 	rigged.says("hello", "hello v3.0.0")
 	rigged.says("greet", "greet v2.0.0")
+
+	// A tool of an include that is for none of the project's platforms is not
+	// the project's: it is not listed, and its name is free.
+	other := "linux/amd64"
+	if rigged.host.String() == other {
+		other = "linux/arm64"
+	}
+
+	rigged.publisher.Set("/hello/v3.0.0/hello-"+strings.Replace(other, "/", "-", 1), []byte("#!/bin/sh\n"))
+	rigged.file(baseline, strings.Replace(rigged.header(), `"]`, `", "`+other+`"]`, 1)+
+		rigged.tool("greet", "v2.0.0", `exclude = { "`+other+`" = "not built for it" }`)+
+		rigged.tool("hello", "v3.0.0", `exclude = { "`+rigged.host.String()+`" = "not built for it" }`))
+	rigged.own("[[include]]\npath = \""+baseline+"\"\n", rigged.tool("hello", "v7.0.0"))
+	rigged.must("lock")
+	rigged.says("hello", "hello v7.0.0")
+	rigged.says("greet", "greet v2.0.0")
+
+	if listed := rigged.must("list"); strings.Contains(listed, "hello\tv3.0.0") {
+		t.Errorf("list has a tool that is for none of the project's platforms:\n%s", listed)
+	}
 }

@@ -201,9 +201,11 @@ What is there, and holds:
   outside the project, or that includes what includes it. Each lock is
   resolved for its own manifest and platforms, so the lock of a baseline is the
   same in every project that carries it, and a project that needs a platform
-  the include is not for is refused. `lock` writes each lock; `update` and
-  `remove` change the manifest that has the package; a lock of an include that
-  is stale makes the project stale.
+  the include is not for is refused. A tool of an include that is for none of
+  the project's platforms is not the project's. `lock` writes each lock;
+  `update` and `remove` change the manifest that has the package, which `list`
+  and `show` name (`from`); a lock of an include that is stale makes the
+  project stale.
 - **An artifact is a file the project uses and hermetic never runs**: a test
   corpus, a source archive, a model. `[artifacts.<name>]` names its `source`, an
   https URL that may write `{version}`, `{major}` and `{tag}`, and whether to
@@ -321,9 +323,8 @@ What is not there:
 - No locations, policy, mirrors or global manifest. A directory a
   variable names (`TMPDIR`) is not made by hermetic.
 - An include is of the project's own files: nothing fetches a manifest from
-  another repository. `list` and `show` do not say which manifest a package is
-  from, `lock` refuses the versions that wait one manifest at a time, and `add`
-  writes the project's own manifest alone.
+  another repository. `lock` refuses the versions that wait one manifest at a
+  time, and `add` writes the project's own manifest alone.
 - The operating system's directories are always on the sealed `PATH`.
 - A `lock` that fails writes nothing, and fetches every file of the stale tools
   again the next time.

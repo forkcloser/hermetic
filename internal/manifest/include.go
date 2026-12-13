@@ -166,11 +166,17 @@ func take(merged *Manifest, own Manifest, from Include, read Manifest) error {
 			continue
 		}
 
+		entry, artifact, _ := read.Package(name)
+
+		// A tool that is for none of the project's platforms is not the
+		// project's: its name is free here, and nothing of it is locked.
+		if !artifact && len(entry.For(own.Platforms)) == 0 {
+			continue
+		}
+
 		if err := merged.taken(own, from, read, name); err != nil {
 			return fmt.Errorf("%w: include %q: %w", ErrInvalid, from.Path, err)
 		}
-
-		entry, artifact, _ := read.Package(name)
 
 		merged.From[name] = from.Path
 		if deeper, nested := read.From[name]; nested {
