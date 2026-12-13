@@ -187,7 +187,7 @@ synced, renamed, the directory synced.
   forge's git data API and checks each object's hash up to the pinned commit, so the
   commit is the integrity pin and no archive is downloaded. hermetic never clones.
 - **D12. Descriptions use a closed placeholder set, never a template language.**
-  `{version}`, `{os}`, `{arch}`, `{ext}`, `{exe}`, plus `names` (the release's
+  `{version}`, `{major}`, `{tag}`, `{os}`, `{arch}`, `{ext}`, `{exe}`, plus `names` (the release's
   spelling of an OS or architecture) and `overrides` per OS or platform. Versions are
   limited to letters, digits and `.+-_`, since they are spliced into URLs. Around
   that set, each a plain value (U7b):

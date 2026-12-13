@@ -406,7 +406,8 @@ func checkTool(name string, entry tool) (Tool, error) {
 		Versions: Versions(entry.Versions),
 	}
 
-	if err := checked.checkExt(table); err != nil {
+	err = errors.Join(checked.checkExt(table), checkMajor(table, checked.Version, checked.written()...))
+	if err != nil {
 		return Tool{}, err
 	}
 

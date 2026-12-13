@@ -99,8 +99,11 @@ func (t Tool) expansions(target platform.Platform) []string {
 		exe = windowsExe
 	}
 
+	first, _ := major(t.Version)
+
 	return []string{
 		versionPlaceholder, t.Version,
+		majorPlaceholder, first,
 		tagPlaceholder, t.Release(),
 		osPlaceholder, named(t.OS, target.OS()),
 		archPlaceholder, named(t.Arch, target.Arch()),
@@ -178,12 +181,8 @@ func checkOverride(where string, differs override) error {
 	return checkProvides(where, differs.Provides)
 }
 
-// checkExt refuses an entry that writes {ext} and names no extension for it.
-func (t Tool) checkExt(table string) error {
-	if t.Ext[extDefault] != "" {
-		return nil
-	}
-
+// written is every value of the entry that may hold a placeholder of its files.
+func (t Tool) written() []string {
 	written := []string{t.Source}
 	written = slices.AppendSeq(written, maps.Values(t.Provides))
 
@@ -208,7 +207,16 @@ func (t Tool) checkExt(table string) error {
 		written = append(written, signed.Signature, signed.Root)
 	}
 
-	for _, value := range written {
+	return written
+}
+
+// checkExt refuses an entry that writes {ext} and names no extension for it.
+func (t Tool) checkExt(table string) error {
+	if t.Ext[extDefault] != "" {
+		return nil
+	}
+
+	for _, value := range t.written() {
 		if strings.Contains(value, extPlaceholder) {
 			return fmt.Errorf("%w: %s writes %s, and its ext names no default", ErrInvalid, table, extPlaceholder)
 		}

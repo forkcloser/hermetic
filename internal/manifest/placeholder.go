@@ -12,6 +12,7 @@ import (
 const (
 	projectPlaceholder = "{project}"
 	versionPlaceholder = "{version}"
+	majorPlaceholder   = "{major}"
 	osPlaceholder      = "{os}"
 	archPlaceholder    = "{arch}"
 	tagPlaceholder     = "{tag}"
@@ -22,8 +23,37 @@ const (
 // assetPlaceholders is what a tool's source and the paths it provides may hold.
 func assetPlaceholders() []string {
 	return []string{
-		versionPlaceholder, tagPlaceholder, osPlaceholder, archPlaceholder, extPlaceholder, exePlaceholder,
+		versionPlaceholder, majorPlaceholder, tagPlaceholder,
+		osPlaceholder, archPlaceholder, extPlaceholder, exePlaceholder,
 	}
+}
+
+// major is a version's first number: what stands before its first dot, when that
+// is digits alone.
+func major(version string) (string, bool) {
+	first, _, _ := strings.Cut(version, ".")
+	if first == "" || strings.Trim(first, "0123456789") != "" {
+		return "", false
+	}
+
+	return first, true
+}
+
+// checkMajor refuses values that write {major} for a version that begins with no
+// number: the placeholder would stand for nothing.
+func checkMajor(table, version string, written ...string) error {
+	if _, numbered := major(version); numbered {
+		return nil
+	}
+
+	for _, value := range written {
+		if strings.Contains(value, majorPlaceholder) {
+			return fmt.Errorf("%w: %s writes %s, and version = %q begins with no number",
+				ErrInvalid, table, majorPlaceholder, version)
+		}
+	}
+
+	return nil
 }
 
 // checkPlaceholders refuses a value holding braces that are not one of allowed;
