@@ -18,6 +18,10 @@ type pgp struct {
 	fingerprint, key, signature, checksums string
 }
 
+// maxKeysTried is how many keys of a served block a signature the pinned key
+// did not make is tried against, to say whose it is.
+const maxKeysTried = 32
+
 // pgpCheck verifies what is signed against keys, and returns who signed and the
 // checksums as the signature vouches for them, when there are any.
 type pgpCheck func(keys []openpgp.Key) (openpgp.Fingerprint, []byte, error)
@@ -59,7 +63,9 @@ func (r Resolver) openPGPSigned(
 	if err != nil {
 		// Refused: say who did sign when the block knows them, and that the
 		// block lacks the key pinned when that is why.
-		if other, _, otherErr := check(keys); otherErr == nil {
+		// Among the first keys of the block alone: this is said to help, and a
+		// block is as long as whoever serves it likes.
+		if other, _, otherErr := check(keys[:min(len(keys), maxKeysTried)]); otherErr == nil {
 			return fmt.Errorf("%w: %s is signed by %s, not by the key pinned, %s",
 				verify.ErrEvidence, where, other, signed.fingerprint)
 		}
