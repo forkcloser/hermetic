@@ -110,6 +110,12 @@ type Manifest struct {
 	// name: each a [Tool] that provides nothing and is the same on every
 	// platform. No artifact has a tool's name.
 	Artifacts map[string]Tool
+	// Includes is the manifests of the same project this one takes packages
+	// from, in the manifest's order; see [Manifest.Merge].
+	Includes []Include
+	// From is, for a package taken from an include, the include's path; a
+	// package of the manifest's own is not in it.
+	From map[string]string
 }
 
 // Tool is one tool's entry.
@@ -145,6 +151,10 @@ type Tool struct {
 	// Versions is where the tool's versions are listed, when that is not where
 	// its file is.
 	Versions Versions
+	// Overrides is the path of an include this entry takes the place of: its
+	// package of the same name is not taken, and a name both provide is this
+	// entry's. Empty, a name two packages share is an error.
+	Overrides string
 }
 
 // Versions is where a tool's versions are listed.
@@ -166,6 +176,7 @@ type file struct {
 	Cooldown  map[string]string   `toml:"cooldown"`
 	Tools     map[string]tool     `toml:"tools"`
 	Artifacts map[string]artifact `toml:"artifacts"`
+	Include   []include           `toml:"include"`
 }
 
 type requires struct {
@@ -181,6 +192,7 @@ type tool struct {
 	Provides     map[string]string   `toml:"provides"`
 	Platform     map[string]override `toml:"platform"`
 	Exclude      map[string]string   `toml:"exclude"`
+	Overrides    string              `toml:"overrides"`
 	Names        names               `toml:"names"`
 	OptOut       map[string]string   `toml:"opt-out"`
 	Authenticity authenticity        `toml:"authenticity"`
@@ -275,7 +287,10 @@ func Parse(content []byte) (Manifest, error) {
 		return Manifest{}, err
 	}
 
-	if err := parsed.checkReferences(); err != nil {
+	includes, refused := checkIncludes(read.Include)
+	parsed.Includes = includes
+
+	if err := errors.Join(refused, parsed.checkOverrides(), parsed.checkReferences()); err != nil {
 		return Manifest{}, err
 	}
 
@@ -483,7 +498,7 @@ func checkTool(name string, entry tool) (Tool, error) {
 		Source: entry.Source, Version: entry.Version, Tag: entry.Tag, Unpack: entry.Unpack, Ext: entry.Ext,
 		Provides: entry.Provides, Platform: overrides, Excluded: excluded,
 		OS: entry.Names.OS, Arch: entry.Names.Arch, OptOut: entry.OptOut, Authenticity: evidence,
-		Versions: Versions(entry.Versions),
+		Versions: Versions(entry.Versions), Overrides: entry.Overrides,
 	}
 
 	err = errors.Join(checked.checkExt(table), checkMajor(table, checked.Version, checked.written()...))
