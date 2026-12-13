@@ -126,7 +126,11 @@ What is there, and holds:
   exactly: a public authority's root vouches for all its customers, so the
   subject is who signed. `root` is where the root certificate is, when the
   signature does not carry it, and is transport as a key block is. The system's
-  certificate store is never read.
+  certificate store is never read. A certificate lasts a year or three: with
+  `timestamp = { fingerprint = "<SHA-256 of the timestamp authority's root>" }`
+  (and its `root`, when the timestamp does not carry it), the certificate is
+  held to the time that authority says the signature was made (RFC 3161)
+  instead of the day of the lock, and a signature it did not date is refused.
 - **GitHub's own word for a release is evidence**, where the publisher signs
   nothing and holds its releases immutable: `authenticity.release = {
   repository = "uutils/coreutils", id = 11847500, owner-id = 5148717 }`. GitHub

@@ -147,10 +147,16 @@ func summarise(name string, entry manifest.Tool, locked lockfile.Tool, platforms
 	}
 
 	if signed := entry.Authenticity.CMS; signed != nil {
-		said.Trusts = append(said.Trusts, trusted{
+		vouched := trusted{
 			Evidence: manifest.EvidenceCMS, Signer: signed.CommonName,
 			Organization: signed.Organization, Root: signed.Fingerprint,
-		})
+		}
+
+		if signed.Timestamp != nil {
+			vouched.TimestampRoot = signed.Timestamp.Fingerprint
+		}
+
+		said.Trusts = append(said.Trusts, vouched)
 	}
 
 	if from := entry.Authenticity.Release; from != nil {
@@ -190,6 +196,9 @@ type trusted struct {
 	// the name it gave it, and Root the fingerprint of the authority's root.
 	Organization string `json:"organization,omitempty"`
 	Root         string `json:"root,omitempty"`
+	// TimestampRoot is the fingerprint of the root of the authority trusted to
+	// say when a certificate signed.
+	TimestampRoot string `json:"timestampRoot,omitempty"`
 }
 
 func trust(kind string, who manifest.Identity, ref string) trusted {
@@ -210,8 +219,14 @@ func (t trusted) line() string {
 	}
 
 	if t.Root != "" {
-		return fmt.Sprintf("%s by the certificate of %s (%s), under the root %s",
+		said := fmt.Sprintf("%s by the certificate of %s (%s), under the root %s",
 			t.Evidence, t.Signer, t.Organization, t.Root)
+
+		if t.TimestampRoot != "" {
+			said += ", dated by an authority under the root " + t.TimestampRoot
+		}
+
+		return said
 	}
 
 	if t.Tag != "" {

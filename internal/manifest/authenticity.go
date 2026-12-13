@@ -95,6 +95,19 @@ type CMS struct {
 	Root string
 	// Fingerprint is the root's: its SHA-256, 64 hexadecimal digits, small.
 	Fingerprint string
+	// Timestamp, when set, is the authority trusted to say when the signature
+	// was made. The signer's certificate is then held to that time and not to
+	// the day of the lock, and a signature no such authority dated is refused.
+	Timestamp *Authority
+}
+
+// Authority is a timestamp authority, by the root it is under.
+type Authority struct {
+	// Root, when set, is where the authority's root certificate is, as
+	// transport; none is needed when the timestamp carries it.
+	Root string
+	// Fingerprint is the root's: its SHA-256, 64 hexadecimal digits, small.
+	Fingerprint string
 }
 
 // OpenPGP is a signature the publisher serves, and the key it must be by.
@@ -217,12 +230,18 @@ func (t Tool) OpenPGPSigned(target platform.Platform) (signature, checksums, key
 	return expand.Replace(signed.Signature), expand.Replace(signed.Checksums), expand.Replace(signed.Key)
 }
 
-// CMSSigned is where the tool's CMS signature and the authority's root are for a
-// platform; root is empty when the entry names none.
-func (t Tool) CMSSigned(target platform.Platform) (signature, root string) {
+// CMSSigned is where the tool's CMS signature, the authority's root and the
+// timestamp authority's root are for a platform; a root is empty when the
+// entry names none.
+func (t Tool) CMSSigned(target platform.Platform) (signature, root, timestampRoot string) {
 	expand := strings.NewReplacer(append(t.expansions(target), urlPlaceholder, t.Asset(target).URL)...)
+	signed := t.Authenticity.CMS
 
-	return expand.Replace(t.Authenticity.CMS.Signature), expand.Replace(t.Authenticity.CMS.Root)
+	if signed.Timestamp != nil {
+		timestampRoot = expand.Replace(signed.Timestamp.Root)
+	}
+
+	return expand.Replace(signed.Signature), expand.Replace(signed.Root), timestampRoot
 }
 
 // Ref is the ref a source of the tool is built from, for the tool's version.
@@ -247,11 +266,17 @@ type released struct {
 }
 
 type cmsSigned struct {
-	Signature    string `toml:"signature"`
-	Organization string `toml:"organization"`
-	CommonName   string `toml:"common-name"`
-	Root         string `toml:"root"`
-	Fingerprint  string `toml:"fingerprint"`
+	Signature    string     `toml:"signature"`
+	Organization string     `toml:"organization"`
+	CommonName   string     `toml:"common-name"`
+	Root         string     `toml:"root"`
+	Fingerprint  string     `toml:"fingerprint"`
+	Timestamp    *authority `toml:"timestamp"`
+}
+
+type authority struct {
+	Root        string `toml:"root"`
+	Fingerprint string `toml:"fingerprint"`
 }
 
 type openPGP struct {
@@ -422,9 +447,28 @@ func checkCMS(where string, read cmsSigned) (CMS, error) {
 		)
 	}
 
-	read.Fingerprint = strings.ToLower(read.Fingerprint)
+	checked := CMS{
+		Signature: read.Signature, Organization: read.Organization, CommonName: read.CommonName,
+		Root: read.Root, Fingerprint: strings.ToLower(read.Fingerprint),
+	}
 
-	return CMS(read), nil
+	if dated := read.Timestamp; dated != nil {
+		if err := checkMaterial(where+".timestamp.root", dated.Root, false); err != nil {
+			return CMS{}, err
+		}
+
+		if !sha256Hex.MatchString(dated.Fingerprint) {
+			return CMS{}, fmt.Errorf(
+				"%w: %s.timestamp.fingerprint = %q is not the SHA-256 of the timestamp authority's root "+
+					"certificate, 64 hexadecimal digits",
+				ErrInvalid, where, dated.Fingerprint,
+			)
+		}
+
+		checked.Timestamp = &Authority{Root: dated.Root, Fingerprint: strings.ToLower(dated.Fingerprint)}
+	}
+
+	return checked, nil
 }
 
 // checkOpenPGP checks a signature an entry names, and the key it must be by.
@@ -599,6 +643,13 @@ func (a Authenticity) decisions() []string {
 			line("authenticity.cms.root", a.CMS.Root),
 			line("authenticity.cms.fingerprint", a.CMS.Fingerprint),
 		)
+
+		if dated := a.CMS.Timestamp; dated != nil {
+			lines = append(lines,
+				line("authenticity.cms.timestamp.root", dated.Root),
+				line("authenticity.cms.timestamp.fingerprint", dated.Fingerprint),
+			)
+		}
 	}
 
 	if a.Release != nil {

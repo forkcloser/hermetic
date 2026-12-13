@@ -120,6 +120,10 @@ func (t Tool) render(name string) []byte {
 		pair(&text, "common-name", signed.CommonName)
 		pair(&text, "root", signed.Root)
 		pair(&text, "fingerprint", signed.Fingerprint)
+
+		if dated := signed.Timestamp; dated != nil {
+			inline(&text, "timestamp", map[string]string{"root": dated.Root, "fingerprint": dated.Fingerprint})
+		}
 	}
 
 	if from := t.Authenticity.Release; from != nil {

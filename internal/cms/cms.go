@@ -12,6 +12,11 @@
 // verifier refuses); that certificate is for code signing and valid at the
 // given time; the signed attributes, when present, name the content's digest
 // and the signature covers them, or the signature covers the content itself.
+//
+// A certificate lasts a year or three, and what it signed is used for longer.
+// [VerifyDated] holds the certificate to the time the signature was made
+// instead, as a timestamp authority the caller pins the same way dated it (RFC
+// 3161): the signature then holds for as long as the authority is believed.
 package cms
 
 import (
@@ -63,6 +68,20 @@ type Verified struct {
 	Signer *x509.Certificate
 	// Root is the pinned root the signer's chain ends at.
 	Root *x509.Certificate
+	// Dated is when a pinned authority says the signature was made, the time
+	// the signer's certificate was held to; zero when it was held to the time
+	// given.
+	Dated time.Time
+}
+
+// Authority is who is trusted to say when a signature was made: a timestamp
+// authority, under a root pinned as a signer's is.
+type Authority struct {
+	// Roots are certificates the caller supplies; the pinned one may be among
+	// them, or among those the timestamp carries.
+	Roots []*x509.Certificate
+	// Fingerprint is the SHA-256 of the root pinned, in hexadecimal.
+	Fingerprint string
 }
 
 var (
@@ -74,6 +93,9 @@ var (
 	ErrChain = errors.New("the signer's certificate does not chain to the pinned root")
 	// ErrFingerprint is a root fingerprint that is not a SHA-256.
 	ErrFingerprint = errors.New("the root fingerprint must be 64 hex digits")
+	// ErrTimestamp is a signature that no pinned authority dated: it carries
+	// no timestamp, or none that holds.
+	ErrTimestamp = errors.New("no timestamp of the signature holds")
 )
 
 // The object identifiers the shape uses.
@@ -150,12 +172,45 @@ func Verify(
 	rootFingerprint string,
 	now time.Time,
 ) (Verified, error) {
+	return verifyAt(content, signature, roots, rootFingerprint, nil, now)
+}
+
+// VerifyDated checks what [Verify] does, but for the time: the signer's
+// certificate must chain at the time the signature was made, which a timestamp
+// the signature carries states, and which the authority pinned vouches for. A
+// signature that carries no timestamp that holds is refused, and so is a
+// timestamp later than now.
+func VerifyDated(
+	content Content,
+	signature []byte,
+	roots []*x509.Certificate,
+	rootFingerprint string,
+	authority Authority,
+	now time.Time,
+) (Verified, error) {
+	pin, err := parseFingerprint(authority.Fingerprint)
+	if err != nil {
+		return Verified{}, err
+	}
+
+	return verifyAt(content, signature, roots, rootFingerprint, &dating{roots: authority.Roots, pin: pin}, now)
+}
+
+// verifyAt is [Verify], or [VerifyDated] when dated says who dates.
+func verifyAt(
+	content Content,
+	signature []byte,
+	roots []*x509.Certificate,
+	rootFingerprint string,
+	dated *dating,
+	now time.Time,
+) (Verified, error) {
 	pin, err := parseFingerprint(rootFingerprint)
 	if err != nil {
 		return Verified{}, err
 	}
 
-	signed, certs, err := parse(signature)
+	signed, certs, err := parse(signature, oidData)
 	if err != nil {
 		return Verified{}, err
 	}
@@ -176,7 +231,7 @@ func Verify(
 	var failures []error
 
 	for _, info := range signed.SignerInfos {
-		verified, err := verifySigner(info, content, certs, roots, pin, now)
+		verified, err := verifySigner(info, content, anchored{certs: certs, roots: roots, pin: pin}, dated, now)
 		if err == nil {
 			return verified, nil
 		}
@@ -207,8 +262,9 @@ func parseFingerprint(text string) ([sha256.Size]byte, error) {
 	return pin, nil
 }
 
-// parse reads the ContentInfo and the certificates it carries.
-func parse(signature []byte) (signedData, []*x509.Certificate, error) {
+// parse reads the ContentInfo of a SignedData over content of a type, and the
+// certificates it carries.
+func parse(signature []byte, contentType asn1.ObjectIdentifier) (signedData, []*x509.Certificate, error) {
 	var info contentInfo
 
 	rest, err := asn1.Unmarshal(signature, &info)
@@ -227,7 +283,7 @@ func parse(signature []byte) (signedData, []*x509.Certificate, error) {
 		return signedData{}, nil, fmt.Errorf("%w: SignedData: %w", ErrShape, orTrailing(err))
 	}
 
-	if !signed.EncapContentInfo.ContentType.Equal(oidData) {
+	if !signed.EncapContentInfo.ContentType.Equal(contentType) {
 		return signedData{}, nil, fmt.Errorf(
 			"%w: encapsulated content type %s",
 			ErrShape,
@@ -257,45 +313,29 @@ func orTrailing(err error) error {
 	return errTrailing
 }
 
+// anchored is what a signer's chain is built from: the certificates a
+// signature carries, those the caller supplies, and the fingerprint of the one
+// trusted.
+type anchored struct {
+	certs, roots []*x509.Certificate
+	pin          [sha256.Size]byte
+}
+
 // verifySigner verifies one SignerInfo: its certificate is found among the
 // carried ones, the signature verifies over the signed attributes (which
 // then name the content's digest) or over the content, and the certificate
-// chains to the pinned root.
+// chains to the pinned root, at the time given or at the time an authority
+// dated the signature.
 func verifySigner(
 	info signerInfo,
 	content Content,
-	certs, roots []*x509.Certificate,
-	pin [sha256.Size]byte,
+	trust anchored,
+	dated *dating,
 	now time.Time,
 ) (Verified, error) {
-	signer, err := findSigner(info, certs)
+	signer, _, err := signedBy(info, content, trust.certs, oidData)
 	if err != nil {
 		return Verified{}, err
-	}
-
-	algorithm, hash, err := signatureAlgorithm(info)
-	if err != nil {
-		return Verified{}, err
-	}
-
-	digest, err := digestOf(content, hash)
-	if err != nil {
-		return Verified{}, err
-	}
-
-	if len(info.SignedAttrs.Bytes) != 0 {
-		if attrErr := checkSignedAttributes(info.SignedAttrs, digest); attrErr != nil {
-			return Verified{}, attrErr
-		}
-		// The attributes are signed as a SET (tag 0x31), carried as [0]
-		// IMPLICIT: the same bytes under the other tag.
-		signed := append([]byte{asn1.TagSet | 0x20}, info.SignedAttrs.FullBytes[1:]...)
-
-		if sigErr := signer.CheckSignature(algorithm, signed, info.Signature); sigErr != nil {
-			return Verified{}, fmt.Errorf("%w: %w", ErrSignature, sigErr)
-		}
-	} else if sigErr := checkDigest(signer, algorithm, hash, digest, info.Signature); sigErr != nil {
-		return Verified{}, sigErr
 	}
 
 	// Absent extended key usage means "any" to x509; a code-signing
@@ -306,12 +346,66 @@ func verifySigner(
 		return Verified{}, fmt.Errorf("%w: the signer's certificate is not for code signing", ErrChain)
 	}
 
-	root, err := chainTo(signer, certs, roots, pin, now)
-	if err != nil {
+	verified := Verified{Signer: signer}
+	held := now
+
+	if dated != nil {
+		if verified.Dated, err = dated.of(info, now); err != nil {
+			return Verified{}, err
+		}
+
+		held = verified.Dated
+	}
+
+	if verified.Root, err = chainTo(signer, trust, held, x509.ExtKeyUsageCodeSigning); err != nil {
 		return Verified{}, err
 	}
 
-	return Verified{Signer: signer, Root: root}, nil
+	return verified, nil
+}
+
+// signedBy verifies a SignerInfo's signature over content of a type, and
+// returns the carried certificate whose key made it, with the attributes
+// signed, when there are any. It says nothing of whose the certificate is.
+func signedBy(
+	info signerInfo,
+	content Content,
+	certs []*x509.Certificate,
+	contentType asn1.ObjectIdentifier,
+) (*x509.Certificate, []attribute, error) {
+	signer, err := findSigner(info, certs)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	algorithm, hash, err := signatureAlgorithm(info)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	digest, err := digestOf(content, hash)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if len(info.SignedAttrs.Bytes) == 0 {
+		return signer, nil, checkDigest(signer, algorithm, hash, digest, info.Signature)
+	}
+
+	attrs, err := checkSignedAttributes(info.SignedAttrs, digest, contentType)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	// The attributes are signed as a SET (tag 0x31), carried as [0]
+	// IMPLICIT: the same bytes under the other tag.
+	signed := append([]byte{asn1.TagSet | 0x20}, info.SignedAttrs.FullBytes[1:]...)
+
+	if err := signer.CheckSignature(algorithm, signed, info.Signature); err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", ErrSignature, err)
+	}
+
+	return signer, attrs, nil
 }
 
 // checkDigest verifies a signature of the content itself from the content's
@@ -454,18 +548,28 @@ func pairedAlgorithm(hash crypto.Hash, isRSA, pss bool) (x509.SignatureAlgorithm
 	}
 }
 
-// checkSignedAttributes holds the signed attributes to RFC 5652 11.1 and
-// 11.2: a content-type naming data and a message-digest equal to the
-// content's digest under the signer's digest algorithm.
-func checkSignedAttributes(raw asn1.RawValue, digest []byte) error {
+// readAttributes reads attributes carried as [n] IMPLICIT SET OF Attribute: the
+// same bytes as a SET, under another tag.
+func readAttributes(raw asn1.RawValue) ([]attribute, error) {
 	var attrs []attribute
 
-	// The attributes are [0] IMPLICIT SET OF Attribute: read as a SET.
 	set := append([]byte{asn1.TagSet | 0x20}, raw.FullBytes[1:]...)
 
 	rest, err := asn1.UnmarshalWithParams(set, &attrs, "set")
 	if err != nil || len(rest) != 0 {
-		return fmt.Errorf("%w: signed attributes: %w", ErrShape, orTrailing(err))
+		return nil, fmt.Errorf("%w: attributes: %w", ErrShape, orTrailing(err))
+	}
+
+	return attrs, nil
+}
+
+// checkSignedAttributes holds the signed attributes to RFC 5652 11.1 and
+// 11.2: a content-type naming the content's and a message-digest equal to the
+// content's digest under the signer's digest algorithm. It returns them all.
+func checkSignedAttributes(raw asn1.RawValue, digest []byte, wanted asn1.ObjectIdentifier) ([]attribute, error) {
+	attrs, err := readAttributes(raw)
+	if err != nil {
+		return nil, err
 	}
 
 	var contentType asn1.ObjectIdentifier
@@ -476,43 +580,43 @@ func checkSignedAttributes(raw asn1.RawValue, digest []byte) error {
 		switch {
 		case attr.Type.Equal(oidAttrContentType):
 			if _, attrErr := asn1.Unmarshal(attr.Values.Bytes, &contentType); attrErr != nil {
-				return fmt.Errorf("%w: content-type attribute: %w", ErrShape, attrErr)
+				return nil, fmt.Errorf("%w: content-type attribute: %w", ErrShape, attrErr)
 			}
 		case attr.Type.Equal(oidAttrMessageDigest):
 			if _, attrErr := asn1.Unmarshal(attr.Values.Bytes, &messageDigest); attrErr != nil {
-				return fmt.Errorf("%w: message-digest attribute: %w", ErrShape, attrErr)
+				return nil, fmt.Errorf("%w: message-digest attribute: %w", ErrShape, attrErr)
 			}
 		}
 	}
 
-	if !contentType.Equal(oidData) {
-		return fmt.Errorf("%w: the signed attributes do not name data as the content type", ErrSignature)
+	if !contentType.Equal(wanted) {
+		return nil, fmt.Errorf("%w: the signed attributes do not name %s as the content type", ErrSignature, wanted)
 	}
 
 	if !bytes.Equal(messageDigest, digest) {
-		return fmt.Errorf("%w: the signed message digest is not the content's", ErrSignature)
+		return nil, fmt.Errorf("%w: the signed message digest is not the content's", ErrSignature)
 	}
 
-	return nil
+	return attrs, nil
 }
 
-// chainTo verifies the signer's chain, for code signing at the time now,
-// to the pinned root: the certificates with that fingerprint among roots and
-// the carried ones are the only trust anchors, the other carried ones the
+// chainTo verifies a certificate's chain, for a usage at a time, to the pinned
+// root: the certificates with that fingerprint among the roots given and the
+// carried ones are the only trust anchors, the other carried ones the
 // intermediates.
 func chainTo(
 	signer *x509.Certificate,
-	certs, roots []*x509.Certificate,
-	pin [sha256.Size]byte,
-	now time.Time,
+	trust anchored,
+	held time.Time,
+	usage x509.ExtKeyUsage,
 ) (*x509.Certificate, error) {
 	intermediates := x509.NewCertPool()
 	anchors := x509.NewCertPool()
 	pinned := 0
 
-	for _, cert := range slices.Concat(roots, certs) {
+	for _, cert := range slices.Concat(trust.roots, trust.certs) {
 		switch {
-		case sha256.Sum256(cert.Raw) == pin:
+		case sha256.Sum256(cert.Raw) == trust.pin:
 			anchors.AddCert(cert)
 
 			pinned++
@@ -529,11 +633,11 @@ func chainTo(
 	chains, err := signer.Verify(x509.VerifyOptions{
 		Intermediates: intermediates,
 		Roots:         anchors,
-		CurrentTime:   now,
-		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning},
+		CurrentTime:   held,
+		KeyUsages:     []x509.ExtKeyUsage{usage},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrChain, err)
+		return nil, fmt.Errorf("%w: at %s: %w", ErrChain, held.UTC().Format(time.RFC3339), err)
 	}
 
 	return chains[0][len(chains[0])-1], nil
@@ -574,7 +678,7 @@ func ParseCertificates(data []byte) ([]*x509.Certificate, error) {
 		return parsed, nil
 	}
 
-	_, certs, err := parse(data)
+	_, certs, err := parse(data, oidData)
 	if err != nil {
 		return nil, fmt.Errorf("%w: neither PEM, DER certificates nor a certs-only PKCS#7", ErrShape)
 	}
