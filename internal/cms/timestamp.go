@@ -37,6 +37,9 @@ type imprint struct {
 	HashedMessage []byte
 }
 
+// maxTokens is how many timestamps of one signature are tried.
+const maxTokens = 8
+
 // of is when the authority says a SignerInfo's signature was made: the time of
 // a timestamp the SignerInfo carries, unsigned, that is of its signature and
 // that the authority's chain signed.
@@ -50,27 +53,20 @@ func (d dating) of(info signerInfo, now time.Time) (time.Time, error) {
 		return time.Time{}, err
 	}
 
+	tokens, err := timestamps(attrs)
+	if err != nil {
+		return time.Time{}, err
+	}
+
 	var failures []error
 
-	for _, attr := range attrs {
-		if !attr.Type.Equal(oidAttrTimestampToken) {
-			continue
+	for _, token := range tokens {
+		stated, err := d.token(token, info.Signature, now)
+		if err == nil {
+			return stated, nil
 		}
 
-		for rest := attr.Values.Bytes; len(rest) != 0; {
-			var token asn1.RawValue
-
-			if rest, err = asn1.Unmarshal(rest, &token); err != nil {
-				return time.Time{}, fmt.Errorf("%w: timestamp attribute: %w", ErrShape, err)
-			}
-
-			stated, err := d.token(token.FullBytes, info.Signature, now)
-			if err == nil {
-				return stated, nil
-			}
-
-			failures = append(failures, err)
-		}
+		failures = append(failures, err)
 	}
 
 	if len(failures) == 0 {
@@ -78,6 +74,38 @@ func (d dating) of(info signerInfo, now time.Time) (time.Time, error) {
 	}
 
 	return time.Time{}, fmt.Errorf("%w: %w", ErrTimestamp, errors.Join(failures...))
+}
+
+// timestamps is the timestamp tokens among a signature's unsigned attributes.
+// The attributes are not signed: whoever serves the signature adds as many
+// tokens as they like, and more than a few are refused unread.
+func timestamps(attrs []attribute) ([][]byte, error) {
+	var tokens [][]byte
+
+	for _, attr := range attrs {
+		if !attr.Type.Equal(oidAttrTimestampToken) {
+			continue
+		}
+
+		for rest := attr.Values.Bytes; len(rest) != 0; {
+			var (
+				token asn1.RawValue
+				err   error
+			)
+
+			if rest, err = asn1.Unmarshal(rest, &token); err != nil {
+				return nil, fmt.Errorf("%w: timestamp attribute: %w", ErrShape, err)
+			}
+
+			if len(tokens) == maxTokens {
+				return nil, fmt.Errorf("%w: more than %d timestamps", ErrTimestamp, maxTokens)
+			}
+
+			tokens = append(tokens, token.FullBytes)
+		}
+	}
+
+	return tokens, nil
 }
 
 // token verifies one timestamp token, a SignedData that carries what it states,
@@ -139,7 +167,7 @@ func (d dating) signed(info signerInfo, stated []byte, certs []*x509.Certificate
 		return fmt.Errorf("%w: a timestamp signed without attributes", ErrShape)
 	}
 
-	signer, attrs, err := signedBy(info, Bytes(stated), certs, oidTSTInfo)
+	signer, attrs, err := signedBy(info, &digested{content: Bytes(stated)}, certs, oidTSTInfo)
 	if err != nil {
 		return err
 	}
