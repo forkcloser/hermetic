@@ -328,11 +328,7 @@ func (a App) list(arguments []string) error {
 	}
 
 	for _, name := range slices.Sorted(maps.Keys(found.Manifest.Artifacts)) {
-		kept := lock.Artifacts[name]
-
-		said := summarise(name, found.Manifest.Artifacts[name], lockfile.Tool{
-			Version: kept.Version, Decision: kept.Decision, Evidence: kept.Evidence, Provenance: kept.Provenance,
-		}, nil)
+		said := summarise(name, found.Manifest.Artifacts[name], asTool(lock.Artifacts[name]), nil)
 		report.Artifacts = append(report.Artifacts, said)
 		lines = append(lines, said.line()+"\tartifact")
 	}
@@ -345,7 +341,13 @@ type showReport struct {
 	Tool      summary         `json:"tool"`
 	Source    string          `json:"source"`
 	Platforms []shownPlatform `json:"platforms"`
+	// Artifact is whether this is a file the project uses and hermetic never
+	// runs: the same one on every platform, shown as the one of [everyPlatform].
+	Artifact bool `json:"artifact,omitempty"`
 }
+
+// everyPlatform is the platform an artifact's file is shown for.
+const everyPlatform = "every platform"
 
 // shownPlatform is what the lock records of a tool for one platform.
 type shownPlatform struct {
@@ -387,9 +389,10 @@ func (a App) show(arguments []string) error {
 
 	name := rest[0]
 
-	entry, err := tool(opened.project, name)
-	if err != nil {
-		return err
+	entry, artifact, found := opened.project.Manifest.Package(name)
+	if !found {
+		return fmt.Errorf("%w: %q (the project's tools and artifacts: %s)",
+			ErrUnknown, name, strings.Join(opened.project.Manifest.Packages(), ", "))
 	}
 
 	lock, err := lockAsWritten(opened.project)
@@ -397,18 +400,32 @@ func (a App) show(arguments []string) error {
 		return err
 	}
 
-	locked := lock.Tools[name]
-	report := showReport{
-		Schema: reportSchema,
-		Tool:   summarise(name, entry, locked, opened.project.Manifest.Platforms),
-		Source: entry.Source, Platforms: []shownPlatform{},
+	report := showReport{Schema: reportSchema, Source: entry.Source, Platforms: []shownPlatform{}, Artifact: artifact}
+
+	if artifact {
+		kept := lock.Artifacts[name]
+		report.Tool = summarise(name, entry, asTool(kept), nil)
+
+		if report.Tool.Locked {
+			shown, err := opened.platform(everyPlatform, kept.Asset, true)
+			if err != nil {
+				return err
+			}
+
+			report.Platforms = append(report.Platforms, shown)
+		}
+
+		return a.write(asJSON, report, report.lines()...)
 	}
+
+	locked := lock.Tools[name]
+	report.Tool = summarise(name, entry, locked, opened.project.Manifest.Platforms)
 
 	// On a system hermetic has no name for, no platform is the host's.
 	host, _ := platform.Host()
 
 	for _, target := range sortedPlatforms(locked.Assets) {
-		shown, err := opened.platform(target, locked.Assets[target], target == host)
+		shown, err := opened.platform(target.String(), locked.Assets[target], target == host)
 		if err != nil {
 			return err
 		}
@@ -419,15 +436,12 @@ func (a App) show(arguments []string) error {
 	return a.write(asJSON, report, report.lines()...)
 }
 
-// tool is the project's entry for a tool, or [ErrUnknown] naming those it has.
-func tool(of project.Project, name string) (manifest.Tool, error) {
-	entry, found := of.Manifest.Tools[name]
-	if !found {
-		return manifest.Tool{}, fmt.Errorf("%w: the tool %q (the project's tools: %s)",
-			ErrUnknown, name, strings.Join(slices.Sorted(maps.Keys(of.Manifest.Tools)), ", "))
+// asTool is what the lock records of an artifact, as it records it of a tool:
+// everything but the file, which an artifact has one of.
+func asTool(kept lockfile.Artifact) lockfile.Tool {
+	return lockfile.Tool{
+		Version: kept.Version, Decision: kept.Decision, Evidence: kept.Evidence, Provenance: kept.Provenance,
 	}
-
-	return entry, nil
 }
 
 func sortedPlatforms(assets map[platform.Platform]lockfile.Asset) []platform.Platform {
@@ -439,9 +453,9 @@ func sortedPlatforms(assets map[platform.Platform]lockfile.Asset) []platform.Pla
 // platform is what show says of one platform's file. The digests of the files it
 // provides are read from the store, for the host's platform alone and when the
 // store holds them.
-func (s session) platform(target platform.Platform, asset lockfile.Asset, host bool) (shownPlatform, error) {
+func (s session) platform(target string, asset lockfile.Asset, host bool) (shownPlatform, error) {
 	shown := shownPlatform{
-		Platform: target.String(), Host: host,
+		Platform: target, Host: host,
 		URL: asset.URL, Digest: asset.Digest.String(), Size: asset.Size,
 		Unpack: string(asset.Unpack), Tree: asset.Tree.String(), Provides: []shownName{},
 	}
@@ -511,7 +525,7 @@ func (r showReport) lines() []string {
 
 	for _, each := range r.Platforms {
 		title := each.Platform
-		if each.Host {
+		if each.Host && !r.Artifact {
 			title += " (this host)"
 		}
 

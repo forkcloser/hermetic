@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -25,6 +26,7 @@ type artifact struct {
 	Extract      bool              `toml:"extract"`
 	OptOut       map[string]string `toml:"opt-out"`
 	Authenticity authenticity      `toml:"authenticity"`
+	Versions     versions          `toml:"versions"`
 }
 
 // archives maps what an archive's name ends with to how it is unpacked.
@@ -74,28 +76,25 @@ func checkArtifact(name string, entry artifact) (Tool, error) {
 		return Tool{}, invalid("version = %q is not a version", entry.Version)
 	case entry.Version == "" && (versioned || entry.Tag != ""):
 		return Tool{}, invalid("source or tag writes a version, and the entry has none")
+	case entry.Versions.GitHubTags != "" && !repositoryName.MatchString(entry.Versions.GitHubTags):
+		return Tool{}, invalid("versions.github-tags = %q is not owner/repository", entry.Versions.GitHubTags)
 	}
 
-	if err := checkPlaceholders(
-		table+".source", entry.Source, versionPlaceholder, majorPlaceholder, tagPlaceholder,
-	); err != nil {
+	// The tag is empty or written with the version alone: no placeholder is
+	// refused in an empty one.
+	err := errors.Join(
+		checkPlaceholders(table+".source", entry.Source, versionPlaceholder, majorPlaceholder, tagPlaceholder),
+		checkPlaceholders(table+".tag", entry.Tag, versionPlaceholder),
+		checkOptOuts(table, entry.OptOut),
+	)
+	if err != nil {
 		return Tool{}, err
-	}
-
-	if entry.Tag != "" {
-		if err := checkPlaceholders(table+".tag", entry.Tag, versionPlaceholder); err != nil {
-			return Tool{}, err
-		}
 	}
 
 	unpack, known := unpackOf(entry)
 	if !known {
 		return Tool{}, invalid("extract is set, and source does not end as an archive hermetic unpacks (%s)",
 			strings.Join(slices.Sorted(maps.Keys(archives())), ", "))
-	}
-
-	if err := checkOptOuts(table, entry.OptOut); err != nil {
-		return Tool{}, err
 	}
 
 	evidence, err := checkAuthenticity(table, entry.Authenticity)
@@ -105,7 +104,7 @@ func checkArtifact(name string, entry artifact) (Tool, error) {
 
 	checked := Tool{
 		Source: entry.Source, Version: entry.Version, Tag: entry.Tag, Unpack: unpack,
-		OptOut: entry.OptOut, Authenticity: evidence,
+		OptOut: entry.OptOut, Authenticity: evidence, Versions: Versions(entry.Versions),
 	}
 
 	if err := checkMajor(table, checked.Version, checked.written()...); err != nil {
