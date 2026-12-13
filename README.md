@@ -129,6 +129,14 @@ What is there, and holds:
   until `--opt-out authenticity="<why>"`. The entry is written after what the
   manifest holds, every byte of which stays; `remove` takes an entry out with
   its sections and leaves the rest.
+- **An artifact is a file the project uses and hermetic never runs**: a test
+  corpus, a source archive, a model. `[artifacts.<name>]` names its `source`, an
+  https URL that may write `{version}` and `{tag}`, and whether to `extract` it;
+  it is the same file on every platform, held to the same evidence as a tool,
+  locked by digest and installed with the tools. Nothing it holds is a name of
+  the environment. `hermetic path <name>` prints where it is, the directory of
+  an extracted one and the file itself otherwise, and a variable of the project
+  refers to it, or to a tool's directory, as `{path:<name>}`.
 - A tool with no evidence says so: `opt-out.authenticity`, with a reason. `list`
   shows what each tool gives up before what vouches for it, and evidence named and
   not yet verified vouches for nothing.
@@ -186,6 +194,8 @@ What is not there:
   pre-release after a dash; any other is taken only by name.
 - `update` does not re-read a description: a release that renames its files is an
   edit of the entry. It accepts no new signer (`--accept-signer`).
+- An artifact is written by hand: `add`, `remove`, `update`, `outdated` and `show`
+  know tools alone. `{path:<name>}` is read in `env`, and nowhere else.
 - No links, no `allow`, no launcher: a tool runs through `hermetic exec`.
 - No registries: `source` is an https URL pattern.
 - `tar.gz`, `tar.xz`, `tar.bz2`, `tar.zst`, `zip` and single-file assets unpack;

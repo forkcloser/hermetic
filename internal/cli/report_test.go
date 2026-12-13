@@ -73,8 +73,9 @@ func TestList(t *testing.T) {
 	}
 
 	report := decode[struct {
-		Schema int      `json:"schema"`
-		Tools  []listed `json:"tools"`
+		Schema    int      `json:"schema"`
+		Tools     []listed `json:"tools"`
+		Artifacts []listed `json:"artifacts"`
 	}](t, rigged.must("list", "--json"))
 
 	if report.Schema != 1 || len(report.Tools) != 1 || !report.Tools[0].Locked ||

@@ -73,7 +73,7 @@ func TestParse(t *testing.T) {
 	}
 
 	want := map[string]string{"TMPDIR": "/work/project/.build/tmp", "MODE": "plain"}
-	if got := parsed.Environment("/work/project"); !maps.Equal(got, want) {
+	if got := parsed.Environment("/work/project", nil); !maps.Equal(got, want) {
 		t.Errorf("Environment = %v, want %v", got, want)
 	}
 
@@ -249,5 +249,80 @@ func TestCheckHermetic(t *testing.T) {
 	free := parse(t, strings.Replace(valid, `requires = { hermetic = ">= 1.2.0" }`, "", 1))
 	if err := free.CheckHermetic("(devel)"); err != nil {
 		t.Errorf("a manifest that requires nothing: %v", err)
+	}
+}
+
+func TestArtifacts(t *testing.T) {
+	t.Parallel()
+
+	base := `schema = 1
+platforms = ["linux/amd64"]
+env = { CORPUS = "{path:corpus}/data", TOOL = "{path:fmt}" }
+
+[tools.fmt]
+source = "https://example.org/fmt-{version}.tar.gz"
+version = "1.0.0"
+unpack = "tar.gz"
+provides = { fmt = "fmt" }
+opt-out.authenticity = "unsigned"
+
+[artifacts.corpus]
+source = "https://example.org/{tag}/corpus-{version}.tar.zst"
+version = "2026.10"
+tag = "r{version}"
+extract = true
+opt-out.authenticity = "unsigned"
+
+[artifacts.words]
+source = "https://example.org/words.txt"
+opt-out.authenticity = "unsigned"
+`
+
+	parsed, err := manifest.Parse([]byte(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	corpus, words := parsed.Artifacts["corpus"], parsed.Artifacts["words"]
+
+	if corpus.Unpack != "tar.zst" || words.Unpack != "none" || len(corpus.Provides) != 0 {
+		t.Errorf("corpus unpacks as %q, words as %q", corpus.Unpack, words.Unpack)
+	}
+
+	if got := corpus.Asset(parsed.Platforms[0]).URL; got != "https://example.org/r2026.10/corpus-2026.10.tar.zst" {
+		t.Errorf("corpus is at %q", got)
+	}
+
+	if !slices.Equal(parsed.Referred(), []string{"corpus", "fmt"}) {
+		t.Errorf("Referred = %v", parsed.Referred())
+	}
+
+	set := parsed.Environment("/project", map[string]string{"corpus": "/store/c", "fmt": "/store/f"})
+	if set["CORPUS"] != "/store/c/data" || set["TOOL"] != "/store/f" {
+		t.Errorf("Environment = %v", set)
+	}
+
+	for name, change := range map[string][2]string{
+		"a reference to no package":         {`{path:fmt}`, `{path:absent}`},
+		"a reference that is none":          {`{path:fmt}`, `{version:fmt}`},
+		"an artifact named as a tool":       {`[artifacts.words]`, `[artifacts.fmt]`},
+		"a version written and none given":  {`version = "2026.10"`, ``},
+		"an archive hermetic does not read": {`corpus-{version}.tar.zst`, `corpus-{version}.7z`},
+		"a platform in an artifact's name":  {`corpus-{version}.tar.zst`, `corpus-{os}.tar.zst`},
+		"no decision on authenticity":       {"extract = true\nopt-out.authenticity = \"unsigned\"", "extract = true\nopt-out.authenticity = \" \""},
+		"something to run":                  {`extract = true`, `provides = { run = "run" }`},
+	} {
+		if !strings.Contains(base, change[0]) {
+			t.Fatalf("%s: the manifest has no %q", name, change[0])
+		}
+
+		if _, err := manifest.Parse(
+			[]byte(strings.Replace(base, change[0], change[1], 1)),
+		); !errors.Is(
+			err,
+			manifest.ErrInvalid,
+		) {
+			t.Errorf("%s: %v, want ErrInvalid", name, err)
+		}
 	}
 }

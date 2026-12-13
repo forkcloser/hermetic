@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/project"
 	"github.com/forkcloser/hermetic/internal/root"
+	"github.com/forkcloser/hermetic/internal/store"
 )
 
 // reportSchema is the shape of what the reporting commands write with --json. A
@@ -227,8 +229,9 @@ func lockAsWritten(of project.Project) (lockfile.Lock, error) {
 }
 
 type listReport struct {
-	Schema int       `json:"schema"`
-	Tools  []summary `json:"tools"`
+	Schema    int       `json:"schema"`
+	Tools     []summary `json:"tools"`
+	Artifacts []summary `json:"artifacts"`
 }
 
 func (a App) list(arguments []string) error {
@@ -249,7 +252,7 @@ func (a App) list(arguments []string) error {
 		return err
 	}
 
-	report := listReport{Schema: reportSchema, Tools: []summary{}}
+	report := listReport{Schema: reportSchema, Tools: []summary{}, Artifacts: []summary{}}
 
 	var lines []string
 
@@ -257,6 +260,16 @@ func (a App) list(arguments []string) error {
 		said := summarise(name, found.Manifest.Tools[name], lock.Tools[name], found.Manifest.Platforms)
 		report.Tools = append(report.Tools, said)
 		lines = append(lines, said.line())
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(found.Manifest.Artifacts)) {
+		kept := lock.Artifacts[name]
+
+		said := summarise(name, found.Manifest.Artifacts[name], lockfile.Tool{
+			Version: kept.Version, Decision: kept.Decision, Evidence: kept.Evidence, Provenance: kept.Provenance,
+		}, nil)
+		report.Artifacts = append(report.Artifacts, said)
+		lines = append(lines, said.line()+"\tartifact")
 	}
 
 	return a.write(asJSON, report, lines...)
@@ -567,24 +580,82 @@ func (a App) path(ctx context.Context, arguments []string) error {
 		return err
 	}
 
-	_, err = tool(opened.project, rest[0])
+	if !known(opened.project, rest[0]) {
+		return fmt.Errorf("%w: the package %q (the project's: %s)", ErrUnknown, rest[0],
+			strings.Join(packages(opened.project), ", "))
+	}
+
+	if _, err = a.tools(ctx, opened); err != nil {
+		return err
+	}
+
+	lock, err := opened.project.Lock()
 	if err != nil {
 		return err
 	}
 
-	tools, host, err := a.hostAssets(ctx, opened)
+	host, err := platform.Host()
 	if err != nil {
 		return err
 	}
 
-	locked := tools[rest[0]]
-
-	tree, _, err := opened.store.Tree(locked.Assets[host].Tree)
+	where, err := place(opened.store, lock, host, rest[0])
 	if err != nil {
 		return err
 	}
 
-	report := pathReport{Schema: reportSchema, Tool: rest[0], Version: locked.Version, Path: tree}
+	report := pathReport{
+		Schema: reportSchema, Tool: rest[0],
+		Version: lock.Tools[rest[0]].Version + lock.Artifacts[rest[0]].Version, Path: where,
+	}
 
 	return a.write(asJSON, report, report.Path)
+}
+
+// known reports whether a name is a tool's or an artifact's in the project.
+func known(of project.Project, name string) bool {
+	_, isTool := of.Manifest.Tools[name]
+	_, isArtifact := of.Manifest.Artifacts[name]
+
+	return isTool || isArtifact
+}
+
+// packages is the names of the project's tools and artifacts, in order.
+func packages(of project.Project) []string {
+	names := slices.AppendSeq(slices.Collect(maps.Keys(of.Manifest.Tools)), maps.Keys(of.Manifest.Artifacts))
+	slices.Sort(names)
+
+	return names
+}
+
+// place is where a package the store holds is, for a host: the directory a
+// tool or an extracted artifact is unpacked in, and the file itself of an
+// artifact kept as it is.
+func place(held *store.Store, lock lockfile.Lock, host platform.Platform, name string) (string, error) {
+	asset := lock.Tools[name].Assets[host]
+
+	kept, isArtifact := lock.Artifacts[name]
+	if isArtifact {
+		asset = kept.Asset
+	}
+
+	tree, found, err := held.Tree(asset.Tree)
+	if err != nil {
+		return "", err
+	}
+
+	if !found {
+		return "", fmt.Errorf("%w: %s is not in the store", ErrUnknown, name)
+	}
+
+	if isArtifact && asset.Unpack == store.FormatNone {
+		file, err := lockfile.FileName(asset.URL)
+		if err != nil {
+			return "", err
+		}
+
+		return filepath.Join(tree, file), nil
+	}
+
+	return tree, nil
 }

@@ -485,6 +485,35 @@ func (a App) tools(ctx context.Context, opened session) (string, error) {
 	return preparer.Tools(ctx, opened.project, lock, host)
 }
 
+// places is where each package the project's variables refer to is, in a
+// project made ready for this host.
+func places(opened session) (map[string]string, error) {
+	referred := opened.project.Manifest.Referred()
+	if len(referred) == 0 {
+		return map[string]string{}, nil
+	}
+
+	lock, err := opened.project.Lock()
+	if err != nil {
+		return nil, err
+	}
+
+	host, err := platform.Host()
+	if err != nil {
+		return nil, err
+	}
+
+	places := make(map[string]string, len(referred))
+
+	for _, name := range referred {
+		if places[name], err = place(opened.store, lock, host, name); err != nil {
+			return nil, err
+		}
+	}
+
+	return places, nil
+}
+
 func (a App) install(ctx context.Context, arguments []string) error {
 	offline := false
 
@@ -529,6 +558,11 @@ func (a App) exec(ctx context.Context, arguments []string) error {
 		return err
 	}
 
+	referred, err := places(opened)
+	if err != nil {
+		return err
+	}
+
 	// With no one directory to name, a command that calls hermetic finds the
 	// root as this process did: by the platform's own variables, which pass.
 	home, _ := opened.settings.Root.Home()
@@ -538,7 +572,7 @@ func (a App) exec(ctx context.Context, arguments []string) error {
 		Path:    opened.project.Manifest.Paths(opened.project.Dir),
 		Host:    configured.PassEnv,
 		Pass:    opened.project.Manifest.PassEnv,
-		Set:     opened.project.Manifest.Environment(opened.project.Dir),
+		Set:     opened.project.Manifest.Environment(opened.project.Dir, referred),
 		Home:    home,
 		Project: opened.project.Dir,
 		Offline: opened.settings.Offline,

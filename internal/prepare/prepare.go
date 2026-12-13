@@ -97,11 +97,34 @@ func (p Preparer) Tools(
 		}
 	}
 
+	if err := p.artifacts(ctx, owner, lock, target); err != nil {
+		return "", err
+	}
+
 	if p.Self != "" {
 		links[selfName] = p.Self
 	}
 
 	return p.link(owner, links)
+}
+
+// artifacts makes sure the store holds every artifact of the project: the same
+// file on every platform, which provides no name.
+func (p Preparer) artifacts(
+	ctx context.Context,
+	owner project.Project,
+	lock lockfile.Lock,
+	target platform.Platform,
+) error {
+	for _, name := range slices.Sorted(maps.Keys(lock.Artifacts)) {
+		kept := lock.Artifacts[name]
+
+		if err := p.hold(ctx, name, kept.Version, owner.Manifest.Artifacts[name], kept.Asset, target); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // claim records that a tool provides a name, which no other may: hermetic's own
