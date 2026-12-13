@@ -23,6 +23,8 @@ limen pinned in a manifest, builds, passes its whole test suite and lints under
 and runs its tools sealed. Windows is built and linted for, and was not run.
 
 ```
+hermetic add <owner>/<repo>[@<v>]  describe a tool from its release on GitHub, and lock it
+hermetic remove <tool>             take a tool out of the manifest and the lock
 hermetic lock                      resolve the manifest into the lock, verifying
 hermetic update [<tool>[@<v>]…]    take the latest version past the cooldown, or the one named
 hermetic outdated                  what update would take, and changes nothing
@@ -116,6 +118,17 @@ What is there, and holds:
   the cooldown or older, naming the command that takes it
   (`hermetic update <tool>@<version>`, `--allow-downgrade`). A release is as young
   as the last file replaced in it.
+- **`add` writes an entry from a release**: the latest version past the cooldown
+  or the one named, the file of each platform recognised by its name, what each
+  provides read from what it unpacks to, and the evidence found, an attestation
+  GitHub holds or a sigstore bundle among the files. Whom the evidence is from is
+  the repository named, with GitHub's numbers for it, which `add` shows: a
+  signature that holds from another repository or ref is refused, and a signing
+  workflow outside the repository is trusted only when named (`--signer`), as is
+  a release built from a branch (`--ref`). A tool with no evidence is refused
+  until `--opt-out authenticity="<why>"`. The entry is written after what the
+  manifest holds, every byte of which stays; `remove` takes an entry out with
+  its sections and leaves the rest.
 - A tool with no evidence says so: `opt-out.authenticity`, with a reason. `list`
   shows what each tool gives up before what vouches for it, and evidence named and
   not yet verified vouches for nothing.
@@ -155,13 +168,16 @@ What is not there:
 
 - Evidence: no minisign, no OpenPGP, no release attestation, no sigstore signature
   that is not a bundle. Only sigstore's public trust root: GitHub's own, which
-  signs for private repositories, is not there. Nothing the publisher offers is
-  discovered: the manifest names it. Bundles are not kept, so nothing is verified
+  signs for private repositories, is not there. Bundles are not kept, so nothing is verified
   again offline, and there is no `verify` command.
 - The refresh of the trust root over TUF has no test of its own; it was run
   against sigstore's repository.
-- No `add` or `remove`: an entry is written by hand, an identity's numbers
-  included (`gh api repos/<owner>/<repository> --jq '.id, .owner.id'`).
+- `add` takes a repository of GitHub and nothing else: no URL, no registry, no
+  artifact. It recognises files named by an operating system, an architecture
+  and an extension; a release named otherwise, a tool with two programs of one
+  name, a signer that is an account or a runner GitHub does not host are entries
+  written by hand. It fetches every platform's file, and locking fetches them
+  again.
 - Versions are listed, and a release dated, on GitHub alone, from the source's
   `https://github.com/<owner>/<repository>/releases/download/…`: the hundred
   latest releases. Elsewhere (`https://go.dev`) `update` takes a version only by
