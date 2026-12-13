@@ -47,13 +47,9 @@ func (r Resolver) now() time.Time {
 	return r.Now()
 }
 
-// exchange is the key exchange a tool's hosts are held to.
-func exchange(entry manifest.Tool) fetch.KeyExchange {
-	if _, optedOut := entry.OptOut[manifest.OptOutTLSPQ]; optedOut {
-		return fetch.ClassicalToo
-	}
-
-	return fetch.HybridOnly
+// exchange is the level of TLS a tool's hosts are held to.
+func exchange(entry manifest.Tool) fetch.Level {
+	return fetch.LevelOf(entry.OptOut)
 }
 
 // fresh refuses a version that needs a decision the manifest cannot make: one

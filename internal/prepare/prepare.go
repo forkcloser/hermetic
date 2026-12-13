@@ -204,12 +204,7 @@ func (p Preparer) hold(
 // fetch gets one file into the store, held to the digest and size the lock
 // records.
 func (p Preparer) fetch(ctx context.Context, entry manifest.Tool, asset lockfile.Asset) error {
-	exchange := fetch.HybridOnly
-	if _, optedOut := entry.OptOut[manifest.OptOutTLSPQ]; optedOut {
-		exchange = fetch.ClassicalToo
-	}
-
-	content, err := p.Fetch.Get(ctx, asset.URL, exchange)
+	content, err := p.Fetch.Get(ctx, asset.URL, fetch.LevelOf(entry.OptOut))
 	if err != nil {
 		return err
 	}

@@ -208,7 +208,7 @@ func TestCheck(t *testing.T) {
 	}{
 		"a version bumped":    {`version = "v1.4.2"`, `version = "v1.4.3"`, "fmt changed"},
 		"a source changed":    {"example.org/query/", "example.org/q/", "query changed"},
-		"an opt-out added":    {`unpack = "none"`, "unpack = \"none\"\nopt-out.tls-pq = \"no hybrid\"", "query changed"},
+		"an opt-out added":    {`unpack = "none"`, "unpack = \"none\"\nopt-out.tls-classical = \"no hybrid\"", "query changed"},
 		"a platform added":    {`"linux/amd64"]`, `"linux/amd64", "linux/arm64"]`, "fmt is not locked for linux/arm64"},
 		"a tool added":        {"[tools.query]", "[tools.other]\nsource = \"https://example.org/o\"\nversion = \"v1\"\nunpack = \"none\"\nprovides = { o = \"o\" }\n\n[tools.query]", "other is not in the lock"},
 		"a tool removed":      {"[tools.query]", "[tools.renamed]", "query is in the lock and no longer in the manifest"},

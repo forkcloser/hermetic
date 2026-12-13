@@ -135,7 +135,7 @@ func TestATypedNameRunsSealedOnceTheProjectIsAllowed(t *testing.T) {
 	}
 
 	// A manifest that decides something else was not allowed.
-	rigged.manifest(`version = "v1.0.0"` + "\n" + `opt-out.tls-pq = "a change nobody allowed"`)
+	rigged.manifest(`version = "v1.0.0"` + "\n" + `opt-out.tls-classical = "a change nobody allowed"`)
 	rigged.must("lock")
 
 	changed := run(t, within, asked, typed)

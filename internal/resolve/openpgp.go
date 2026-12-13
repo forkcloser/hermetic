@@ -32,7 +32,7 @@ func (r Resolver) openPGPSigned(
 	signed pgp,
 	file string,
 	blob digest.Digest,
-	exchange fetch.KeyExchange,
+	exchange fetch.Level,
 ) error {
 	block, err := r.Fetch.Read(ctx, signed.key, exchange, maxEvidence)
 	if err != nil {
@@ -89,7 +89,7 @@ func (r Resolver) pgpSigned(
 	ctx context.Context,
 	signed pgp,
 	blob digest.Digest,
-	exchange fetch.KeyExchange,
+	exchange fetch.Level,
 ) (pgpCheck, string, error) {
 	var checksums []byte
 

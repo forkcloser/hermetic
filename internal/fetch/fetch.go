@@ -1,25 +1,26 @@
 // Package fetch is hermetic's one door to the network: nothing else opens a
 // connection.
 //
-// Every connection is HTTPS over TLS 1.3, and agrees its keys with the
-// post-quantum hybrid exchange. A host that offers less is refused, unless the
-// request is for a package whose manifest entry gives that protection up by name:
-// such a request also offers the classical exchanges, and TLS 1.3 stays required.
-// A redirect is followed only to another https URL.
+// Every connection is HTTPS, at one of three of go-xhttp's levels. Unless told
+// otherwise it is TLS 1.3 with a post-quantum hybrid key exchange, and a host
+// that offers less is refused. A request for a package whose manifest entry
+// settles for less by name is made at the level it names, and no other request
+// is: [Classical] or [Legacy]. A redirect is followed only to another https URL.
 package fetch
 
 import (
 	"context"
-	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"net"
+	"maps"
 	"net/http"
 	"net/url"
-	"time"
+	"slices"
+
+	xhttp "github.com/forkcloser/go-xhttp"
 )
 
 var (
@@ -33,25 +34,55 @@ var (
 	ErrStatus = errors.New("unexpected status")
 	// ErrTooLong is the error for content longer than its reader accepts.
 	ErrTooLong = errors.New("content too long")
+	// ErrCredential is the error for a token, or the host it is for, that no
+	// request could carry.
+	ErrCredential = errors.New("not a credential")
 )
 
-// KeyExchange is what a connection may agree its keys with.
-type KeyExchange int
-
-const (
-	// HybridOnly offers the post-quantum hybrid exchange and nothing else.
-	HybridOnly KeyExchange = iota
-	// ClassicalToo offers the classical exchanges as well: for a package that
-	// gives the hybrid up by name.
-	ClassicalToo
-)
+// Level is what a connection accepts of TLS. The zero value is the strictest,
+// and each one after it gives something up.
+type Level int
 
 const (
-	https            = "https"
-	handshakeTimeout = 30 * time.Second
-	headerTimeout    = time.Minute
-	maxRedirects     = 10
+	// Hybrid is TLS 1.3 with a post-quantum hybrid key exchange, and no other.
+	Hybrid Level = iota
+	// Classical is TLS 1.3 with, as well, an exchange on the curve P-384 or
+	// P-521 alone: what is agreed so is read by a quantum computer, whenever
+	// there is one.
+	Classical
+	// Legacy is TLS as Go defaults it: 1.2, and every key exchange Go has, the
+	// curves of 256 bits included.
+	Legacy
 )
+
+// String is the level's name, as the protection a package gives up writes it
+// after "tls-".
+func (l Level) String() string {
+	switch l {
+	case Classical:
+		return "classical"
+	case Legacy:
+		return "legacy"
+	case Hybrid:
+		return "hybrid"
+	default:
+		return "unknown"
+	}
+}
+
+// LevelOf is the level a package's hosts are held to, from the protections its
+// entry gives up: the weakest it names, and [Hybrid] when it names none.
+func LevelOf(givenUp map[string]string) Level {
+	for _, level := range []Level{Legacy, Classical} {
+		if _, named := givenUp["tls-"+level.String()]; named {
+			return level
+		}
+	}
+
+	return Hybrid
+}
+
+const https = "https"
 
 // Options is how a [Client] is made.
 type Options struct {
@@ -67,67 +98,49 @@ type Options struct {
 // Client makes requests. [New] makes one; it is safe for use by several
 // goroutines.
 type Client struct {
-	offline     bool
-	credentials map[string]string
-	hybrid      *http.Client
-	classical   *http.Client
+	offline bool
+	// levels has one client for each [Level], in their order.
+	levels [3]*http.Client
 }
 
-// New returns a client.
-func New(options Options) *Client {
+// New returns a client. A credential no request could carry is [ErrCredential],
+// naming the host and never the token.
+func New(options Options) (*Client, error) {
+	credentials := make([]xhttp.Credential, 0, len(options.Credentials))
+
+	for _, host := range slices.Sorted(maps.Keys(options.Credentials)) {
+		credential, err := xhttp.NewCredential("Bearer", options.Credentials[host], host)
+		if err != nil {
+			return nil, fmt.Errorf("%w: for %s: %w", ErrCredential, host, err)
+		}
+
+		credentials = append(credentials, credential)
+	}
+
 	return &Client{
-		offline:     options.Offline,
-		credentials: options.Credentials,
-		hybrid:      client(options, []tls.CurveID{tls.X25519MLKEM768}),
-		classical:   client(options, nil),
-	}
+		offline: options.Offline,
+		levels: [3]*http.Client{
+			Hybrid:    client(options, xhttp.AnyHybrid, credentials),
+			Classical: client(options, xhttp.Classical, credentials),
+			Legacy:    client(options, xhttp.Legacy, credentials),
+		},
+	}, nil
 }
 
-// client is an HTTP client under the transport's rules, offering curves, or Go's
-// own choice, which starts with the hybrid, when curves is nil.
-func client(options Options, curves []tls.CurveID) *http.Client {
-	return &http.Client{
-		Transport: &http.Transport{
-			Proxy: http.ProxyFromEnvironment,
-			TLSClientConfig: &tls.Config{
-				MinVersion:       tls.VersionTLS13,
-				CurvePreferences: curves,
-				RootCAs:          options.Roots,
-			},
-			TLSHandshakeTimeout:   handshakeTimeout,
-			ResponseHeaderTimeout: headerTimeout,
-			ForceAttemptHTTP2:     true,
-		},
-		CheckRedirect: func(request *http.Request, via []*http.Request) error {
-			switch {
-			case len(via) >= maxRedirects:
-				return fmt.Errorf("%w: more than %d redirects", ErrTransport, maxRedirects)
-			case request.URL.Scheme != https:
-				return fmt.Errorf("%w: redirected to %s, which is not https", ErrTransport, request.URL.Redacted())
-			default:
-				authorize(request, options.Credentials)
+// client is an HTTP client whose every connection is at one level. The keys a
+// server is known by are whatever the public web's authorities issue.
+func client(options Options, level xhttp.TLSLevel, credentials []xhttp.Credential) *http.Client {
+	made := xhttp.NewClient(xhttp.Config{
+		TLS: level, Certificates: xhttp.AnyKeys, Roots: options.Roots, Offline: options.Offline,
+	})
+	made.Transport = xhttp.Authorize(made.Transport, credentials...)
 
-				return nil
-			}
-		},
-	}
-}
-
-// authorize presents to a request's host the credential that is its own, and
-// none otherwise. net/http keeps a credential across a redirect to the same
-// name on another port; a host here is a name and a port.
-func authorize(request *http.Request, credentials map[string]string) {
-	request.Header.Del("Authorization")
-
-	if token := credentials[request.URL.Host]; token != "" {
-		request.Header.Set("Authorization", "Bearer "+token)
-	}
+	return made
 }
 
 // Get requests what is at address, an https URL, and returns its content, which
-// the caller closes. The connection, and any a redirect leads to, agrees its keys
-// as exchange says.
-func (c *Client) Get(ctx context.Context, address string, exchange KeyExchange) (io.ReadCloser, error) {
+// the caller closes. The connection, and any a redirect leads to, is at level.
+func (c *Client) Get(ctx context.Context, address string, level Level) (io.ReadCloser, error) {
 	if c.offline {
 		return nil, fmt.Errorf("%w: %s was needed", ErrOffline, address)
 	}
@@ -142,16 +155,13 @@ func (c *Client) Get(ctx context.Context, address string, exchange KeyExchange) 
 		return nil, fmt.Errorf("%w: %q: %w", ErrTransport, address, err)
 	}
 
-	authorize(request, c.credentials)
-
-	sender := c.hybrid
-	if exchange == ClassicalToo {
-		sender = c.classical
+	if level < Hybrid || level > Legacy {
+		return nil, fmt.Errorf("%w: no such level", ErrTransport)
 	}
 
-	response, err := sender.Do(request)
+	response, err := c.levels[level].Do(request)
 	if err != nil {
-		return nil, explain(err, parsed.Host, exchange)
+		return nil, explain(err, parsed.Host, level)
 	}
 
 	switch response.StatusCode {
@@ -170,8 +180,8 @@ func (c *Client) Get(ctx context.Context, address string, exchange KeyExchange) 
 
 // Read is [Client.Get] for content held in memory: what is at address, whole,
 // when it is no longer than limit bytes, and [ErrTooLong] otherwise.
-func (c *Client) Read(ctx context.Context, address string, exchange KeyExchange, limit int64) ([]byte, error) {
-	body, err := c.Get(ctx, address, exchange)
+func (c *Client) Read(ctx context.Context, address string, level Level, limit int64) ([]byte, error) {
+	body, err := c.Get(ctx, address, level)
 	if err != nil {
 		return nil, err
 	}
@@ -192,22 +202,25 @@ func (c *Client) Read(ctx context.Context, address string, exchange KeyExchange,
 	}
 }
 
-// explain is the error of a request that was not answered. A handshake the host
-// refused, while only the hybrid was offered, is most often a host that does not
-// offer it: the error says what the manifest can do about it.
-func explain(err error, host string, exchange KeyExchange) error {
-	if errors.Is(err, ErrTransport) {
-		return err
+// explain is the error of a request that was not answered. A handshake that
+// failed is most often a host that offers nothing the level accepts: the error
+// says what the manifest can do about it, when it can do something.
+func explain(err error, host string, level Level) error {
+	switch {
+	case errors.Is(err, xhttp.ErrHandshakeRefused) && level == Hybrid:
+		return fmt.Errorf("%w: %s refused TLS 1.3 with a post-quantum hybrid key exchange (%w); "+
+			"a package settles for less with opt-out.tls-classical (TLS 1.3, the curve P-384 or P-521 alone) "+
+			"or opt-out.tls-legacy (whatever the host has)", ErrTransport, host, err)
+	case errors.Is(err, xhttp.ErrHandshakeRefused) && level == Classical:
+		return fmt.Errorf("%w: %s refused TLS 1.3 with a hybrid key exchange, and with one on the curve "+
+			"P-384 or P-521 alone (%w); a package settles for whatever the host has with opt-out.tls-legacy",
+			ErrTransport, host, err)
+	case errors.Is(err, xhttp.ErrHandshakeRefused), errors.Is(err, xhttp.ErrRedirect),
+		errors.Is(err, xhttp.ErrCleartext):
+		return fmt.Errorf("%w: %w", ErrTransport, err)
+	case errors.Is(err, xhttp.ErrOffline):
+		return fmt.Errorf("%w: %w", ErrOffline, err)
+	default:
+		return fmt.Errorf("get from %s: %w", host, err)
 	}
-
-	// A TLS alert from the host reaches here as a network error with this
-	// operation; the alert itself is not exported.
-	var refused *net.OpError
-
-	if errors.As(err, &refused) && refused.Op == "remote error" && exchange == HybridOnly {
-		return fmt.Errorf("%w: %s refused TLS 1.3 with the post-quantum hybrid key exchange (%w); "+
-			"a package gives that protection up with opt-out.tls-pq", ErrTransport, host, err)
-	}
-
-	return fmt.Errorf("get from %s: %w", host, err)
 }

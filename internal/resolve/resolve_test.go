@@ -65,7 +65,7 @@ func newRig(t *testing.T) rig {
 		reported:  &reported,
 		resolver: resolve.Resolver{
 			Store:  held,
-			Fetch:  fetch.New(fetch.Options{Roots: publisher.Roots}),
+			Fetch:  newFetch(t, fetch.Options{Roots: publisher.Roots}),
 			Report: func(line string) { reported = append(reported, line) },
 		},
 	}
@@ -297,4 +297,16 @@ func TestAnEntryThatNamesNoExecutableIsToldWhichThereAre(t *testing.T) {
 	if !errors.Is(err, resolve.ErrDescription) || !strings.Contains(err.Error(), "its executable files: fmt/bin/fmt") {
 		t.Fatalf("Lock = %v, want the executable the archive holds named", err)
 	}
+}
+
+// newFetch is a client, or the end of the test.
+func newFetch(t *testing.T, options fetch.Options) *fetch.Client {
+	t.Helper()
+
+	client, err := fetch.New(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return client
 }

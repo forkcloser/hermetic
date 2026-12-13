@@ -57,7 +57,7 @@ func newDated(t *testing.T, releases ...releasetest.Release) dated {
 	}
 
 	now := at(20)
-	client := fetch.New(fetch.Options{Roots: publisher.Roots})
+	client := newFetch(t, fetch.Options{Roots: publisher.Roots})
 
 	return dated{
 		publisher: publisher, now: &now,
@@ -198,7 +198,7 @@ func TestTheSameVersionDescribedOtherwiseNeedsNone(t *testing.T) {
 
 	described := rigged.at(t, "1.5.0", `path = ["{project}/bin"]`)
 	entry := described.Tools["fmt"]
-	entry.OptOut = map[string]string{manifest.OptOutAuthenticity: "x", manifest.OptOutTLSPQ: "y"}
+	entry.OptOut = map[string]string{manifest.OptOutAuthenticity: "x", manifest.OptOutTLSClassical: "y"}
 	described.Tools["fmt"] = entry
 
 	if _, err := rigged.resolver.Lock(t.Context(), described, locked, resolve.Allowed{}); err != nil {

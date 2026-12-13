@@ -60,9 +60,9 @@ func readAdd(arguments []string) (asked, error) {
 			protection, why, _ := strings.Cut(value, "=")
 
 			switch {
-			case protection != manifest.OptOutAuthenticity && protection != manifest.OptOutTLSPQ:
-				bad = fmt.Errorf("%w: --opt-out gives up %s or %s, and %q is neither",
-					errUsage, manifest.OptOutAuthenticity, manifest.OptOutTLSPQ, protection)
+			case !slices.Contains(manifest.Protections(), protection):
+				bad = fmt.Errorf("%w: --opt-out gives up one of %s, and %q is none",
+					errUsage, strings.Join(manifest.Protections(), ", "), protection)
 			case strings.TrimSpace(why) == "":
 				bad = fmt.Errorf("%w: --opt-out %s says why: --opt-out %s=\"<why>\"", errUsage, protection, protection)
 			default:

@@ -54,7 +54,7 @@ version = "8.23.0.5"
 tag = "v{version}"
 ext = { default = "tar.gz" }
 provides = { curl = "curl_{version}_{os}_{arch}/curl{exe}" }
-opt-out.tls-pq = "github.com and api.github.com refuse the hybrid key exchange"
+opt-out.tls-legacy = "github.com and api.github.com have neither a hybrid key exchange nor a long curve"
 
 [tools.curl.authenticity.attestation]
 source = { repository = "packcloser/curl", id = 1368697612, owner-id = 361740014, ref = "refs/tags/{tag}" }
@@ -75,7 +75,7 @@ provides = { just = "just" }
 names.os = { darwin = "apple-darwin", linux = "unknown-linux-musl" }
 names.arch = { arm64 = "aarch64", amd64 = "x86_64" }
 opt-out.authenticity = "just publishes checksums and no signature"
-opt-out.tls-pq = "github.com refuses the hybrid key exchange"
+opt-out.tls-legacy = "github.com has neither a hybrid key exchange nor a long curve"
 
 # What differs for one platform.
 [tools.just.platform."windows/amd64"]
@@ -253,8 +253,9 @@ What is not there:
   updated only by name. Only a release of GitHub is dated. A tag is not, so a
   version from tags is taken by `update` when its origin's cooldown is `"0"`, and
   otherwise named and left; `lock` takes a new undated version on the same
-  condition. Tags are read through GitHub's API, which refuses the hybrid key
-  exchange: such a tool gives `tls-pq` up for its downloads too. Versions are
+  condition. Tags are read through GitHub's API, which has neither a
+  hybrid key exchange nor a long curve: such a tool settles for `tls-legacy`, for
+  its downloads too. Versions are
   ordered when they are numbers and dots, with a pre-release after a dash; any
   other is taken only by name. No `prefix`, and nothing says which tags are
   versions beyond `tag`.

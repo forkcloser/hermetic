@@ -99,6 +99,8 @@ github.com/forkcloser/go-compress v0.3.1-0.20261202005629-10943fd37b7c h1:Kqn0dL
 github.com/forkcloser/go-compress v0.3.1-0.20261202005629-10943fd37b7c/go.mod h1:Jnb4DU8Bj5j00q5u92YHPNuUkv7WirXzx3dDAnpVcKA=
 github.com/forkcloser/go-toml v0.0.0-20261123021535-13b3dce63361 h1:4kcAubFQz8PZP8jxQg5R7hJCbDrNmOMeabxxp/h8+OE=
 github.com/forkcloser/go-toml v0.0.0-20261123021535-13b3dce63361/go.mod h1:sa1BN+U+202b4cNXR6OeF0CplQSmzCT26puBS7QIfYI=
+github.com/forkcloser/go-xhttp v0.0.0-20261206183941-9eb57732f38e h1:1htaSuKjvKfZvdfnoh2Bwk2SM5C0xVT9x6m4L1GEK6g=
+github.com/forkcloser/go-xhttp v0.0.0-20261206183941-9eb57732f38e/go.mod h1:TuaObrsXR3ogHa9byHxF2XA4xdrbRklDkgyVCSm7kQ0=
 github.com/forkcloser/go-xos v1.0.0-rc.1 h1:zdqsF6bIjGURgef6ZSY7lJn7XrGs53cKQgXScLFu2xE=
 github.com/forkcloser/go-xos v1.0.0-rc.1/go.mod h1:Q86v1/MuDQPc30BGkLmdH96uyCqM/C6Y+VPzp+dKPnQ=
 github.com/forkcloser/go-xz/v2 v2.0.0-rc.4 h1:aGv+GhxsparoKI7Mv+EqSP8KSTWe27eUIDHqGv/R9sg=

@@ -78,7 +78,7 @@ opt-out.authenticity = "not signed"
 		t.Fatal(err)
 	}
 
-	client := fetch.New(fetch.Options{Roots: publisher.Roots})
+	client := newFetch(t, fetch.Options{Roots: publisher.Roots})
 
 	// The lock is resolved into a store of its own: the preparer's starts empty,
 	// as on a machine that only has the committed files.
@@ -205,7 +205,7 @@ func TestToolsOffline(t *testing.T) {
 
 	rigged := newRig(t)
 	online := rigged.preparer.Fetch
-	rigged.preparer.Fetch = fetch.New(fetch.Options{Offline: true})
+	rigged.preparer.Fetch = newFetch(t, fetch.Options{Offline: true})
 
 	if _, err := rigged.preparer.Tools(
 		t.Context(),
@@ -225,7 +225,7 @@ func TestToolsOffline(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rigged.preparer.Fetch = fetch.New(fetch.Options{Offline: true})
+	rigged.preparer.Fetch = newFetch(t, fetch.Options{Offline: true})
 
 	if _, err := rigged.preparer.Tools(t.Context(), rigged.project, rigged.lock, rigged.linux); err != nil {
 		t.Errorf("offline, with the store filled: Tools = %v", err)
@@ -295,4 +295,16 @@ func TestToolsRefuses(t *testing.T) {
 			}
 		})
 	}
+}
+
+// newFetch is a client, or the end of the test.
+func newFetch(t *testing.T, options fetch.Options) *fetch.Client {
+	t.Helper()
+
+	client, err := fetch.New(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return client
 }

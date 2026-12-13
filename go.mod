@@ -5,6 +5,7 @@ go 1.27.0
 require (
 	github.com/forkcloser/go-compress v0.3.1-0.20261202005629-10943fd37b7c
 	github.com/forkcloser/go-toml v0.0.0-20261123021535-13b3dce63361
+	github.com/forkcloser/go-xhttp v0.0.0-20261206183941-9eb57732f38e
 	github.com/klauspost/compress v1.20.5
 	github.com/mycophonic/primordium v0.15.2-0.20261201160320-33cd200c86a7
 	github.com/sigstore/sigstore-go v1.4.1
