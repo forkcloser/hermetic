@@ -132,6 +132,7 @@ func (a App) add(ctx context.Context, arguments []string) error {
 	resolver := a.resolver(opened)
 
 	added, err := resolver.Describe(ctx, resolve.Wanted{
+		Name:       read.name,
 		Repository: read.repository,
 		Version:    read.version,
 		Signer:     read.signer,
