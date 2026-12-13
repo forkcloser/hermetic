@@ -87,7 +87,9 @@ Three kinds of file, three writers, no overlap:
   the line at fault.
 - **D7. One root, one directory.** `HERMETIC_HOME` names it, and no part of it lives
   elsewhere, so a second principal is one variable and a sandbox is one rule. Unset,
-  the root is laid over the platform's per-user directories (below).
+  the root is laid over the platform's per-user directories (below). A directory
+  in which the aqua-based hermetic kept its files is refused as a root, with the
+  command that removes it: the two share no file, and nothing is migrated.
 
 ## The root
 
