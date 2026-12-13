@@ -97,6 +97,11 @@ func TestPathsStayUnderTheRoot(t *testing.T) {
 	worktree := settings.Root.Checkout("/repositories/one/.git", "/repositories/one/worktree")
 	other := settings.Root.Checkout("/repositories/two/.git", "/repositories/two")
 
+	if settings.Root.Downloads() != settings.Root.Store() {
+		t.Errorf("a root of one directory keeps its downloads in %q and its store in %q",
+			settings.Root.Downloads(), settings.Root.Store())
+	}
+
 	for _, path := range []string{settings.Root.Store(), settings.Root.Verified(), here, worktree, other} {
 		if !strings.HasPrefix(path, home+string(filepath.Separator)) {
 			t.Errorf("%q is not under the root %q", path, home)
@@ -124,6 +129,7 @@ func TestAnUnnamedRootIsAtThePlatformsLocations(t *testing.T) {
 		Config: filepath.Join(base, "config") + string(filepath.Separator),
 		Data:   filepath.Join(base, "data"),
 		State:  filepath.Join(base, "state"),
+		Cache:  filepath.Join(base, "cache"),
 	}
 
 	settings, err := root.Read([]string{"PATH=/usr/bin"}, func() (root.Locations, error) { return places, nil })
@@ -138,6 +144,7 @@ func TestAnUnnamedRootIsAtThePlatformsLocations(t *testing.T) {
 	for path, under := range map[string]string{
 		settings.Root.Config():             filepath.Join(base, "config"),
 		settings.Root.Store():              filepath.Join(base, "data"),
+		settings.Root.Downloads():          filepath.Join(base, "cache"),
 		settings.Root.Verified():           filepath.Join(base, "state"),
 		settings.Root.Checkout("/r", "/r"): filepath.Join(base, "state"),
 	} {
@@ -159,7 +166,7 @@ func TestAnUnnamedRootRefuses(t *testing.T) {
 	}
 
 	relative := func() (root.Locations, error) {
-		return root.Locations{Config: "/config", Data: "data", State: "/state"}, nil
+		return root.Locations{Config: "/config", Data: "data", State: "/state", Cache: "/cache"}, nil
 	}
 
 	if _, err := root.Read(nil, relative); !errors.Is(err, root.ErrValue) {

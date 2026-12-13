@@ -96,7 +96,9 @@ opt-out.authenticity = "not signed"
 		t.Fatal(err)
 	}
 
-	held, err := store.Open(settings.Root.Store(), settings.Root.Verified(), store.Limits{})
+	held, err := store.Open(store.Places{
+		Trees: settings.Root.Store(), Blobs: settings.Root.Downloads(), Verified: settings.Root.Verified(),
+	}, store.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +120,14 @@ func openStore(t *testing.T) *store.Store {
 	base := t.TempDir()
 	storetest.Writable(t, base)
 
-	held, err := store.Open(filepath.Join(base, "store"), filepath.Join(base, "verified"), store.Limits{})
+	held, err := store.Open(store.Places{
+		Trees: filepath.Join(
+			base,
+			"store",
+		),
+		Blobs:    filepath.Join(base, "store"),
+		Verified: filepath.Join(base, "verified"),
+	}, store.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}

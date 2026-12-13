@@ -88,14 +88,14 @@ func (s *Store) Unpack(blob digest.Digest, format Format, file string) (digest.D
 		return digest.Digest{}, fmt.Errorf("unpack %s: %w", blob, fs.ErrNotExist)
 	}
 
-	done, err := s.working()
+	done, err := s.working(trees)
 	if err != nil {
 		return digest.Digest{}, err
 	}
 
 	defer done()
 
-	work, err := os.MkdirTemp(s.temporary(), "tree-")
+	work, err := os.MkdirTemp(s.temporary(trees), "tree-")
 	if err != nil {
 		return digest.Digest{}, fmt.Errorf("unpack %s: %w", blob, err)
 	}

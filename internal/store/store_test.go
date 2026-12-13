@@ -48,7 +48,14 @@ func openWithin(t *testing.T, limits store.Limits) rig {
 	base := t.TempDir()
 	storetest.Writable(t, base)
 
-	opened, err := store.Open(filepath.Join(base, "store"), filepath.Join(base, "verified"), limits)
+	opened, err := store.Open(store.Places{
+		Trees: filepath.Join(
+			base,
+			"store",
+		),
+		Blobs:    filepath.Join(base, "store"),
+		Verified: filepath.Join(base, "verified"),
+	}, limits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +68,7 @@ func openWithin(t *testing.T, limits store.Limits) rig {
 func reopen(t *testing.T, dir, verified string) rig {
 	t.Helper()
 
-	opened, err := store.Open(dir, verified, store.Limits{})
+	opened, err := store.Open(store.Places{Trees: dir, Blobs: dir, Verified: verified}, store.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -552,6 +559,66 @@ func TestUnpack(t *testing.T) {
 
 // A tree is what an archive holds, whatever the archive: the lock's tree digest
 // does not change when a publisher changes its packaging.
+func TestATreeOutlivesItsBlob(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	storetest.Writable(t, base)
+
+	places := store.Places{
+		Trees:    filepath.Join(base, "data"),
+		Blobs:    filepath.Join(base, "cache"),
+		Verified: filepath.Join(base, "verified"),
+	}
+
+	first, err := store.Open(places, store.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	blob := rig{Store: first}.put(t, targz(t, tool()...))
+
+	name, err := first.Unpack(blob, store.FormatTarGz, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for kind, dir := range map[string]string{"blobs": places.Blobs, "trees": places.Trees} {
+		if _, missing := os.Stat(filepath.Join(dir, kind)); missing != nil {
+			t.Errorf("no %s in %s: %v", kind, dir, missing)
+		}
+	}
+
+	if _, missing := os.Stat(filepath.Join(places.Trees, "blobs")); missing == nil {
+		t.Error("the blobs are with the trees, and were given a place of their own")
+	}
+
+	// The cache is emptied, and nothing records that this store checked the tree.
+	if err = os.RemoveAll(places.Blobs); err != nil {
+		t.Fatal(err)
+	}
+
+	places.Verified = filepath.Join(base, "verified-again")
+
+	second, err := store.Open(places, store.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, kept, failed := second.Blob(blob); kept || failed != nil {
+		t.Errorf("Blob = %v, %v after the cache was emptied; want not held", kept, failed)
+	}
+
+	tree, held, err := second.Tree(name)
+	if !held || err != nil {
+		t.Fatalf("Tree = %q, %v, %v after the cache was emptied", tree, held, err)
+	}
+
+	if _, err = second.Executable(name, "tool/bin/tool"); err != nil {
+		t.Errorf("Executable: %v", err)
+	}
+}
+
 func TestEveryFormatOfOneContentIsOneTree(t *testing.T) {
 	t.Parallel()
 

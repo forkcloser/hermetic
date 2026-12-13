@@ -85,9 +85,9 @@ Three kinds of file, three writers, no overlap:
   `env`, `path`, includes, registries and the cooldown are plain values with no
   command: every command validates the manifest against its schema first and names
   the line at fault.
-- **D7. One root, one directory.** `HERMETIC_HOME`, defaulting to `hermetic` under
-  the platform's per-user data directory. No part of it lives elsewhere, so a second
-  principal is one variable and a sandbox is one rule.
+- **D7. One root, one directory.** `HERMETIC_HOME` names it, and no part of it lives
+  elsewhere, so a second principal is one variable and a sandbox is one rule. Unset,
+  the root is laid over the platform's per-user directories (below).
 
 ## The root
 
@@ -117,10 +117,14 @@ $HERMETIC_HOME/
 
 `HERMETIC_HOME` names that one directory. Unset, the same tree is laid over the
 platform's directories, named by primordium's `filesystem/dirs`: `config.toml`,
-`policy.toml` and the global manifest in the configuration directory; `store/`,
+`policy.toml` and the global manifest in the configuration directory; `store/trees`,
 `bin/`, `libexec/` and `shared/` in the data directory; `verified/`, `trust/` and
-`projects/` in the state directory. The store is data and not cache: a cache may be
-emptied at any time, and an emptied store ends offline use (principle 10). A sealed
+`projects/` in the state directory; `store/blobs` in the cache directory. The trees
+are data and the blobs are cache: a tree is checked against its own listing and
+runs with its blob gone, so a cache emptied at any time takes nothing that is
+installed, and offline use (principle 10) ends only for a tree never unpacked here.
+Each of the two keeps a `tmp/` beside it, since they may be on two file systems and
+an entry is committed by a rename. A sealed
 environment carries `HERMETIC_HOME` when there is one, and otherwise the platform's
 own variables (`HOME`, the `XDG_*_HOME` ones, `%AppData%`, `%LocalAppData%`), so a
 command that calls hermetic finds the same root.

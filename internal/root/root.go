@@ -4,7 +4,7 @@
 // A principal that names a root has everything under that one directory: a
 // second principal is one variable, and a sandbox is one rule. One that names
 // none has it where its operating system puts an application's configuration,
-// data and state.
+// data, state and cache.
 //
 // Nothing else in hermetic reads a HERMETIC_ variable or builds one of these
 // paths.
@@ -63,8 +63,10 @@ type Locations struct {
 	// Config holds what the principal wrote: host configuration, policy, the
 	// global manifest.
 	Config string
-	// Data holds what hermetic installed: the store, the links.
+	// Data holds what hermetic installed: the store's trees, the links.
 	Data string
+	// Cache holds what hermetic can fetch again: the files it downloaded.
+	Cache string
 	// State holds what hermetic recorded on this machine: what it verified, what
 	// was allowed, what it prepared for each project.
 	State string
@@ -133,7 +135,7 @@ func Read(environ []string, platform func() (Locations, error)) (Settings, error
 	}
 
 	home = filepath.Clean(home)
-	settings.Root = Root{home: home, config: home, data: home, state: home}
+	settings.Root = Root{home: home, config: home, data: home, state: home, cache: home}
 
 	return settings, nil
 }
@@ -149,7 +151,7 @@ func under(platform func() (Locations, error)) (Root, error) {
 		return Root{}, fmt.Errorf("%s is not set, and this system gives no place for hermetic: %w", HomeVariable, err)
 	}
 
-	for _, dir := range []string{found.Config, found.Data, found.State} {
+	for _, dir := range []string{found.Config, found.Data, found.State, found.Cache} {
 		if !filepath.IsAbs(dir) {
 			return Root{}, fmt.Errorf(
 				"%w: %q, a place this system gives hermetic, is not an absolute path",
@@ -163,6 +165,7 @@ func under(platform func() (Locations, error)) (Root, error) {
 		config: filepath.Clean(found.Config),
 		data:   filepath.Clean(found.Data),
 		state:  filepath.Clean(found.State),
+		cache:  filepath.Clean(found.Cache),
 	}, nil
 }
 
@@ -177,8 +180,8 @@ func known() string {
 // no root; [Read] makes one.
 type Root struct {
 	// home is the one directory, when one was named.
-	home                string
-	config, data, state string
+	home                       string
+	config, data, state, cache string
 }
 
 // Home is the one directory that holds the whole root, and whether there is one:
@@ -193,7 +196,7 @@ func (r Root) Config() string {
 	return r.config
 }
 
-// Data is where what hermetic installed is: the store, the links.
+// Data is where what hermetic installed is: the store's trees, the links.
 func (r Root) Data() string {
 	return r.data
 }
@@ -210,10 +213,22 @@ func (r Root) HostConfiguration() string {
 	return filepath.Join(r.config, "config.toml")
 }
 
-// Store is where packages are kept, by digest. It is the part of the root a CI
-// cache may hold.
+// Cache is where what hermetic can fetch again is: the files it downloaded.
+func (r Root) Cache() string {
+	return r.cache
+}
+
+// Store is where packages are kept unpacked, by digest. With [Root.Downloads] it
+// is the part of the root a CI cache may hold.
 func (r Root) Store() string {
 	return filepath.Join(r.data, "store")
+}
+
+// Downloads is where files are kept as they were downloaded, by digest. It is
+// [Root.Store] when the root is one directory, and a place the system may empty
+// when it is not: nothing that is installed needs it.
+func (r Root) Downloads() string {
+	return filepath.Join(r.cache, "store")
 }
 
 // Verified is where the store records which of its entries this root checked

@@ -11,13 +11,13 @@ import (
 	"github.com/forkcloser/hermetic/internal/digest"
 )
 
-// Whoever writes to the store holds a shared lock on its temporary directory for
-// as long as it has anything there. So when that lock can be had alone, nobody is
+// Whoever writes entries of a kind holds a shared lock on that kind's temporary
+// directory for as long as it has anything there. So when that lock can be had alone, nobody is
 // writing, and whatever the directory holds was left by a writer that died.
 
-// working takes the writers' lock, and returns what gives it back.
-func (s *Store) working() (func(), error) {
-	lock, err := flock.ReadOnlyLock(s.temporary())
+// working takes the lock of the writers of a kind, and returns what gives it back.
+func (s *Store) working(kind string) (func(), error) {
+	lock, err := flock.ReadOnlyLock(s.temporary(kind))
 	if err != nil {
 		return nil, fmt.Errorf("lock the store: %w", err)
 	}
@@ -29,8 +29,8 @@ func (s *Store) working() (func(), error) {
 
 // sweep removes what dead writers left, unless a writer is alive: it cannot tell
 // one's from the other's, and what is left waits for a later sweep.
-func (s *Store) sweep() error {
-	lock, err := flock.TryLock(s.temporary())
+func (s *Store) sweep(kind string) error {
+	lock, err := flock.TryLock(s.temporary(kind))
 	if errors.Is(err, flock.ErrLockWouldBlock) {
 		return nil
 	}
@@ -41,13 +41,13 @@ func (s *Store) sweep() error {
 
 	defer flock.Unlock(lock) //nolint:errcheck // closing it gives it back, whatever this returns.
 
-	left, err := os.ReadDir(s.temporary())
+	left, err := os.ReadDir(s.temporary(kind))
 	if err != nil {
 		return fmt.Errorf("sweep the store: %w", err)
 	}
 
 	for _, each := range left {
-		discard(filepath.Join(s.temporary(), each.Name()))
+		discard(filepath.Join(s.temporary(kind), each.Name()))
 	}
 
 	return nil
@@ -59,12 +59,12 @@ func (s *Store) sweep() error {
 // held. Nothing requires it: a writer that reserved nothing still commits a
 // correct entry.
 func (s *Store) Reserve(name digest.Digest) (func(), error) {
-	done, err := s.working()
+	done, err := s.working(trees)
 	if err != nil {
 		return nil, err
 	}
 
-	path := filepath.Join(s.temporary(), "reserved-"+name.Algorithm()+"-"+name.Hex())
+	path := filepath.Join(s.temporary(trees), "reserved-"+name.Algorithm()+"-"+name.Hex())
 
 	// #nosec G304 -- a path of the store's own making.
 	file, err := os.OpenFile(path, os.O_RDONLY|os.O_CREATE, writingFileMode)

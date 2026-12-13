@@ -281,6 +281,7 @@ func TestWithNoRootNamedTheRootIsWhereThePlatformSays(t *testing.T) {
 		Config: filepath.Join(rigged.home, "config"),
 		Data:   filepath.Join(rigged.home, "data"),
 		State:  filepath.Join(rigged.home, "state"),
+		Cache:  filepath.Join(rigged.home, "cache"),
 	}
 
 	run := func(args ...string) outcome {
@@ -312,7 +313,10 @@ func TestWithNoRootNamedTheRootIsWhereThePlatformSays(t *testing.T) {
 		t.Errorf("exec --explain:\n%s", explained.stdout)
 	}
 
-	for _, dir := range []string{filepath.Join(places.Data, "store"), filepath.Join(places.State, "verified")} {
+	for _, dir := range []string{
+		filepath.Join(places.Data, "store", "trees"), filepath.Join(places.Cache, "store", "blobs"),
+		filepath.Join(places.State, "verified"),
+	} {
 		if _, err := os.Stat(dir); err != nil {
 			t.Errorf("nothing at %s: %v", dir, err)
 		}

@@ -76,42 +76,65 @@ const (
 // Store is a store on disk. [Open] makes one; it is safe for use by several
 // goroutines and several processes at once.
 type Store struct {
-	dir      string
-	verified string
-	limits   Limits
+	places Places
+	limits Limits
 }
 
-// Open returns the store kept in dir, recording what it verified in verified,
-// which must not be inside dir, and unpacking within limits. Both directories are
-// created when missing. What a writer that died left unfinished is removed.
-func Open(dir, verified string, limits Limits) (*Store, error) {
-	opened := &Store{dir: dir, verified: verified, limits: limits.orDefaults()}
+// Places is the directories a store is kept in.
+type Places struct {
+	// Trees holds the trees. Losing it is losing what is installed.
+	Trees string
+	// Blobs holds the blobs. It may be Trees, and it may be a directory that is
+	// emptied at any time: a tree the store holds needs no blob.
+	Blobs string
+	// Verified records what this store checked itself. It must be inside neither
+	// of the others.
+	Verified string
+}
+
+// Open returns the store kept in places, unpacking within limits. The
+// directories are created when missing. What a writer that died left unfinished
+// is removed.
+func Open(places Places, limits Limits) (*Store, error) {
+	opened := &Store{places: places, limits: limits.orDefaults()}
 
 	for _, each := range []string{
-		opened.kind(blobs), opened.kind(trees), opened.temporary(),
-		filepath.Join(verified, blobs), filepath.Join(verified, trees),
+		opened.kind(blobs), opened.kind(trees), opened.temporary(blobs), opened.temporary(trees),
+		filepath.Join(places.Verified, blobs), filepath.Join(places.Verified, trees),
 	} {
 		if err := os.MkdirAll(each, directoryMode); err != nil {
 			return nil, fmt.Errorf("create the store: %w", err)
 		}
 	}
 
-	if err := opened.sweep(); err != nil {
-		return nil, err
+	for _, kind := range []string{blobs, trees} {
+		if err := opened.sweep(kind); err != nil {
+			return nil, err
+		}
 	}
 
 	return opened, nil
 }
 
-// kind is the directory of the blobs or of the trees.
-func (s *Store) kind(kind string) string {
-	return filepath.Join(s.dir, kind)
+// base is the directory given for the blobs or for the trees.
+func (s *Store) base(kind string) string {
+	if kind == blobs {
+		return s.places.Blobs
+	}
+
+	return s.places.Trees
 }
 
-// temporary is where entries are written before they are committed: inside the
-// store, so that committing is a rename within one file system.
-func (s *Store) temporary() string {
-	return filepath.Join(s.dir, "tmp")
+// kind is the directory of the blobs or of the trees.
+func (s *Store) kind(kind string) string {
+	return filepath.Join(s.base(kind), kind)
+}
+
+// temporary is where entries of a kind are written before they are committed:
+// beside them, so that committing is a rename within one file system. The blobs
+// and the trees may be on two.
+func (s *Store) temporary(kind string) string {
+	return filepath.Join(s.base(kind), "tmp")
 }
 
 // entry is where the entry of a kind with a digest is, committed or not.
@@ -123,7 +146,7 @@ func (s *Store) entry(kind string, name digest.Digest) string {
 
 // mark is the record that this store checked an entry itself.
 func (s *Store) mark(kind string, name digest.Digest) string {
-	return filepath.Join(s.verified, kind, name.Algorithm(), name.Hex())
+	return filepath.Join(s.places.Verified, kind, name.Algorithm(), name.Hex())
 }
 
 // held reports whether the store holds a committed entry, checking it against its
