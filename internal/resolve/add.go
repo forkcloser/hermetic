@@ -554,24 +554,16 @@ func (r Resolver) signer(ctx context.Context, entry manifest.Tool, offered offer
 	// and writing the lock verifies every one.
 	bundleAddress, checksumsAddress := entry.Signed(offered.first)
 
-	bundle, err := r.Fetch.Read(ctx, bundleAddress, offered.exchange, maxEvidence)
+	bundle, covered, err := r.covered(
+		ctx,
+		bundleAddress,
+		checksumsAddress,
+		offered.files[0],
+		offered.blob,
+		offered.exchange,
+	)
 	if err != nil {
 		return manifest.Identity{}, err
-	}
-
-	covered := offered.blob
-
-	if checksumsAddress != "" {
-		checksums, failed := r.Fetch.Read(ctx, checksumsAddress, offered.exchange, maxEvidence)
-		if failed != nil {
-			return manifest.Identity{}, failed
-		}
-
-		if unlisted := listed(checksums, offered.files[0], offered.blob); unlisted != nil {
-			return manifest.Identity{}, fmt.Errorf("%s: %w", checksumsAddress, unlisted)
-		}
-
-		covered = digest.Of(checksums)
 	}
 
 	holder, err := r.Verify.Signed(ctx, bundle, covered)

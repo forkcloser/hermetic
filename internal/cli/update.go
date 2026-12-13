@@ -13,6 +13,7 @@ import (
 
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/resolve"
+	"github.com/forkcloser/hermetic/internal/verify"
 )
 
 // wanted is one tool an update is asked for, and the version when one is named.
@@ -63,16 +64,20 @@ type updating struct {
 	// noCooldown and explicit are what the command line said: take what is
 	// inside the cooldown, and which tools.
 	noCooldown, explicit bool
-	changes              []string
+	// acceptSigner is whether a workflow that signs in place of the one the
+	// manifest trusts is written there, the source being the same.
+	acceptSigner bool
+	changes      []string
 }
 
 func (a App) update(ctx context.Context, arguments []string) error {
-	offline, downgrade, noCooldown := false, false, false
+	offline, downgrade, noCooldown, acceptSigner := false, false, false, false
 
 	named, err := flags("update", arguments, func(set *flag.FlagSet) {
 		offlineFlag(set, &offline)
 		set.BoolVar(&downgrade, "allow-downgrade", false, "take a version older than the one locked")
 		set.BoolVar(&noCooldown, "no-cooldown", false, "take the latest version, however recent")
+		set.BoolVar(&acceptSigner, "accept-signer", false, "trust the workflow that now signs for the same source")
 	})
 	if err != nil {
 		return errUsage
@@ -90,11 +95,16 @@ func (a App) update(ctx context.Context, arguments []string) error {
 
 	defer done()
 
-	return a.updateLocked(ctx, opened, named, downgrade, noCooldown)
+	return a.updateLocked(ctx, opened, named, updateFlags{downgrade, noCooldown, acceptSigner})
+}
+
+// updateFlags is what the command line said of an update.
+type updateFlags struct {
+	downgrade, noCooldown, acceptSigner bool
 }
 
 // updateLocked is update once it is the one writer of the project's lock.
-func (a App) updateLocked(ctx context.Context, opened session, named []string, downgrade, noCooldown bool) error {
+func (a App) updateLocked(ctx context.Context, opened session, named []string, said updateFlags) error {
 	// Read under the lock: the manifest another update just rewrote, not the one
 	// found before waiting for it.
 	content, err := os.ReadFile(opened.project.ManifestPath())
@@ -115,11 +125,11 @@ func (a App) updateLocked(ctx context.Context, opened session, named []string, d
 	run := updating{
 		app: a, resolver: a.resolver(opened), from: from, content: content,
 		allowed:    resolve.Allowed{Young: map[string]bool{}, Downgrade: map[string]bool{}},
-		noCooldown: noCooldown, explicit: len(named) > 0,
+		noCooldown: said.noCooldown, explicit: len(named) > 0, acceptSigner: said.acceptSigner,
 	}
 
 	for _, each := range asked {
-		run.allowed.Downgrade[each.name] = downgrade
+		run.allowed.Downgrade[each.name] = said.downgrade
 
 		if err = run.tool(ctx, each); err != nil {
 			return err
@@ -132,6 +142,11 @@ func (a App) updateLocked(ctx context.Context, opened session, named []string, d
 	}
 
 	lock, err := run.resolver.Lock(ctx, updated, previousLock(opened.project), run.allowed)
+	if errors.Is(err, verify.ErrIdentity) && !said.acceptSigner {
+		return fmt.Errorf("%w; when the publisher changed the workflow that signs, and the source repository "+
+			"is the same: hermetic update --accept-signer <tool>", err)
+	}
+
 	if err != nil {
 		return err
 	}
@@ -156,6 +171,50 @@ func (a App) updateLocked(ctx context.Context, opened session, named []string, d
 	return nil
 }
 
+// latest is the version a tool nobody named a version for is updated to, and
+// empty when it is left as it is, which is said.
+func (u *updating) latest(
+	ctx context.Context,
+	name string,
+	entry manifest.Tool,
+	cooldown time.Duration,
+) (string, error) {
+	effective := cooldown
+	if u.noCooldown {
+		effective = 0
+	}
+
+	latest, err := u.resolver.Latest(ctx, name, entry, effective)
+
+	// Among every tool, one whose versions are not listed is said and left
+	// as it is; named, it is the failure of what was asked.
+	if errors.Is(err, resolve.ErrUnlisted) && !u.explicit {
+		u.app.report(fmt.Sprintf("%s %s: %v", name, entry.Version, err))
+
+		return "", nil
+	}
+
+	if err != nil {
+		return "", err
+	}
+
+	if latest.Waiting != nil {
+		u.app.report(waiting(name, *latest.Waiting, cooldown, u.resolver))
+	}
+
+	switch {
+	case latest.Take != nil:
+		return latest.Take.Version, nil
+	case u.acceptSigner:
+		// Nothing newer, and its signer is still asked about.
+		return entry.Version, nil
+	default:
+		u.app.report(fmt.Sprintf("%s %s is the latest", name, entry.Version))
+
+		return "", nil
+	}
+}
+
 // tool decides the version one tool is updated to, and writes it in the
 // manifest's bytes.
 func (u *updating) tool(ctx context.Context, asked wanted) error {
@@ -164,36 +223,12 @@ func (u *updating) tool(ctx context.Context, asked wanted) error {
 	target := asked.version
 
 	if target == "" {
-		effective := cooldown
-		if u.noCooldown {
-			effective = 0
-		}
-
-		latest, err := u.resolver.Latest(ctx, asked.name, entry, effective)
-
-		// Among every tool, one whose versions are not listed is said and left
-		// as it is; named, it is the failure of what was asked.
-		if errors.Is(err, resolve.ErrUnlisted) && !u.explicit {
-			u.app.report(fmt.Sprintf("%s %s: %v", asked.name, entry.Version, err))
-
-			return nil
-		}
-
-		if err != nil {
+		found, err := u.latest(ctx, asked.name, entry, cooldown)
+		if err != nil || found == "" {
 			return err
 		}
 
-		if latest.Waiting != nil {
-			u.app.report(waiting(asked.name, *latest.Waiting, cooldown, u.resolver))
-		}
-
-		if latest.Take == nil {
-			u.app.report(fmt.Sprintf("%s %s is the latest", asked.name, entry.Version))
-
-			return nil
-		}
-
-		target = latest.Take.Version
+		target = found
 	}
 
 	changed, err := manifest.SetVersion(u.content, asked.name, target)
@@ -205,19 +240,68 @@ func (u *updating) tool(ctx context.Context, asked wanted) error {
 	// the flag: locking does not ask again.
 	u.allowed.Young[asked.name] = true
 
-	if target == entry.Version {
-		return u.young(ctx, asked.name, entry, cooldown)
+	if target != entry.Version {
+		rewritten, err := manifest.Parse(changed)
+		if err != nil {
+			return fmt.Errorf("%s: %w", asked.name, err)
+		}
+
+		u.content = changed
+		u.changes = append(u.changes, fmt.Sprintf("%s %s → %s", asked.name, entry.Version, target))
+		entry = rewritten.Tools[asked.name]
 	}
 
-	rewritten, err := manifest.Parse(changed)
+	if u.acceptSigner {
+		if err := u.signers(ctx, asked.name, entry); err != nil {
+			return err
+		}
+	}
+
+	return u.young(ctx, asked.name, entry, cooldown)
+}
+
+// signers writes in the manifest's bytes the workflow that signs each kind of a
+// tool's evidence, where it is no longer the one the entry trusts and the
+// source is the same; it says each, old and new.
+func (u *updating) signers(ctx context.Context, name string, entry manifest.Tool) error {
+	signing, err := u.resolver.Signers(ctx, entry, u.from.Platforms[0])
 	if err != nil {
-		return fmt.Errorf("%s: %w", asked.name, err)
+		return fmt.Errorf("%s %s: %w", name, entry.Version, err)
 	}
 
-	u.content = changed
-	u.changes = append(u.changes, fmt.Sprintf("%s %s → %s", asked.name, entry.Version, target))
+	trusted := map[string]string{}
 
-	return u.young(ctx, asked.name, rewritten.Tools[asked.name], cooldown)
+	if who := entry.Authenticity.Attestation; who != nil {
+		trusted[manifest.EvidenceAttestation] = who.Signer.Workflow
+	}
+
+	if signed := entry.Authenticity.Sigstore; signed != nil {
+		trusted[manifest.EvidenceSigstore] = signed.Signer.Workflow
+	}
+
+	for _, kind := range slices.Sorted(maps.Keys(signing)) {
+		if signing[kind] == trusted[kind] {
+			continue
+		}
+
+		if u.content, err = manifest.SetSigner(u.content, name, kind, signing[kind]); err != nil {
+			return err
+		}
+
+		u.changes = append(
+			u.changes,
+			fmt.Sprintf(
+				"%s %s: %s is signed by %s, and was by %s",
+				name,
+				entry.Version,
+				kind,
+				signing[kind],
+				trusted[kind],
+			),
+		)
+	}
+
+	return nil
 }
 
 // young says of a version taken inside the cooldown that it is, and of one whose
