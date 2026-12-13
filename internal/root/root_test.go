@@ -2,7 +2,9 @@ package root_test
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -171,5 +173,55 @@ func TestAnUnnamedRootRefuses(t *testing.T) {
 
 	if _, err := root.Read(nil, relative); !errors.Is(err, root.ErrValue) {
 		t.Errorf("a relative location: Read = %v, want ErrValue", err)
+	}
+}
+
+func TestARootAnEarlierHermeticKeptIsRefused(t *testing.T) {
+	t.Parallel()
+
+	for _, left := range []string{"hermetic.yaml", "aqua-checksums.json"} {
+		home := filepath.Join(t.TempDir(), "it's here")
+
+		if err := os.MkdirAll(home, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(filepath.Join(home, left), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		_, named := root.Read([]string{root.HomeVariable + "=" + home}, nowhere)
+
+		_, unnamed := root.Read(nil, func() (root.Locations, error) {
+			elsewhere := t.TempDir()
+
+			return root.Locations{Config: elsewhere, Data: home, State: elsewhere, Cache: elsewhere}, nil
+		})
+
+		for _, err := range []error{named, unnamed} {
+			if !errors.Is(err, root.ErrLegacy) {
+				t.Fatalf("with %s in the root: Read = %v, want ErrLegacy", left, err)
+			}
+
+			// What it says to run removes that directory, whatever its name holds.
+			quoted := "'" + strings.ReplaceAll(home, "'", `'\''`) + "'"
+			if runtime.GOOS == "windows" {
+				quoted = "'" + strings.ReplaceAll(home, "'", "''") + "'"
+			}
+
+			if !strings.Contains(err.Error(), quoted) {
+				t.Errorf("with %s in the root: %v does not name %s", left, err, quoted)
+			}
+		}
+	}
+
+	// The new one's own files are no earlier hermetic's.
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "hermetic.toml"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := root.Read([]string{root.HomeVariable + "=" + home}, nowhere); err != nil {
+		t.Errorf("a root with a global manifest: Read = %v", err)
 	}
 }

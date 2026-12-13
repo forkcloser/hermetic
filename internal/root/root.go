@@ -73,8 +73,9 @@ type Locations struct {
 }
 
 // Read takes hermetic's settings from an environment, in the form of
-// [os.Environ]. It fails on a HERMETIC_ variable it does not know and on a value
-// it cannot use. platform is asked for the root's locations only when the
+// [os.Environ]. It fails on a HERMETIC_ variable it does not know, on a value it
+// cannot use, and on a root where an earlier hermetic kept its files ([ErrLegacy]). platform is asked for the root's
+// locations only when the
 // environment names no root, which is an error when platform is nil; [Platform]
 // is the one of this process.
 func Read(environ []string, platform func() (Locations, error)) (Settings, error) {
@@ -122,7 +123,7 @@ func Read(environ []string, platform func() (Locations, error)) (Settings, error
 
 		settings.Root = found
 
-		return settings, nil
+		return settings, found.refuseLegacy()
 	}
 
 	if !filepath.IsAbs(home) {
@@ -137,7 +138,7 @@ func Read(environ []string, platform func() (Locations, error)) (Settings, error
 	home = filepath.Clean(home)
 	settings.Root = Root{home: home, config: home, data: home, state: home, cache: home}
 
-	return settings, nil
+	return settings, settings.Root.refuseLegacy()
 }
 
 // under is the root at the locations platform gives.
