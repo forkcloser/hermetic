@@ -263,3 +263,46 @@ func TestRemove(t *testing.T) {
 		t.Errorf("with every tool removed, the manifest is not what it was:\n%s", now)
 	}
 }
+
+// A release whose file is the program itself names it after its platform; the
+// tool is run by its own name.
+func TestAddNamesAProgramThatIsTheFileAfterItsTool(t *testing.T) {
+	t.Parallel()
+
+	rigged, _ := unaddedRig(t)
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const repository = "acme/tell"
+
+	rigged.publisher.Describe(t, repository, 4343, 77)
+
+	files := make([]string, 0, 2)
+
+	for _, target := range []platform.Platform{host, other(t, host)} {
+		file := "tell-" + target.OS() + "-" + target.Arch()
+		files = append(files, file)
+
+		rigged.publisher.Set("/"+repository+"/releases/download/v2.0.0/"+file, []byte("#!/bin/sh\necho told\n"))
+	}
+
+	rigged.publisher.Publish(t, repository, releasetest.Release{Tag: "v2.0.0", Published: march(1), Files: files})
+
+	added := rigged.hermetic(rigged.environ(), "add", "--opt-out", "authenticity=a test's tool", repository)
+	if added.status != 0 {
+		t.Fatalf("add: %+v", added)
+	}
+
+	now := rigged.manifestText()
+	if !strings.Contains(now, `provides = { tell = "tell-{os}-{arch}" }`) ||
+		strings.Contains(now, "[tools.tell.platform") {
+		t.Errorf("the manifest does not name the program after its tool, once for every platform:\n%s", now)
+	}
+
+	if ran := rigged.child(rigged.environ(), "exec", "--", "tell"); ran.status != 0 || ran.stdout != "told\n" {
+		t.Errorf("exec tell: %+v", ran)
+	}
+}

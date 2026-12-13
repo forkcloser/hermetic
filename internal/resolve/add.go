@@ -39,6 +39,9 @@ const (
 type Wanted struct {
 	// Repository is where it is released, owner/repository on GitHub.
 	Repository string
+	// Name is the tool's name in the project: what a release whose file is the
+	// program itself is run by, since such a file is named after its platform.
+	Name string
 	// Version is the one to take; empty, it is the latest for general use
 	// that Cooldown allows.
 	Version  string
@@ -97,12 +100,14 @@ func (r Resolver) Describe(ctx context.Context, wanted Wanted) (Added, error) {
 
 	recognised, err := describe.Recognise(taken.Version, release.Tag, release.Files, wanted.Platforms)
 	if err != nil {
-		return Added{}, fmt.Errorf("%w: %s %s: %w", ErrDescription, wanted.Repository, release.Tag, err)
+		return Added{}, fmt.Errorf("%w: %s %s: %w; a tool that is not for a platform of the project is added"+
+			" without it: --exclude <platform>=\"<why>\"",
+			ErrDescription, wanted.Repository, release.Tag, err)
 	}
 
 	entry := r.entry(wanted, taken.Version, release.Tag, recognised)
 
-	blobs, err := r.provides(ctx, &entry, release.Tag, wanted.Platforms, exchange)
+	blobs, err := r.provides(ctx, &entry, release.Tag, wanted, exchange)
 	if err != nil {
 		return Added{}, err
 	}
@@ -269,9 +274,11 @@ func (r Resolver) provides(
 	ctx context.Context,
 	entry *manifest.Tool,
 	tag string,
-	platforms []platform.Platform,
+	wanted Wanted,
 	exchange fetch.Level,
 ) ([]digest.Digest, error) {
+	platforms := wanted.Platforms
+
 	var (
 		blobs    = make([]digest.Digest, 0, len(platforms))
 		programs = make(map[platform.Platform]map[string]string, len(platforms))
@@ -284,6 +291,14 @@ func (r Resolver) provides(
 		blob, found, err := r.programs(ctx, described, target, exchange)
 		if err != nil {
 			return nil, fmt.Errorf("%s (%s): %w", described.URL, target, err)
+		}
+
+		// A file that is the program is named after its platform, and run by
+		// the tool's name.
+		if described.Unpack == string(store.FormatNone) && wanted.Name != "" {
+			for _, where := range found {
+				found = map[string]string{wanted.Name: where}
+			}
 		}
 
 		blobs, programs[target] = append(blobs, blob), found
