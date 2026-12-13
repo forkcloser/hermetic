@@ -46,6 +46,52 @@ func Look(name string, environ []string) (string, error) {
 	return "", fmt.Errorf("%w: %s", ErrNotFound, name)
 }
 
+// After returns the file a command name stands for in the directories that
+// follow dir in an environment's PATH, or in all of them when dir is not among
+// them; dir itself is never searched. It is what a name means to a caller once
+// the links in dir stand aside.
+func After(name, dir string, environ []string) (string, error) {
+	entries := filepath.SplitList(lookup(environ, "PATH"))
+
+	for index, entry := range entries {
+		if same(entry, dir) {
+			entries = entries[index+1:]
+
+			break
+		}
+	}
+
+	for _, entry := range entries {
+		if entry == "" || same(entry, dir) {
+			continue
+		}
+
+		for _, candidate := range candidates(name) {
+			if file := filepath.Join(entry, candidate); runnable(file) {
+				return file, nil
+			}
+		}
+	}
+
+	return "", fmt.Errorf("%w: %s", ErrNotFound, name)
+}
+
+// same reports whether two paths name one directory, by whatever links.
+func same(one, other string) bool {
+	if filepath.Clean(one) == filepath.Clean(other) {
+		return true
+	}
+
+	first, err := os.Stat(one)
+	if err != nil {
+		return false
+	}
+
+	second, err := os.Stat(other)
+
+	return err == nil && os.SameFile(first, second)
+}
+
 // candidates is the file names a command name may have on this system.
 func candidates(name string) []string {
 	if runtime.GOOS == windows && filepath.Ext(name) == "" {

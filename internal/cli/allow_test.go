@@ -1,0 +1,196 @@
+package cli_test
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/forkcloser/hermetic/internal/cli"
+)
+
+// installed is a directory holding hermetic and the launcher that ships beside
+// it, as an installation does: hermetic is this test binary, the launcher is
+// built.
+func installed(t *testing.T) string {
+	t.Helper()
+
+	dir := t.TempDir()
+
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(dir, "hermetic-launch"),
+		"github.com/forkcloser/hermetic/cmd/hermetic-launch")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build the launcher: %v\n%s", err, output)
+	}
+
+	self, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "hermetic"), self, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	return filepath.Join(dir, "hermetic")
+}
+
+// run runs a file as its own process in a directory, as a shell does a typed
+// name.
+func run(t *testing.T, dir string, environ []string, file string, args ...string) outcome {
+	t.Helper()
+
+	var stdout, stderr bytes.Buffer
+
+	command := exec.CommandContext(t.Context(), file, args...)
+	command.Dir = dir
+	command.Env = environ
+	command.Stdout, command.Stderr = &stdout, &stderr
+
+	err := command.Run()
+
+	if exit, exited := errors.AsType[*exec.ExitError](err); exited {
+		return outcome{exit.ExitCode(), stdout.String(), stderr.String()}
+	}
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return outcome{0, stdout.String(), stderr.String()}
+}
+
+func TestATypedNameRunsSealedOnceTheProjectIsAllowed(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	hermetic := installed(t)
+	links := filepath.Join(rigged.home, "bin")
+	typed := filepath.Join(links, "greet")
+
+	// What the name means when hermetic stands aside.
+	elsewhere := t.TempDir()
+	if err := os.WriteFile(
+		filepath.Join(elsewhere, "greet"),
+		[]byte("#!/bin/sh\necho elsewhere\n"),
+		0o755,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	within := filepath.Join(rigged.project, "deep", "inside")
+	if err := os.MkdirAll(within, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	path := "PATH=" + links + string(os.PathListSeparator) + elsewhere + string(os.PathListSeparator) + "/usr/bin:/bin"
+	caller := rigged.environ("TOKEN=secret", "SECRET=not asked for", path)
+	asked := append([]string{asHermetic + "=1"}, caller...)
+
+	allowed := run(t, rigged.project, asked, hermetic, "allow")
+	if allowed.status != 0 {
+		t.Fatalf("allow: %+v", allowed)
+	}
+
+	for _, shown := range []string{
+		"tool greet v1.0.0", "runs as greet", "gives up authenticity: a test's tool, signed by nobody",
+		"sets MODE=plain", "passes the caller's TOKEN", "adds to PATH {project}/scripts", "allowed: " + rigged.project,
+	} {
+		if !strings.Contains(allowed.stdout, shown) {
+			t.Errorf("allow did not show %q:\n%s", shown, allowed.stdout)
+		}
+	}
+
+	sealed := outcome{0, "MODE=plain WHERE=" + rigged.project + " GOFLAGS=unset TOKEN=secret SECRET=unset\n", ""}
+
+	// The first call has nothing to replay, and asks hermetic.
+	if first := run(t, within, asked, typed); first != sealed {
+		t.Errorf("the name, typed first: %+v; want %+v", first, sealed)
+	}
+
+	// The next has: with nothing to make this binary be hermetic, a call that
+	// reached it would run the tests instead.
+	if next := run(t, within, caller, typed); next != sealed {
+		t.Errorf("the name, typed again: %+v; want %+v", next, sealed)
+	}
+
+	if failed := run(
+		t,
+		within,
+		append([]string{"STATUS=7"}, caller...),
+		typed,
+	); failed.status != 7 ||
+		failed.stderr != "" {
+		t.Errorf("the name, exiting 7: %+v", failed)
+	}
+
+	// Outside any project the name is whatever comes next.
+	if outside := run(t, elsewhere, caller, typed); outside != (outcome{0, "elsewhere\n", ""}) {
+		t.Errorf("the name, typed outside the project: %+v", outside)
+	}
+
+	// A manifest that decides something else was not allowed.
+	rigged.manifest(`version = "v1.0.0"` + "\n" + `opt-out.tls-pq = "a change nobody allowed"`)
+	rigged.must("lock")
+
+	changed := run(t, within, asked, typed)
+	if changed.status != 0 || changed.stdout != "elsewhere\n" || !strings.Contains(changed.stderr, "hermetic allow") {
+		t.Errorf("the name, after the manifest changed: %+v", changed)
+	}
+
+	// Said once; and the launcher stands aside by itself from then on.
+	if again := run(t, within, caller, typed); again != (outcome{0, "elsewhere\n", ""}) {
+		t.Errorf("the name, typed again after the manifest changed: %+v", again)
+	}
+
+	if again := run(t, rigged.project, asked, hermetic, "allow"); again.status != 0 {
+		t.Fatalf("allow again: %+v", again)
+	}
+
+	if back := run(t, within, asked, typed); back != sealed {
+		t.Errorf("the name, allowed again: %+v; want %+v", back, sealed)
+	}
+
+	if taken := run(t, rigged.project, asked, hermetic, "disallow"); taken.status != 0 {
+		t.Fatalf("disallow: %+v", taken)
+	}
+
+	gone := run(t, within, asked, typed)
+	if gone.status != 0 || gone.stdout != "elsewhere\n" || !strings.Contains(gone.stderr, "nobody allowed it yet") {
+		t.Errorf("the name, once disallowed: %+v", gone)
+	}
+
+	// With nothing next, the name is not found, as a shell says it.
+	alone := rigged.environ("PATH=" + links)
+
+	missing := run(t, elsewhere, alone, typed)
+	if missing.status != cli.ExitNotFound || missing.stderr != "hermetic: command not found: greet\n" {
+		t.Errorf("the name, with nothing next: %+v", missing)
+	}
+}
+
+func TestAllowKeepsTheApprovalWhenItCannotLink(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+
+	// This hermetic, run in the test's own process, has no launcher beside it.
+	refused := rigged.hermetic(rigged.environ(), "allow")
+	if refused.status != cli.ExitFailure || !strings.Contains(refused.stderr, "install the launcher") {
+		t.Errorf("allow with no launcher to install: %+v", refused)
+	}
+
+	if !strings.Contains(refused.stdout, "allowed: "+rigged.project) {
+		t.Errorf("allow did not say it allowed:\n%s", refused.stdout)
+	}
+
+	approvals, err := filepath.Glob(filepath.Join(rigged.home, "projects", "*", "approval.json"))
+	if err != nil || len(approvals) != 1 {
+		t.Errorf("approvals kept: %v, %v; want one", approvals, err)
+	}
+}

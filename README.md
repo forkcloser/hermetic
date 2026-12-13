@@ -150,6 +150,20 @@ What is there, and holds:
   project: a recipe run under `exec` calls `hermetic which`, `path` or `lock`.
 - A stale or missing lock stops `install` and `exec`, naming the tool and the
   command that resolves it.
+- **A name is typed once its project is allowed.** `hermetic allow` shows what the
+  manifest decides (each tool with its source, what it gives up and whom its
+  evidence must be from, the variables set and asked for, the additions to `PATH`),
+  records it for the repository, and links each name the tools provide in the
+  root's `bin`, the one directory to put on `PATH`. A link is the launcher,
+  `hermetic-launch`: it runs the name as the project of the current directory
+  provides it, sealed as under `exec`, from what hermetic last prepared, and asks
+  hermetic when the manifest, the lock, the approval or the host configuration
+  changed since. It links the standard library alone and reads no manifest.
+- An approval covers every working tree of the repository, and a later version of
+  what was allowed. A changed source, signer, opt-out, variable or `PATH`
+  addition, or an earlier version, is not covered: the names then run what comes
+  next on `PATH`, and hermetic says so once. So do they outside any project, and
+  after `hermetic disallow`. `exec` needs no approval.
 - The environment of a command is built, not inherited, from five layers: what a
   process needs on its system; what the host configuration passes
   (`config.toml` in the root: `pass-env`); what a job of GitHub Actions is, when
@@ -196,7 +210,12 @@ What is not there:
   edit of the entry. It accepts no new signer (`--accept-signer`).
 - An artifact is written by hand: `add`, `remove`, `update`, `outdated` and `show`
   know tools alone. `{path:<name>}` is read in `env`, and nowhere else.
-- No links, no `allow`, no launcher: a tool runs through `hermetic exec`.
+- The launcher: no tool has an environment of its own or runs unsealed
+  (`unsealed`), nothing makes a project's names fail instead of standing aside
+  (`fallthrough = "never"`), and the first typed name fetches every tool of the
+  host, not its own alone. A link nothing provides any more stays. `allow` asks
+  nothing: running it is the approval. Hard links for Windows are written and
+  were never run.
 - No registries: `source` is an https URL pattern.
 - `tar.gz`, `tar.xz`, `tar.bz2`, `tar.zst`, `zip` and single-file assets unpack;
   nothing else does. A hard link in an archive is refused. Unpacking is bounded in
@@ -211,7 +230,6 @@ What is not there:
 - A `lock` that fails writes nothing, and fetches every file of the stale tools
   again the next time.
 - One `hermetic lock` writes at a time; one that waits does not say for whom.
-- No index is written: it is what the launcher reads, and there is none.
 - Nothing is ever removed from the store but what a dead writer left: no pruning.
 - On Windows, an entry restored from elsewhere is checked, then recorded as
   checked, without being flushed to disk first: a read-only file cannot be.
@@ -222,20 +240,24 @@ What is not there:
 
 ```
 cmd/hermetic         the executable
+cmd/hermetic-launch  the launcher every link points at; the standard library alone
 internal/cli         the command line; the only package that prints
 internal/prepare     a lock and a host to a directory of tools
 internal/resolve     a manifest to a lock, authenticated
 internal/verify      evidence against an identity; the trust root
 internal/github      the attestations GitHub holds for a file
-internal/project     a directory's project, within its repository
+internal/project     a directory's project, with its manifest and lock
+internal/approval    what was allowed for a repository, and whether it still covers
 internal/run         hand the process over to a command
 internal/fetch       the one door to the network
 internal/lockfile    the lock: read, write, stale or not
 internal/manifest    the manifest: read, strictly
 internal/store       blobs and trees by digest
-internal/seal        the sealed environment, a pure function
 internal/host        the host configuration
 internal/root        hermetic's variables, and every path under the root
+internal/index       what a name runs in a working tree, for the launcher to replay
+internal/seal        the sealed environment, a pure function
+internal/locate      the project and the repository a directory is in
 internal/platform    what a package is built for
 internal/digest      how content is named
 ```

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/forkcloser/hermetic/internal/run"
@@ -55,5 +56,49 @@ func TestLook(t *testing.T) {
 	// The process's own PATH has a shell; the environment given has none.
 	if found, err := run.Look("sh", []string{"HOME=/"}); !errors.Is(err, run.ErrNotFound) {
 		t.Errorf("with no PATH in the environment: Look(sh) = %q, %v; want ErrNotFound", found, err)
+	}
+}
+
+func TestAfter(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixtures are files with an executable bit")
+	}
+
+	before, links, after := t.TempDir(), t.TempDir(), t.TempDir()
+
+	for _, dir := range []string{before, links, after} {
+		if err := os.WriteFile(filepath.Join(dir, "tool"), nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The same directory, by another name.
+	linked := filepath.Join(t.TempDir(), "links")
+	if err := os.Symlink(links, linked); err != nil {
+		t.Fatal(err)
+	}
+
+	join := func(dirs ...string) []string {
+		return []string{"PATH=" + strings.Join(dirs, string(filepath.ListSeparator))}
+	}
+
+	for name, each := range map[string]struct {
+		environ []string
+		want    string
+	}{
+		"what follows the directory":       {join(before, links, after), filepath.Join(after, "tool")},
+		"the directory by another name":    {join(before, linked, after), filepath.Join(after, "tool")},
+		"the directory twice":              {join(links, links, after), filepath.Join(after, "tool")},
+		"the directory not on PATH at all": {join(before, after), filepath.Join(before, "tool")},
+	} {
+		if found, err := run.After("tool", links, each.environ); found != each.want || err != nil {
+			t.Errorf("%s: After = %q, %v; want %q", name, found, err, each.want)
+		}
+	}
+
+	if found, err := run.After("tool", links, join(before, links)); !errors.Is(err, run.ErrNotFound) {
+		t.Errorf("nothing after the directory: After = %q, %v; want ErrNotFound", found, err)
 	}
 }
