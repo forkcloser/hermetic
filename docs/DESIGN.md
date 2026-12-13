@@ -384,6 +384,15 @@ an approved name excepted (R7).
   fingerprint; where the key block is fetched from is transport. A detached
   signature of a file is checked over the blob as it streams from the store,
   never over a copy in memory.
+- **D20b. CMS is verified here**, for the same reason and from the same origin
+  (`internal/cms`: RFC 5652 SignedData, detached, RSA and ECDSA with SHA-2,
+  standard library only). The trust anchor is a root pinned by its SHA-256,
+  never the system's store, which differs by platform. The identity is the
+  signer's subject, organization and common name, matched exactly and not by a
+  pattern: under a public code-signing root, the chain says only that the
+  authority checked the subject. The certificate is held to the time of the
+  lock; a countersigned timestamp is not read, so a file whose signer's
+  certificate has expired no longer locks.
 - **D21. Trust roots are embedded, refreshed and snapshotted.** The sigstore
   public-good root and GitHub's ship in the binary and are refreshed over TUF only
   by commands that write the lock or verify from sources, under one lock in the

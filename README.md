@@ -118,6 +118,15 @@ What is there, and holds:
   any other key in it is refused. Keys and signatures are version 4, RSA or
   Ed25519, with a SHA-2 digest; expiry and revocation are not read, the pin is
   the decision.
+- **A CMS signature is evidence too**, the detached `.sig` a vendor signs with a
+  code-signing certificate: `authenticity.cms = { signature = "{url}.sig",
+  organization = "…", common-name = "…", fingerprint = "<SHA-256 of the root>" }`.
+  The signer's certificate must be for code signing, valid on the day of the
+  lock, chain to the root pinned, and name that organization and that name
+  exactly: a public authority's root vouches for all its customers, so the
+  subject is who signed. `root` is where the root certificate is, when the
+  signature does not carry it, and is transport as a key block is. The system's
+  certificate store is never read.
 - **An identity is a source and a signer**, each matched against its own field of
   the certificate: the repository by name and by GitHub's numbers for it and its
   owner, the ref it was built from, the signing workflow, hosted runners. The
@@ -223,8 +232,7 @@ What is there, and holds:
 
 What is not there:
 
-- Evidence: no CMS, no release attestation, no sigstore signature that is not
-  a bundle. A minisign signature of the file itself (minisign before 0.10) is
+- Evidence: no release attestation, no sigstore signature that is not a bundle. A minisign signature of the file itself (minisign before 0.10) is
   refused: only one over the file's digest is read. `add` finds no minisign
   signature: the key is not the release's to give. Only sigstore's public trust root: GitHub's own, which
   signs for private repositories, is not there. Bundles are not kept, so nothing is verified
@@ -302,6 +310,7 @@ internal/lockfile    the lock: read, write, stale or not
 internal/manifest    the manifest: read, strictly
 internal/minisign    a minisign signature against a key
 internal/openpgp     an OpenPGP signature, detached or clearsigned, against keys
+internal/cms         a detached CMS signature against a pinned root
 internal/store       blobs and trees by digest
 internal/host        the host configuration
 internal/root        hermetic's variables, and every path under the root
