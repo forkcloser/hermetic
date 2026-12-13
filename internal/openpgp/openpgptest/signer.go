@@ -200,6 +200,35 @@ func ClearsignBy(text string, hash crypto.Hash, signers ...*Signer) ([]byte, err
 	return []byte(out.String()), nil
 }
 
+// RawKeyBlock is an armored public key block of one key packet for each body,
+// as it is given: a block no signer would write.
+func RawKeyBlock(bodies ...[]byte) []byte {
+	var packets []byte
+
+	for _, body := range bodies {
+		packets = append(packets, packet(tagPublicKey, body)...)
+	}
+
+	return armor("PUBLIC KEY BLOCK", packets)
+}
+
+// KeyBody is the signer's public key packet, without its header.
+func (s *Signer) KeyBody() []byte {
+	return s.keyBody
+}
+
+// RawSignature is the bare packets of a detached signature, one signature
+// packet for each body, as it is given.
+func RawSignature(bodies ...[]byte) []byte {
+	var packets []byte
+
+	for _, body := range bodies {
+		packets = append(packets, packet(tagSignature, body)...)
+	}
+
+	return packets
+}
+
 // Detached is the shape of a detached signature.
 type Detached struct {
 	// Armored frames the signature as an armored block, the `.asc` an

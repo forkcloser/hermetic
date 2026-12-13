@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"hash"
 	"strings"
 )
 
@@ -200,9 +201,53 @@ func (s *signature) trailer() []byte {
 	) // #nosec G115 -- a two-octet length plus six.
 }
 
+// digested is what is signed, read once for each digest a signature names: a
+// file of signatures has as many packets as its publisher wrote, each tried
+// against every key, and the content is not read again for any of them.
+type digested struct {
+	content Content
+	states  map[crypto.Hash]hash.Cloner
+	// failed is why the content could not be read; it is not read again.
+	failed error
+}
+
+// by is a digest of the content, to which a signature adds its trailer.
+func (d *digested) by(digest crypto.Hash) (hash.Hash, error) {
+	if d.failed != nil {
+		return nil, d.failed
+	}
+
+	state, held := d.states[digest]
+	if !held {
+		fresh, clones := digest.New().(hash.Cloner)
+		if !clones {
+			return nil, fmt.Errorf("%w: a digest that keeps no state", ErrUnsupported)
+		}
+
+		if err := d.content(fresh); err != nil {
+			d.failed = fmt.Errorf("reading what is signed: %w", err)
+
+			return nil, d.failed
+		}
+
+		if d.states == nil {
+			d.states = map[crypto.Hash]hash.Cloner{}
+		}
+
+		state, d.states[digest] = fresh, fresh
+	}
+
+	copied, err := state.Clone()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrUnsupported, err)
+	}
+
+	return copied, nil
+}
+
 // signer finds, among the keys the signature names (every key when it
 // names none), the one it verifies against over data.
-func (s *signature) signer(keys []Key, data Content) (Fingerprint, error) {
+func (s *signature) signer(keys []Key, data *digested) (Fingerprint, error) {
 	err := ErrNoKey
 
 	for _, key := range keys {
@@ -219,7 +264,7 @@ func (s *signature) signer(keys []Key, data Content) (Fingerprint, error) {
 }
 
 // verify checks the signature over data with key.
-func (s *signature) verify(key Key, data Content) error {
+func (s *signature) verify(key Key, data *digested) error {
 	if key.public == nil || !sameFamily(key.algorithm, s.pubAlg) {
 		return fmt.Errorf("%w: key algorithm %d, signature algorithm %d", ErrUnsupported, key.algorithm, s.pubAlg)
 	}
@@ -229,9 +274,9 @@ func (s *signature) verify(key Key, data Content) error {
 		return err
 	}
 
-	hasher := hashID.New()
-	if err := data(hasher); err != nil {
-		return fmt.Errorf("reading what is signed: %w", err)
+	hasher, err := data.by(hashID)
+	if err != nil {
+		return err
 	}
 
 	_, _ = hasher.Write(s.trailer())

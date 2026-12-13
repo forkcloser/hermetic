@@ -175,13 +175,43 @@ func readNewLength(data []byte) (bodyLength, []byte, error) {
 			return bodyLength{}, nil, fmt.Errorf(errTruncatedLength, ErrPacket)
 		}
 
-		return bodyLength{octets: int(binary.BigEndian.Uint32(data[1 : 1+fourOctets]))}, data[1+fourOctets:], nil
+		// Held to what is left before it is an int: four octets are negative
+		// in one of 32 bits.
+		octets := binary.BigEndian.Uint32(data[1 : 1+fourOctets])
+		if uint64(octets) > uint64(len(data)) {
+			return bodyLength{}, nil, fmt.Errorf(errTruncatedBody, ErrPacket)
+		}
+
+		return bodyLength{octets: int(octets)}, data[1+fourOctets:], nil
 	}
+}
+
+// readSubpacketLength reads a subpacket's length (RFC 4880 §5.2.3.1): one, two
+// or five octets. It has no partial form: what a packet's length reads as one,
+// 224 to 254, opens a two-octet length here.
+func readSubpacketLength(data []byte) (int, []byte, error) {
+	if len(data) >= twoOctets && data[0] > newLengthTwoMax && data[0] <= newLengthPartialMax {
+		octets := (int(data[0])-newLengthTwoBase)<<newLengthTwoShift + int(data[1]) + newLengthTwoBase
+
+		return octets, data[twoOctets:], nil
+	}
+
+	length, rest, err := readNewLength(data)
+	if err != nil {
+		return 0, nil, err
+	}
+
+	if length.partial {
+		return 0, nil, fmt.Errorf(errTruncatedLength, ErrPacket)
+	}
+
+	return length.octets, rest, nil
 }
 
 // take cuts a body of the given length off data.
 func take(tag byte, data []byte, length int) (packet, []byte, error) {
-	if len(data) < length {
+	// Negative is four octets of length read into an int of 32 bits.
+	if length < 0 || len(data) < length {
 		return packet{}, nil, fmt.Errorf(errTruncatedBody, ErrPacket)
 	}
 
@@ -227,17 +257,17 @@ func readSubpackets(data []byte) ([]subpacket, error) {
 	var out []subpacket
 
 	for len(data) > 0 {
-		length, rest, err := readNewLength(data)
+		length, rest, err := readSubpacketLength(data)
 		if err != nil {
 			return nil, err
 		}
 
-		if length.partial || length.octets == 0 || len(rest) < length.octets {
+		if length == 0 || len(rest) < length {
 			return nil, fmt.Errorf("%w: malformed subpacket", ErrPacket)
 		}
 
-		out = append(out, subpacket{kind: rest[0] & subpacketTypeMask, data: rest[1:length.octets]})
-		data = rest[length.octets:]
+		out = append(out, subpacket{kind: rest[0] & subpacketTypeMask, data: rest[1:length]})
+		data = rest[length:]
 	}
 
 	return out, nil
