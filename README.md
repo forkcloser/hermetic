@@ -82,6 +82,10 @@ opt-out.tls-legacy = "github.com has neither a hybrid key exchange nor a long cu
 source = "https://github.com/casey/just/releases/download/{version}/just-{version}-x86_64-pc-windows-msvc.zip"
 unpack = "zip"
 provides = { just = "just.exe" }
+
+# A tool that is not for a platform of the project says which, and why: there,
+# it is not locked, and nothing answers to its names.
+# exclude = { "darwin/arm64" = "macOS ships its own" }
 ```
 
 `HERMETIC_HOME` names one directory for everything hermetic keeps. Unset, hermetic
@@ -180,7 +184,9 @@ What is there, and holds:
   signature that holds from another repository or ref is refused, and a signing
   workflow outside the repository is trusted only when named (`--signer`), as is
   a release built from a branch (`--ref`). A tool with no evidence is refused
-  until `--opt-out authenticity="<why>"`. The entry is written after what the
+  until `--opt-out authenticity="<why>"`, and a release with no file for one of
+  the project's platforms until `--exclude <platform>="<why>"`. A file that is
+  the program itself is run by the tool's name. The entry is written after what the
   manifest holds, every byte of which stays; `remove` takes an entry out with
   its sections and leaves the rest.
 - **An artifact is a file the project uses and hermetic never runs**: a test
@@ -294,8 +300,9 @@ What is not there:
   bytes written and in entries, not in memory: an xz or zstd archive makes its
   reader allocate the window it declares.
 - No host requirements are recorded, and no SBOM.
-- One file answers to the names `provides` lists, each at its path: nothing says a
-  platform runs another's build.
+- One file answers to the names `provides` lists, each at its path. A platform
+  that runs another's build says so as its own `source`, under `platform`:
+  nothing records that it is emulated.
 - No includes, locations, policy, mirrors or global manifest. A directory a
   variable names (`TMPDIR`) is not made by hermetic.
 - The operating system's directories are always on the sealed `PATH`.

@@ -527,3 +527,73 @@ func TestAJobOfGitHubActionsIsDetected(t *testing.T) {
 		t.Errorf("exec --explain: %+v", explained)
 	}
 }
+
+// A tool that excludes a platform is locked for the others, and is not there
+// on that one: nothing is fetched for them, and nothing answers to its names.
+func TestAToolIsNotThereOnAPlatformItExcludes(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	elsewhere := other(t, host)
+	file := "/absent/v1.0.0/absent-" + elsewhere.OS() + "-" + elsewhere.Arch()
+	rigged.publisher.Set(file, []byte(greet))
+
+	path := filepath.Join(rigged.project, manifest.Directory, manifest.File)
+
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	written := strings.Replace(string(content), `["`+host.String()+`"]`,
+		`["`+host.String()+`", "`+elsewhere.String()+`"]`, 1)
+	written = strings.Replace(written, `unpack = "none"`,
+		`unpack = "none"`+"\n"+`exclude = { "`+elsewhere.String()+`" = "a test's tool, for this host" }`, 1)
+	written += `
+[tools.absent]
+source = "` + rigged.publisher.URL + `/absent/{version}/absent-{os}-{arch}"
+version = "v1.0.0"
+unpack = "none"
+exclude = { "` + host.String() + `" = "a test's tool, for another" }
+provides = { absent = "absent-{os}-{arch}" }
+opt-out.authenticity = "a test's tool, signed by nobody"
+`
+
+	if err = os.WriteFile(path, []byte(written), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rigged.must("lock")
+
+	lock, err := os.ReadFile(filepath.Join(rigged.project, manifest.Directory, "hermetic.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := strings.Count(string(lock), "url = "); got != 2 {
+		t.Errorf("the lock holds %d files; want one for each tool:\n%s", got, lock)
+	}
+
+	if ran := rigged.child(rigged.environ(), "exec", "--", "greet"); ran.status != 0 {
+		t.Errorf("exec greet: %+v", ran)
+	}
+
+	if ran := rigged.child(rigged.environ(), "exec", "--", "absent"); ran.status != cli.ExitNotFound {
+		t.Errorf("exec of a tool that is for another platform: %+v", ran)
+	}
+
+	if which := rigged.hermetic(rigged.environ(), "which", "absent"); which.status != cli.ExitUnknown {
+		t.Errorf("which of a tool that is for another platform: %+v", which)
+	}
+
+	if where := rigged.hermetic(rigged.environ(), "path", "absent"); where.status != cli.ExitUnknown ||
+		!strings.Contains(where.stderr, "absent is not published for "+host.String()) {
+		t.Errorf("path of a tool that is for another platform: %+v", where)
+	}
+}

@@ -83,7 +83,7 @@ func (p Preparer) Tools(
 	links := map[string]string{}
 	owners := map[string]string{}
 
-	for _, name := range slices.Sorted(maps.Keys(lock.Tools)) {
+	for _, name := range published(lock, target) {
 		asset := lock.Tools[name].Assets[target]
 
 		if err := p.hold(ctx, name, lock.Tools[name].Version, owner.Manifest.Tools[name], asset, target); err != nil {
@@ -113,6 +113,16 @@ func (p Preparer) Tools(
 	}
 
 	return p.link(owner, links)
+}
+
+// published is the names of the tools a lock holds for a platform, in order: a
+// tool that excludes the platform is not there.
+func published(lock lockfile.Lock, target platform.Platform) []string {
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(lock.Tools)), func(name string) bool {
+		_, held := lock.Tools[name].Assets[target]
+
+		return !held
+	})
 }
 
 // artifacts makes sure the store holds every artifact of the project: the same

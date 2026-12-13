@@ -129,6 +129,10 @@ type Tool struct {
 	Ext map[string]string
 	// Platform is what differs for one platform, by platform.
 	Platform map[platform.Platform]Override
+	// Excluded is the platforms the tool is not for, each with the reason: on
+	// one of them the tool is not there, and nothing answers to its names.
+	// [Tool.For] reads it.
+	Excluded map[platform.Platform]string
 	// Provides maps each name the tool is run by to its path in the tree, with
 	// placeholders.
 	Provides map[string]string
@@ -176,6 +180,7 @@ type tool struct {
 	Ext          map[string]string   `toml:"ext"`
 	Provides     map[string]string   `toml:"provides"`
 	Platform     map[string]override `toml:"platform"`
+	Exclude      map[string]string   `toml:"exclude"`
 	Names        names               `toml:"names"`
 	OptOut       map[string]string   `toml:"opt-out"`
 	Authenticity authenticity        `toml:"authenticity"`
@@ -258,6 +263,11 @@ func Parse(content []byte) (Manifest, error) {
 			return Manifest{}, err
 		}
 
+		if len(checked.For(platforms)) == 0 {
+			return Manifest{}, fmt.Errorf("%w: tools.%s.exclude leaves none of the project's platforms",
+				ErrInvalid, name)
+		}
+
 		parsed.Tools[name] = checked
 	}
 
@@ -314,6 +324,46 @@ func (m Manifest) artifacts(read map[string]artifact) error {
 	}
 
 	return nil
+}
+
+// For is the platforms of a project the tool is there for, in the project's
+// order: all of them but those the entry excludes.
+func (t Tool) For(project []platform.Platform) []platform.Platform {
+	if len(t.Excluded) == 0 {
+		return project
+	}
+
+	return slices.DeleteFunc(slices.Clone(project), func(target platform.Platform) bool {
+		_, excluded := t.Excluded[target]
+
+		return excluded
+	})
+}
+
+// checkExcluded checks the platforms an entry excludes: each is a platform,
+// says why, and has nothing written for it.
+func checkExcluded(table string, written map[string]string, overrides map[platform.Platform]Override,
+) (map[platform.Platform]string, error) {
+	excluded := make(map[platform.Platform]string, len(written))
+
+	for name, why := range written {
+		target, err := platform.Parse(name)
+
+		switch {
+		case err != nil:
+			return nil, fmt.Errorf("%w: %s.exclude: %w", ErrInvalid, table, err)
+		case strings.TrimSpace(why) == "":
+			return nil, fmt.Errorf("%w: %s.exclude.%q says why", ErrInvalid, table, name)
+		}
+
+		if _, differs := overrides[target]; differs {
+			return nil, fmt.Errorf("%w: %s excludes %s, and describes it under platform", ErrInvalid, table, target)
+		}
+
+		excluded[target] = why
+	}
+
+	return excluded, nil
 }
 
 func parsePlatforms(names []string) ([]platform.Platform, error) {
@@ -408,6 +458,11 @@ func checkTool(name string, entry tool) (Tool, error) {
 		return Tool{}, err
 	}
 
+	excluded, err := checkExcluded(table, entry.Exclude, overrides)
+	if err != nil {
+		return Tool{}, err
+	}
+
 	err = errors.Join(
 		checkPlaceholders(table+".source", entry.Source, assetPlaceholders()...),
 		checkProvides(table, entry.Provides),
@@ -426,7 +481,7 @@ func checkTool(name string, entry tool) (Tool, error) {
 
 	checked := Tool{
 		Source: entry.Source, Version: entry.Version, Tag: entry.Tag, Unpack: entry.Unpack, Ext: entry.Ext,
-		Provides: entry.Provides, Platform: overrides,
+		Provides: entry.Provides, Platform: overrides, Excluded: excluded,
 		OS: entry.Names.OS, Arch: entry.Names.Arch, OptOut: entry.OptOut, Authenticity: evidence,
 		Versions: Versions(entry.Versions),
 	}
@@ -532,6 +587,11 @@ func (t Tool) Decision() digest.Digest {
 
 	for protection := range t.OptOut {
 		lines = append(lines, line("opt-out."+protection, ""))
+	}
+
+	// The reason is not part of it, as an opt-out's is not.
+	for target := range t.Excluded {
+		lines = append(lines, line("exclude."+target.String(), ""))
 	}
 
 	lines = append(lines, t.Authenticity.decisions()...)

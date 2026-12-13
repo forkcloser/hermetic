@@ -322,7 +322,8 @@ func (a App) list(arguments []string) error {
 	var lines []string
 
 	for _, name := range slices.Sorted(maps.Keys(found.Manifest.Tools)) {
-		said := summarise(name, found.Manifest.Tools[name], lock.Tools[name], found.Manifest.Platforms)
+		said := summarise(name, found.Manifest.Tools[name], lock.Tools[name],
+			found.Manifest.Tools[name].For(found.Manifest.Platforms))
 		report.Tools = append(report.Tools, said)
 		lines = append(lines, said.line())
 	}
@@ -419,7 +420,7 @@ func (a App) show(arguments []string) error {
 	}
 
 	locked := lock.Tools[name]
-	report.Tool = summarise(name, entry, locked, opened.project.Manifest.Platforms)
+	report.Tool = summarise(name, entry, locked, entry.For(opened.project.Manifest.Platforms))
 
 	// On a system hermetic has no name for, no platform is the host's.
 	host, _ := platform.Host()
@@ -711,11 +712,15 @@ func packages(of project.Project) []string {
 // tool or an extracted artifact is unpacked in, and the file itself of an
 // artifact kept as it is.
 func place(held *store.Store, lock lockfile.Lock, host platform.Platform, name string) (string, error) {
-	asset := lock.Tools[name].Assets[host]
+	asset, published := lock.Tools[name].Assets[host]
 
 	kept, isArtifact := lock.Artifacts[name]
 	if isArtifact {
-		asset = kept.Asset
+		asset, published = kept.Asset, true
+	}
+
+	if !published {
+		return "", fmt.Errorf("%w: %s is not published for %s", ErrUnknown, name, host)
 	}
 
 	tree, found, err := held.Tree(asset.Tree)

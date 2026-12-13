@@ -13,6 +13,7 @@ import (
 
 	"github.com/forkcloser/hermetic/internal/github"
 	"github.com/forkcloser/hermetic/internal/manifest"
+	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/resolve"
 )
 
@@ -44,18 +45,30 @@ func anywhere(command string, arguments []string, define func(*flag.FlagSet)) ([
 type asked struct {
 	repository, version string
 	name, signer, ref   string
-	optOut              map[string]string
+	// exclude is the platforms the tool is not for, each with the reason.
+	exclude map[string]string
+	optOut  map[string]string
 }
 
 // readAdd reads the command line of add.
 func readAdd(arguments []string) (asked, error) {
-	read := asked{optOut: map[string]string{}}
+	read := asked{optOut: map[string]string{}, exclude: map[string]string{}}
 
 	var bad error
 
 	rest, err := anywhere("add", arguments, func(set *flag.FlagSet) {
 		set.StringVar(&read.name, "name", "", "the tool's name in the project")
 		set.StringVar(&read.signer, "signer", "", "a signing workflow trusted outside the repository")
+		set.Func("exclude", "a platform the tool is not for, and why: <platform>=<why>", func(value string) error {
+			target, why, _ := strings.Cut(value, "=")
+			if strings.TrimSpace(why) == "" {
+				bad = fmt.Errorf("%w: --exclude says why: --exclude %s=\"<why>\"", errUsage, target)
+			}
+
+			read.exclude[target] = why
+
+			return bad
+		})
 		set.StringVar(&read.ref, "ref", "", "the ref releases are built from, when not the release's tag")
 		set.Func("opt-out", "a protection given up, and why: <protection>=<why>", func(value string) error {
 			protection, why, _ := strings.Cut(value, "=")
@@ -96,6 +109,27 @@ func readAdd(arguments []string) (asked, error) {
 	return read, nil
 }
 
+// excluded is the platforms the command line says the tool is not for: each
+// one of the project's, and not all of them.
+func (a asked) excluded(project []platform.Platform) (map[platform.Platform]string, error) {
+	excluded := make(map[platform.Platform]string, len(a.exclude))
+
+	for name, why := range a.exclude {
+		target, err := platform.Parse(name)
+		if err != nil || !slices.Contains(project, target) {
+			return nil, fmt.Errorf("%w: --exclude names a platform of the project, and %q is none", errUsage, name)
+		}
+
+		excluded[target] = why
+	}
+
+	if len(excluded) > 0 && len(excluded) == len(project) {
+		return nil, fmt.Errorf("%w: --exclude leaves none of the project's platforms", errUsage)
+	}
+
+	return excluded, nil
+}
+
 func (a App) add(ctx context.Context, arguments []string) error {
 	read, err := readAdd(arguments)
 	if err != nil {
@@ -129,6 +163,11 @@ func (a App) add(ctx context.Context, arguments []string) error {
 			errUsage, read.name)
 	}
 
+	excluded, err := read.excluded(from.Platforms)
+	if err != nil {
+		return err
+	}
+
 	resolver := a.resolver(opened)
 
 	added, err := resolver.Describe(ctx, resolve.Wanted{
@@ -138,7 +177,7 @@ func (a App) add(ctx context.Context, arguments []string) error {
 		Signer:     read.signer,
 		Ref:        read.ref,
 		OptOut:     read.optOut,
-		Platforms:  from.Platforms,
+		Platforms:  manifest.Tool{Excluded: excluded}.For(from.Platforms),
 		Cooldown: from.CooldownOf(
 			resolver.Origin(manifest.Tool{Source: resolver.GitHub.Download(read.repository, "", "")}),
 		),
@@ -146,6 +185,8 @@ func (a App) add(ctx context.Context, arguments []string) error {
 	if err != nil {
 		return err
 	}
+
+	added.Tool.Excluded = excluded
 
 	changed, err := manifest.Add(content, read.name, added.Tool)
 	if err != nil {

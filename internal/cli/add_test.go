@@ -306,3 +306,57 @@ func TestAddNamesAProgramThatIsTheFileAfterItsTool(t *testing.T) {
 		t.Errorf("exec tell: %+v", ran)
 	}
 }
+
+// A release with no file for one of the project's platforms is added without
+// it when the owner says so, and why.
+func TestAddTakesAToolThatIsNotForEveryPlatform(t *testing.T) {
+	t.Parallel()
+
+	rigged, _ := unaddedRig(t)
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const repository = "acme/here"
+
+	file, elsewhere := "here-"+host.OS()+"-"+host.Arch(), other(t, host).String()
+
+	rigged.publisher.Describe(t, repository, 4444, 77)
+	rigged.publisher.Set("/"+repository+"/releases/download/v3.0.0/"+file, []byte("#!/bin/sh\necho here\n"))
+	rigged.publisher.Publish(t, repository,
+		releasetest.Release{Tag: "v3.0.0", Published: march(1), Files: []string{file}})
+
+	add := func(more ...string) outcome {
+		return rigged.hermetic(rigged.environ(),
+			append([]string{"add", "--opt-out", "authenticity=a test's tool", repository}, more...)...)
+	}
+
+	if refused := add(); refused.status == 0 || !strings.Contains(refused.stderr, "none is for "+elsewhere) ||
+		!strings.Contains(refused.stderr, "--exclude") {
+		t.Errorf("add of a tool one platform has no file of: %+v", refused)
+	}
+
+	for said, excluded := range map[string][]string{
+		"--exclude names a platform of the project": {"--exclude", "plan9/amd64=no build"},
+		"--exclude says why":                        {"--exclude", elsewhere},
+		"--exclude leaves none":                     {"--exclude", elsewhere + "=no build", "--exclude", host.String() + "=no build"},
+	} {
+		if not := add(excluded...); not.status != cli.ExitUsage || !strings.Contains(not.stderr, said) {
+			t.Errorf("add %v: %+v; want %q", excluded, not, said)
+		}
+	}
+
+	if added := add("--exclude", elsewhere+"=no build"); added.status != 0 {
+		t.Fatalf("add: %+v", added)
+	}
+
+	if now := rigged.manifestText(); !strings.Contains(now, `exclude = { "`+elsewhere+`" = "no build" }`+"\n") {
+		t.Errorf("the manifest does not say which platform the tool is not for:\n%s", now)
+	}
+
+	if ran := rigged.child(rigged.environ(), "exec", "--", "here"); ran.status != 0 || ran.stdout != "here\n" {
+		t.Errorf("exec here: %+v", ran)
+	}
+}

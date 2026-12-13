@@ -78,6 +78,13 @@ func (t Tool) render(name string) []byte {
 	pair(&text, "tag", t.Tag)
 	pair(&text, "unpack", t.Unpack)
 	inline(&text, "ext", t.Ext)
+
+	excluded := make(map[string]string, len(t.Excluded))
+	for target, why := range t.Excluded {
+		excluded[target.String()] = why
+	}
+
+	inline(&text, "exclude", excluded)
 	inline(&text, "provides", t.Provides)
 	inline(&text, "names.os", t.OS)
 	inline(&text, "names.arch", t.Arch)
