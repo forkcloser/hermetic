@@ -91,8 +91,8 @@ func TestTheContentIsReadOnceHoweverManySignatures(t *testing.T) {
 	// a binary document, EdDSA, SHA-512, no subpacket, and two integers.
 	anonymous := []byte{4, 0, 22, 10, 0, 0, 0, 0, 0xAB, 0xCD, 0, 1, 1, 0, 1, 1}
 
-	bodies := make([][]byte, 0, 201)
-	for range 200 {
+	bodies := make([][]byte, 0, 64)
+	for range 63 {
 		bodies = append(bodies, anonymous)
 	}
 
@@ -119,7 +119,14 @@ func TestTheContentIsReadOnceHoweverManySignatures(t *testing.T) {
 	}
 
 	if read != 1 {
-		t.Errorf("the content was read %d times for 201 signatures of one digest and 3 keys; want once", read)
+		t.Errorf("the content was read %d times for 64 signatures of one digest and 3 keys; want once", read)
+	}
+
+	// One more is more than a file holds, whatever it holds.
+	if _, err = openpgp.VerifyDetached(
+		content, openpgptest.RawSignature(append(bodies, anonymous)...), keys,
+	); !errors.Is(err, openpgp.ErrPacket) || read != 1 {
+		t.Errorf("65 signatures: %v after %d reads; want ErrPacket and no read", err, read)
 	}
 
 	failing := io.ErrUnexpectedEOF
@@ -169,5 +176,32 @@ func TestASubpacketOfTwoOctetsOfLengthIsRead(t *testing.T) {
 	got, err := openpgp.VerifyDetached(openpgp.Bytes([]byte(artifact)), openpgptest.RawSignature(grown), keys)
 	if err != nil || string(got) != signer.Fingerprint() {
 		t.Errorf("VerifyDetached = %s, %v; want %s", got, err, signer.Fingerprint())
+	}
+}
+
+// A key is its maker's, and a check with it costs what its length does: one
+// longer than anybody makes is kept and not read.
+func TestAnRSAKeyLongerThanAnyoneMakesIsNotRead(t *testing.T) {
+	t.Parallel()
+
+	const bits = 8193
+
+	modulus := make([]byte, (bits+7)/8)
+	modulus[0], modulus[len(modulus)-1] = 1, 1
+
+	// Version 4, RSA, a modulus under its length in bits, and 65537.
+	body := slices.Concat([]byte{4, 0, 0, 0, 1, 1, byte(bits >> 8), byte(bits & 0xFF)}, modulus, []byte{0, 17, 1, 0, 1})
+
+	keys, err := openpgp.ParseKeys(openpgptest.RawKeyBlock(body))
+	if err != nil || len(keys) != 1 {
+		t.Fatalf("ParseKeys = %d keys, %v; want the key, kept", len(keys), err)
+	}
+
+	// A signature that names no issuer, of RSA and SHA-512.
+	anonymous := []byte{4, 0, 1, 10, 0, 0, 0, 0, 0xAB, 0xCD, 0, 1, 1}
+
+	_, err = openpgp.VerifyDetached(openpgp.Bytes([]byte(artifact)), openpgptest.RawSignature(anonymous), keys)
+	if !errors.Is(err, openpgp.ErrUnsupported) {
+		t.Errorf("VerifyDetached against it: %v; want ErrUnsupported", err)
 	}
 }
