@@ -4,11 +4,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/fetch"
+	"github.com/forkcloser/hermetic/internal/index"
 	"github.com/forkcloser/hermetic/internal/lockfile"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
@@ -108,10 +110,51 @@ opt-out.authenticity = "not signed"
 		t.Fatal(err)
 	}
 
+	// What a name is made of when it is not a link to its tool: here any file
+	// does, since no test runs it.
+	launcher := filepath.Join(t.TempDir(), "hermetic-launch")
+	if err := os.WriteFile(launcher, []byte(launched), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
 	return rig{
 		publisher: publisher, project: found, lock: lock, linux: linux,
-		preparer: prepare.Preparer{Root: settings.Root, Store: held, Fetch: client, Report: func(string) {}},
+		preparer: prepare.Preparer{
+			Root: settings.Root, Store: held, Fetch: client, Report: func(string) {}, Launcher: launcher,
+		},
 	}
+}
+
+const launched = "the launcher"
+
+// named is what a name of a tools directory holds, read through it: its tool's
+// file where the name is a link to it, and the launcher's where it is not, as
+// every name is on Windows.
+func named(t *testing.T, tools, name string) string {
+	t.Helper()
+
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+
+	read, err := os.ReadFile(filepath.Join(tools, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return string(read)
+}
+
+// recorded is the file a tools directory records for a name.
+func recorded(t *testing.T, tools, name string) string {
+	t.Helper()
+
+	record, err := index.ReadTools(filepath.Join(filepath.Dir(tools), index.ToolsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return record.Names[name].File
 }
 
 func openStore(t *testing.T) *store.Store {
@@ -146,8 +189,17 @@ func TestTools(t *testing.T) {
 	}
 
 	for name, want := range map[string]string{"fmt": "fmt for linux", "query": "query for linux"} {
-		if read, readErr := os.ReadFile(filepath.Join(tools, name)); readErr != nil || string(read) != want {
-			t.Errorf("%s holds %q, %v; want %q", name, read, readErr, want)
+		if read, readErr := os.ReadFile(recorded(t, tools, name)); readErr != nil || string(read) != want {
+			t.Errorf("the file recorded for %s holds %q, %v; want %q", name, read, readErr, want)
+		}
+
+		// A link to the tool, but on Windows, where a name is the launcher.
+		if runtime.GOOS == "windows" {
+			want = launched
+		}
+
+		if got := named(t, tools, name); got != want {
+			t.Errorf("%s holds %q; want %q", name, got, want)
 		}
 	}
 
@@ -164,6 +216,75 @@ func TestTools(t *testing.T) {
 	for _, path := range []string{fmtAsset, queryAsset} {
 		if got := rigged.publisher.Requests(path); got != 2 {
 			t.Errorf("%s was fetched %d times, want 2", path, got)
+		}
+	}
+}
+
+// A command about to run fetches nothing its variables do not refer to: a name
+// is the launcher's until it is called, and its tool's once that was fetched.
+func TestEnvironmentFetchesAToolWhenItsNameIsCalled(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+
+	tools, err := rigged.preparer.Environment(t.Context(), rigged.project, rigged.lock, rigged.linux, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range []string{"fmt", "query"} {
+		if got := named(t, tools, name); got != launched {
+			t.Errorf("before any call, %s holds %q; want the launcher", name, got)
+		}
+	}
+
+	// Once for the lock, and not for the directory.
+	for _, path := range []string{fmtAsset, queryAsset} {
+		if got := rigged.publisher.Requests(path); got != 1 {
+			t.Errorf("%s was fetched %d times, want 1", path, got)
+		}
+	}
+
+	file, err := rigged.preparer.Held(t.Context(), tools, "fmt")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if read, readErr := os.ReadFile(
+		file,
+	); readErr != nil || string(read) != "fmt for linux" ||
+		file != recorded(t, tools, "fmt") {
+		t.Errorf("fmt, once called, is %s, which holds %q, %v", file, read, readErr)
+	}
+
+	if fetched, spared := rigged.publisher.Requests(fmtAsset), rigged.publisher.Requests(queryAsset); fetched != 2 ||
+		spared != 1 {
+		t.Errorf("after fmt was called, fmt was fetched %d times and query %d; want 2 and 1", fetched, spared)
+	}
+
+	if runtime.GOOS != "windows" {
+		if got := named(t, tools, "fmt"); got != "fmt for linux" {
+			t.Errorf("after its call, fmt holds %q; want its tool", got)
+		}
+	}
+
+	if got := named(t, tools, "query"); got != launched {
+		t.Errorf("after the call of fmt, query holds %q; want the launcher still", got)
+	}
+
+	if _, err = rigged.preparer.Held(t.Context(), tools, "absent"); !errors.Is(err, prepare.ErrEnvironment) {
+		t.Errorf("Held of a name the directory has not: %v; want ErrEnvironment", err)
+	}
+
+	// Every tool held is the same directory, with no name left to the launcher.
+	whole, err := rigged.preparer.Tools(t.Context(), rigged.project, rigged.lock, rigged.linux)
+	if err != nil || whole != tools {
+		t.Fatalf("Tools = %q, %v; want %q", whole, err, tools)
+	}
+
+	if runtime.GOOS != "windows" {
+		if got := named(t, tools, "query"); got != "query for linux" {
+			t.Errorf("with every tool held, query holds %q; want its tool", got)
 		}
 	}
 }

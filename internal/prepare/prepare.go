@@ -11,17 +11,21 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 
+	filesystem "github.com/forkcloser/go-filesystem"
 	xos "github.com/forkcloser/go-xos"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/fetch"
+	"github.com/forkcloser/hermetic/internal/index"
 	"github.com/forkcloser/hermetic/internal/lockfile"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
@@ -36,13 +40,29 @@ var (
 	ErrPlatform = errors.New("the project is not for this platform")
 	// ErrConflict is the error for a name two tools provide.
 	ErrConflict = errors.New("a name is provided twice")
+	// ErrLauncher is the error for a name that has to be the launcher's, with no
+	// launcher to make it of.
+	ErrLauncher = errors.New("the launcher that ships beside hermetic is not there")
+	// ErrEnvironment is the error for a tools directory that is not one
+	// hermetic made, or whose record cannot be relied on.
+	ErrEnvironment = errors.New("not a tools directory of hermetic")
 	// ErrTree is the error for a file that does not unpack to the tree the lock
 	// records.
 	ErrTree = errors.New("the file does not unpack to what the lock records")
 )
 
 // A root is one principal's: nobody else reads it.
-const directoryMode = 0o700
+const (
+	directoryMode  = 0o700
+	executableMode = 0o700
+	recordMode     = 0o600
+)
+
+const (
+	binName      = "bin"
+	launcherName = "launch"
+	windows      = "windows"
+)
 
 // Preparer prepares projects under one root.
 type Preparer struct {
@@ -58,6 +78,10 @@ type Preparer struct {
 	// hermetic's own name, so that a command run there calls the hermetic that
 	// runs it. Empty, the directory provides none.
 	Self string
+	// Launcher is the launcher that ships beside hermetic: what a name is made
+	// of when it cannot be a link to its tool. Empty, there is none: every tool
+	// is then held before its name is made, and nothing is prepared on Windows.
+	Launcher string
 }
 
 // selfName is the name hermetic is run by in a tools directory. No tool provides
@@ -65,13 +89,111 @@ type Preparer struct {
 const selfName = "hermetic"
 
 // Tools makes sure the store holds every tool of the project for a platform, and
-// returns the directory that holds one link per name those tools provide. The
-// directory is named after what it links, so it never changes once it exists.
+// returns the directory that holds one name per name those tools provide. The
+// directory is named after what its names run, so what it means never changes
+// once it exists.
 func (p Preparer) Tools(
 	ctx context.Context,
 	owner project.Project,
 	lock lockfile.Lock,
 	target platform.Platform,
+) (string, error) {
+	return p.prepare(ctx, owner, lock, target, func(string) bool { return true })
+}
+
+// Environment is [Preparer.Tools] for a command about to run: the store is made
+// to hold the tools named, the artifacts, and nothing else it does not hold
+// already. A name whose tool is not held is the launcher's, which has hermetic
+// fetch it when the name is first called. With no launcher, every tool is held.
+func (p Preparer) Environment(
+	ctx context.Context,
+	owner project.Project,
+	lock lockfile.Lock,
+	target platform.Platform,
+	needed []string,
+) (string, error) {
+	if p.Launcher == "" {
+		return p.Tools(ctx, owner, lock, target)
+	}
+
+	return p.prepare(ctx, owner, lock, target, func(name string) bool { return slices.Contains(needed, name) })
+}
+
+// Held makes sure the store holds the tool a name of a tools directory is of,
+// and returns the file the name runs. The directory is one [Preparer.Tools]
+// made: what it records of the tool is all that is read, and the file fetched
+// is held to it.
+func (p Preparer) Held(ctx context.Context, tools, name string) (string, error) {
+	dir := filepath.Dir(tools)
+
+	content, err := xos.ReadFile(filepath.Join(dir, index.ToolsFile)) // #nosec G304 -- a record hermetic wrote.
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrEnvironment, err)
+	}
+
+	// The directory is named after its record: one that changed is not it.
+	if digest.Of(content).Hex() != filepath.Base(dir) {
+		return "", fmt.Errorf("%w: %s is not the record %s is named after", ErrEnvironment, index.ToolsFile, dir)
+	}
+
+	record, err := index.ReadTools(filepath.Join(dir, index.ToolsFile))
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrEnvironment, err)
+	}
+
+	named, known := record.Names[name]
+	if !known {
+		return "", fmt.Errorf("%w: %s is not a name of %s", ErrEnvironment, name, dir)
+	}
+
+	if named.Package == "" {
+		return named.File, nil
+	}
+
+	described := record.Packages[named.Package]
+
+	blob, err := digest.Parse(described.Digest)
+	if err != nil {
+		return "", fmt.Errorf("%w: %s: %w", ErrEnvironment, named.Package, err)
+	}
+
+	tree, err := digest.Parse(described.Tree)
+	if err != nil {
+		return "", fmt.Errorf("%w: %s: %w", ErrEnvironment, named.Package, err)
+	}
+
+	host, err := platform.Host()
+	if err != nil {
+		return "", err
+	}
+
+	givenUp := map[string]string{}
+	for _, protection := range described.GivesUp {
+		givenUp[protection] = ""
+	}
+
+	asset := lockfile.Asset{
+		URL: described.URL, Digest: blob, Size: described.Size, Unpack: store.Format(described.Unpack), Tree: tree,
+	}
+
+	if err = p.hold(ctx, named.Package, described.Version, fetch.LevelOf(givenUp), asset, host); err != nil {
+		return "", err
+	}
+
+	file, err := p.Store.Executable(tree, named.Path)
+	if err != nil {
+		return "", fmt.Errorf("%s: %s: %w", named.Package, name, err)
+	}
+
+	return file, p.settle(dir, record)
+}
+
+func (p Preparer) prepare(
+	ctx context.Context,
+	owner project.Project,
+	lock lockfile.Lock,
+	target platform.Platform,
+	held func(name string) bool,
 ) (string, error) {
 	if !slices.Contains(owner.Manifest.Platforms, target) {
 		return "", fmt.Errorf("%w: %s is not among the manifest's platforms", ErrPlatform, target)
@@ -81,19 +203,24 @@ func (p Preparer) Tools(
 		return "", err
 	}
 
-	links := map[string]string{}
+	record := index.Tools{Hermetic: p.Self, Names: map[string]index.Name{}, Packages: map[string]index.Package{}}
 	owners := map[string]string{}
 
 	for _, name := range published(lock, target) {
-		asset := lock.Tools[name].Assets[target]
+		asset, entry := lock.Tools[name].Assets[target], owner.Manifest.Tools[name]
 
-		if err := p.hold(ctx, name, lock.Tools[name].Version, owner.Manifest.Tools[name], asset, target); err != nil {
+		if held(name) {
+			err := p.hold(ctx, name, lock.Tools[name].Version, fetch.LevelOf(entry.OptOut), asset, target)
+			if err != nil {
+				return "", err
+			}
+		}
+
+		if err := p.provide(record, owners, name, asset, owner.Manifest); err != nil {
 			return "", err
 		}
 
-		if err := p.provide(links, owners, name, asset, owner.Manifest); err != nil {
-			return "", err
-		}
+		record.Packages[name] = described(lock.Tools[name].Version, asset, entry)
 	}
 
 	if err := p.artifacts(ctx, owner, lock, target); err != nil {
@@ -101,20 +228,38 @@ func (p Preparer) Tools(
 	}
 
 	if p.Self != "" {
-		links[selfName] = p.Self
+		record.Names[selfName] = index.Name{File: p.Self}
 	}
 
-	return p.link(owner, links)
+	return p.link(owner, record)
 }
 
-// provide adds to links each name a tool provides that is its own, with where
-// its program is.
+// described is a package as a tools directory records it.
+func described(version string, asset lockfile.Asset, entry manifest.Tool) index.Package {
+	givenUp := slices.DeleteFunc(slices.Sorted(maps.Keys(entry.OptOut)), func(protection string) bool {
+		return !strings.HasPrefix(protection, "tls-")
+	})
+
+	return index.Package{
+		Version: version, URL: asset.URL, Digest: asset.Digest.String(), Size: asset.Size,
+		Unpack: string(asset.Unpack), Tree: asset.Tree.String(), GivesUp: givenUp,
+	}
+}
+
+// provide adds to a record each name a tool provides that is its own, with where
+// its program is, or will be once the store holds the tool.
 func (p Preparer) provide(
-	links, owners map[string]string,
+	record index.Tools,
+	owners map[string]string,
 	name string,
 	asset lockfile.Asset,
 	from manifest.Manifest,
 ) error {
+	_, present, err := p.Store.Tree(asset.Tree)
+	if err != nil {
+		return err
+	}
+
 	for provided, where := range asset.Provides {
 		mine, err := claim(owners, provided, name, from)
 		if err != nil {
@@ -125,12 +270,18 @@ func (p Preparer) provide(
 			continue
 		}
 
-		executable, err := p.Store.Executable(asset.Tree, where)
+		executable, err := p.Store.Where(asset.Tree, where)
+
+		// What is there is looked at now; what is not, when it is fetched.
+		if err == nil && present {
+			executable, err = p.Store.Executable(asset.Tree, where)
+		}
+
 		if err != nil {
 			return fmt.Errorf("%s: %s: %w", name, provided, err)
 		}
 
-		links[provided] = executable
+		record.Names[provided] = index.Name{File: executable, Package: name, Path: where}
 	}
 
 	return nil
@@ -157,7 +308,9 @@ func (p Preparer) artifacts(
 	for _, name := range slices.Sorted(maps.Keys(lock.Artifacts)) {
 		kept := lock.Artifacts[name]
 
-		if err := p.hold(ctx, name, kept.Version, owner.Manifest.Artifacts[name], kept.Asset, target); err != nil {
+		level := fetch.LevelOf(owner.Manifest.Artifacts[name].OptOut)
+
+		if err := p.hold(ctx, name, kept.Version, level, kept.Asset, target); err != nil {
 			return err
 		}
 	}
@@ -203,7 +356,7 @@ func claim(owners map[string]string, provided, tool string, from manifest.Manife
 func (p Preparer) hold(
 	ctx context.Context,
 	name, version string,
-	entry manifest.Tool,
+	level fetch.Level,
 	asset lockfile.Asset,
 	target platform.Platform,
 ) error {
@@ -228,7 +381,7 @@ func (p Preparer) hold(
 	} else if !held {
 		p.Report(fmt.Sprintf("fetching %s %s (%s)", name, version, target))
 
-		if err := p.fetch(ctx, entry, asset); err != nil {
+		if err := p.fetch(ctx, level, asset); err != nil {
 			return fmt.Errorf("%s %s (%s): %w", name, version, target, err)
 		}
 	}
@@ -253,8 +406,8 @@ func (p Preparer) hold(
 
 // fetch gets one file into the store, held to the digest and size the lock
 // records.
-func (p Preparer) fetch(ctx context.Context, entry manifest.Tool, asset lockfile.Asset) error {
-	content, err := p.Fetch.Get(ctx, asset.URL, fetch.LevelOf(entry.OptOut))
+func (p Preparer) fetch(ctx context.Context, level fetch.Level, asset lockfile.Asset) error {
+	content, err := p.Fetch.Get(ctx, asset.URL, level)
 	if err != nil {
 		return err
 	}
@@ -268,35 +421,33 @@ func (p Preparer) fetch(ctx context.Context, entry manifest.Tool, asset lockfile
 	return err
 }
 
-// linked is the file name of the link a name is run by. Windows runs a file by
-// its extension, so a link there carries its file's.
-func linked(name, executable string) string {
-	if runtime.GOOS == "windows" && filepath.Ext(name) == "" {
-		return name + filepath.Ext(executable)
+// link returns the directory holding the names of a record, making it when it
+// does not exist. It is named after the digest of the record: the same tools
+// always give the same directory, and a change of any gives another.
+func (p Preparer) link(owner project.Project, record index.Tools) (string, error) {
+	if p.Launcher != "" {
+		launcher, read := xos.ReadFile(p.Launcher) // #nosec G304 -- the launcher that ships beside hermetic.
+		if read != nil {
+			return "", fmt.Errorf("prepare the tools: the launcher: %w", read)
+		}
+
+		record.Launcher = digest.Of(launcher).String()
 	}
 
-	return name
-}
-
-// link returns the directory holding the links, creating it when it does not
-// exist. Its name is the digest of what it links: the same tools always give the
-// same directory, and a change of any gives another.
-func (p Preparer) link(owner project.Project, links map[string]string) (string, error) {
-	var listing strings.Builder
-
-	for _, name := range slices.Sorted(maps.Keys(links)) {
-		fmt.Fprintf(&listing, "%s\t%s\n", name, links[name])
+	content, err := record.Encode()
+	if err != nil {
+		return "", fmt.Errorf("prepare the tools: %w", err)
 	}
 
 	environments := filepath.Join(p.Root.Checkout(owner.Repository, owner.Dir), "env")
-	final := filepath.Join(environments, digest.Of([]byte(listing.String())).Hex())
-	tools := filepath.Join(final, "bin")
+	final := filepath.Join(environments, digest.Of(content).Hex())
+	tools := filepath.Join(final, binName)
 
-	if _, err := os.Lstat(tools); err == nil {
-		return tools, nil
+	if _, missing := os.Lstat(tools); missing == nil {
+		return tools, p.settle(final, record)
 	}
 
-	if err := os.MkdirAll(environments, directoryMode); err != nil {
+	if err = os.MkdirAll(environments, directoryMode); err != nil {
 		return "", fmt.Errorf("prepare the tools: %w", err)
 	}
 
@@ -308,14 +459,16 @@ func (p Preparer) link(owner project.Project, links map[string]string) (string, 
 	// Gone once renamed; this removes what a failure leaves.
 	defer os.RemoveAll(work) //nolint:errcheck // nothing to report: the directory is nobody's.
 
-	if err := os.Mkdir(filepath.Join(work, "bin"), directoryMode); err != nil {
+	if err := os.Mkdir(filepath.Join(work, binName), directoryMode); err != nil {
 		return "", fmt.Errorf("prepare the tools: %w", err)
 	}
 
-	for name, executable := range links {
-		if err := os.Symlink(executable, filepath.Join(work, "bin", linked(name, executable))); err != nil {
-			return "", fmt.Errorf("prepare the tools: %w", err)
-		}
+	if err := filesystem.WriteFile(filepath.Join(work, index.ToolsFile), content, recordMode); err != nil {
+		return "", fmt.Errorf("prepare the tools: %w", err)
+	}
+
+	if err := p.settle(work, record); err != nil {
+		return "", err
 	}
 
 	// #nosec G302 -- a directory: it is entered by its execute bit.
@@ -323,7 +476,7 @@ func (p Preparer) link(owner project.Project, links map[string]string) (string, 
 		return "", fmt.Errorf("prepare the tools: %w", err)
 	}
 
-	// Another process that made the same directory first made the same links.
+	// Another process that made the same directory first made the same names.
 	if err := xos.Rename(work, final); err != nil {
 		if _, exists := os.Lstat(tools); exists != nil {
 			return "", fmt.Errorf("prepare the tools: %w", err)
@@ -331,4 +484,113 @@ func (p Preparer) link(owner project.Project, links map[string]string) (string, 
 	}
 
 	return tools, nil
+}
+
+// settle makes each name of a tools directory what the store allows now: a
+// link to its file when the store holds it, and the launcher otherwise, so that
+// a name is never one that leads nowhere and lets the next directory of PATH
+// answer for it. On Windows every name is the launcher: a program reached
+// through a link there loses the libraries beside its file, and making the link
+// takes a privilege.
+func (p Preparer) settle(dir string, record index.Tools) error {
+	for _, name := range slices.Sorted(maps.Keys(record.Names)) {
+		entry := filepath.Join(dir, binName, name+exe())
+		direct := false
+
+		if runtime.GOOS != windows {
+			_, err := xos.Stat(record.Names[name].File)
+			direct = err == nil
+		}
+
+		missing, linked := true, false
+
+		if info, err := os.Lstat(entry); err == nil {
+			missing, linked = false, info.Mode()&fs.ModeSymlink != 0
+		}
+
+		var err error
+
+		switch {
+		case direct && !linked:
+			err = replace(dir, entry, func(aside string) error { return os.Symlink(record.Names[name].File, aside) })
+		case !direct && (missing || linked):
+			err = p.launched(dir, entry)
+		}
+
+		if err != nil {
+			return fmt.Errorf("prepare the tools: %s: %w", name, err)
+		}
+	}
+
+	return nil
+}
+
+// launched makes a name of a tools directory the launcher: a hard link to the
+// one copy the directory keeps, and a copy of its own where the volume has no
+// hard link.
+func (p Preparer) launched(dir, entry string) error {
+	if p.Launcher == "" {
+		return ErrLauncher
+	}
+
+	kept := filepath.Join(dir, launcherName+exe())
+
+	if _, err := os.Lstat(kept); err != nil {
+		content, err := xos.ReadFile(p.Launcher) // #nosec G304 -- the launcher that ships beside hermetic.
+		if err != nil {
+			return fmt.Errorf("the launcher: %w", err)
+		}
+
+		if err := filesystem.WriteFile(kept, content, executableMode); err != nil {
+			return fmt.Errorf("the launcher: %w", err)
+		}
+	}
+
+	return replace(dir, entry, func(aside string) error {
+		if os.Link(kept, aside) == nil {
+			return nil
+		}
+
+		content, err := xos.ReadFile(kept) // #nosec G304 -- the launcher this directory keeps.
+		if err != nil {
+			return err //nolint:wrapcheck // the caller names the name.
+		}
+
+		return filesystem.WriteFile(aside, content, executableMode)
+	})
+}
+
+// asides numbers what this process makes aside, so that no two are one file.
+//
+//nolint:gochecknoglobals // a counter, with no other state.
+var asides atomic.Uint64
+
+// replace makes a name of a tools directory anew, aside, and renames it into
+// place: a name is never missing while it changes, and two processes that
+// change it at once each make their own.
+func replace(dir, entry string, made func(aside string) error) error {
+	aside := filepath.Join(dir, fmt.Sprintf("aside-%d-%d-%s", os.Getpid(), asides.Add(1), filepath.Base(entry)))
+
+	if err := os.Remove(aside); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("replace %s: %w", entry, err)
+	}
+
+	if err := made(aside); err != nil {
+		return fmt.Errorf("make %s: %w", entry, err)
+	}
+
+	if err := xos.Rename(aside, entry); err != nil {
+		return fmt.Errorf("make %s: %w", entry, err)
+	}
+
+	return nil
+}
+
+// exe is what the name of a program's file ends with on this system.
+func exe() string {
+	if runtime.GOOS == windows {
+		return ".exe"
+	}
+
+	return ""
 }
