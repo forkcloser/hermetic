@@ -6,7 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/forkcloser/hermetic/internal/minisign"
+	"github.com/forkcloser/go-integrity/minisign"
+
 	"github.com/forkcloser/hermetic/internal/platform"
 )
 
@@ -516,7 +517,7 @@ func checkMinisign(where string, read minisigned) (Minisign, error) {
 		return Minisign{}, err
 	}
 
-	if _, err := minisign.ParseKey(read.Key); err != nil {
+	if _, err := minisign.ParsePublisher(read.Key); err != nil {
 		return Minisign{}, fmt.Errorf("%w: %s.key = %q: %w: it is the line of base64 in the publisher's .pub file",
 			ErrInvalid, where, read.Key, err)
 	}

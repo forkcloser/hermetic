@@ -79,7 +79,7 @@ Three kinds of file, three writers, no overlap:
   it. The launcher finds the file from its own, reading no variable to do so. A
   caller whose `HERMETIC_HOME` names another root is not answered from this one's
   index: the launcher asks hermetic, which reads the root the caller names.
-- **D4. hermetic owns its store, on primordium's parts.** The store commits finished,
+- **D4. hermetic owns its store, on the fleet's parts.** The store commits finished,
   checked, read-only entries, and trees as well as files. primordium's cache is a
   different component: it needs the digest before the first byte, where `lock`
   downloads content whose digest it does not know yet; its usual read hands out a
@@ -87,7 +87,7 @@ Three kinds of file, three writers, no overlap:
   name, where a restored store is checked (D5); its entries are safe only while a
   live process holds a lock on them, where hermetic replaces itself with the
   tool; and it has no unpacked trees. What the two share is underneath: the digest
-  type, which the store takes from primordium, and the file locks, which are
+  type, which the store takes from `go-integrity`, and the file locks, which are
   `go-filesystem`'s. A lock is on a file the store makes, never on a directory. The store
   is an internal package; its blob half is the part a cache could later be built
   on.
@@ -386,27 +386,28 @@ an approved name excepted (R7).
 - **D18. SLSA provenance is verified when it is a bundle.** Older generator output,
   a DSSE envelope without a bundle, needs a transparency-log lookup; it is added
   when a package needs it, without `slsa-verifier`.
-- **D19. minisign is implemented here**, in its two forms; the key says which.
+- **D19. minisign is verified by the fleet's library** (`forkcloser/go-integrity`,
+  `minisign`, which grew here), in its two forms; the key says which.
   An Ed25519 key signs a BLAKE2b-512 prehash, and signs the signature and the
   trusted comment again (`.minisig`); a signature of the file itself, which
   minisign stopped writing in 2021, is refused. An SLH-DSA key, minisign 2's
   default, signs the file's SHA-256 and the trusted comment at once
-  (`.minisig2`): SLH-DSA-SHA2-128s verification is written here from FIPS 205,
+  (`.minisig2`): SLH-DSA-SHA2-128s verification is written there from FIPS 205,
   since the standard library has none, and is held to the signature minisign
   publishes of its own release. A key of one kind never reads a signature of the
   other. The package is small and fuzzed; its one dependency is
   `golang.org/x/crypto/blake2b`, a hash the standard library does not have.
-- **D20. OpenPGP is verified here.** The verifier limen wrote for `limen pins`
-  lives in this repository (`internal/openpgp`: standard library only, version 4
-  keys and signatures, RSA and Ed25519, SHA-2 only, clearsigned text and
-  detached binary signatures), since artifacts replace `limen pins` and nothing
-  else in the fleet verifies OpenPGP. The entry pins the key by its whole
+- **D20. OpenPGP is verified by the fleet's library.** The verifier limen wrote
+  for `limen pins` grew here and moved to `forkcloser/go-integrity`
+  (`openpgp`: version 4 keys and signatures, RSA and Ed25519, SHA-2 only,
+  clearsigned text and detached binary signatures; the key pinned is the one
+  key a signature is checked with). The entry pins the key by its whole
   fingerprint; where the key block is fetched from is transport. A detached
   signature of a file is checked over the blob as it streams from the store,
   never over a copy in memory.
-- **D20b. CMS is verified here**, for the same reason and from the same origin
-  (`internal/cms`: RFC 5652 SignedData, detached, RSA and ECDSA with SHA-2,
-  standard library only). The trust anchor is a root pinned by its SHA-256,
+- **D20b. CMS is verified by the same library**, from the same origin
+  (`cms`: RFC 5652 SignedData, detached, in DER, RSA and ECDSA with SHA-2).
+  The trust anchor is a root pinned by its SHA-256,
   never the system's store, which differs by platform. The identity is the
   signer's subject, organization and common name, matched exactly and not by a
   pattern: under a public code-signing root, the chain says only that the
@@ -497,9 +498,9 @@ an approved name excepted (R7).
 | TOML | `forkcloser/go-toml` | nothing |
 | Files | `forkcloser/go-filesystem` (atomic write, `flock`, `dirs`) on `forkcloser/go-xos`; the standard library's `os.Root` inside a tree | nothing |
 | Archives | the standard library for tar, gzip, bzip2 and zip; `forkcloser/compress` for xz and zstd | nothing: the store writes every entry itself, through a handle on the tree |
-| Digests | primordium `digest`, held to SHA-256 by `internal/digest` | nothing; the tree digest is the store's |
+| Digests | `forkcloser/go-integrity` `digest`, held to SHA-256 by `internal/digest` | nothing; the tree digest is the store's |
 | HTTP | the standard library | nothing |
-| OpenPGP | `internal/openpgp`, taken from limen | limen deletes its own with `limen pins` |
+| minisign, OpenPGP, CMS | `forkcloser/go-integrity` | nothing |
 | sigstore | `sigstore-go` | nothing |
 | Errors, exit codes, logging | primordium `fault`, `app/shutdown`, `app/logger` | nothing |
 | CLI parsing | the standard library's `flag` | nothing |

@@ -7,10 +7,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/forkcloser/go-integrity/minisign/minisigntest"
+
 	"github.com/forkcloser/hermetic/internal/cli"
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/manifest"
-	"github.com/forkcloser/hermetic/internal/minisign/minisigntest"
 	"github.com/forkcloser/hermetic/internal/platform"
 )
 

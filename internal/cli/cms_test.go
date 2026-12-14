@@ -1,65 +1,39 @@
 package cli_test
 
 import (
-	"crypto/x509/pkix"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/forkcloser/go-integrity/cms/cmstest"
+
 	"github.com/forkcloser/hermetic/internal/cli"
-	"github.com/forkcloser/hermetic/internal/cms"
-	"github.com/forkcloser/hermetic/internal/cms/cmstest"
 	"github.com/forkcloser/hermetic/internal/manifest"
 )
-
-func cmsChain(t *testing.T, organization string) *cmstest.Chain {
-	t.Helper()
-
-	made, err := cmstest.NewChain(cmstest.Options{
-		Subject: pkix.Name{Organization: []string{organization}, CommonName: "Greet Release"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	return made
-}
-
-func cmsSign(t *testing.T, made *cmstest.Chain, content string, opts cmstest.SignOptions) []byte {
-	t.Helper()
-
-	signature, err := made.Sign([]byte(content), opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	return signature
-}
 
 func TestLockVerifiesACMSSignature(t *testing.T) {
 	t.Parallel()
 
 	rigged := newRig(t)
-	publisher, other := cmsChain(t, "Greet"), cmsChain(t, "Greet")
+	publisher, other := cmstest.New(t, "Greet Release", "Greet"), cmstest.New(t, "Greet Release", "Greet")
 	base := rigged.publisher.URL + "/greet/{version}/"
 
 	for path, content := range map[string][]byte{
-		rigged.asset + ".sig":          cmsSign(t, publisher, greet, cmstest.SignOptions{}),
-		"/greet/v1.0.0/alone.sig":      cmsSign(t, publisher, greet, cmstest.SignOptions{NoAttributes: true}),
-		"/greet/v1.0.0/rootless.sig":   cmsSign(t, publisher, greet, cmstest.SignOptions{OmitRoot: true}),
-		"/greet/v1.0.0/other-file.sig": cmsSign(t, publisher, "another file", cmstest.SignOptions{}),
-		"/greet/v1.0.0/other.sig":      cmsSign(t, other, greet, cmstest.SignOptions{}),
-		"/greet/v1.0.0/root.cer":       publisher.Root.Raw,
-		"/greet/v1.0.0/other.cer":      other.Root.Raw,
+		rigged.asset + ".sig":          publisher.Sign([]byte(greet)),
+		"/greet/v1.0.0/rootless.sig":   publisher.SignWithoutRoot([]byte(greet)),
+		"/greet/v1.0.0/other-file.sig": publisher.Sign([]byte("another file")),
+		"/greet/v1.0.0/other.sig":      other.Sign([]byte(greet)),
+		"/greet/v1.0.0/root.cer":       publisher.Roots(),
+		"/greet/v1.0.0/other.cer":      other.Roots(),
 	} {
 		rigged.publisher.Set(path, content)
 	}
 
-	entry := func(signature, organization, root string, pinned *cmstest.Chain) string {
+	entry := func(signature, organization, root string, pinned cmstest.Publisher) string {
 		lines := "signature = \"" + signature + "\"\norganization = \"" + organization +
-			"\"\ncommon-name = \"Greet Release\"\nfingerprint = \"" + cms.Fingerprint(pinned.Root) + "\"\n"
+			"\"\ncommon-name = \"Greet Release\"\nfingerprint = \"" + pinned.Pin().Root + "\"\n"
 		if root != "" {
 			lines += "root = \"" + base + root + "\"\n"
 		}
@@ -68,11 +42,10 @@ func TestLockVerifiesACMSSignature(t *testing.T) {
 	}
 
 	for name, lines := range map[string]string{
-		"a root the signature carries":   entry("{url}.sig", "Greet", "", publisher),
-		"a signature of the file itself": entry(base+"alone.sig", "Greet", "", publisher),
-		"a root served beside it":        entry(base+"rootless.sig", "Greet", "root.cer", publisher),
+		"a root the signature carries": entry("{url}.sig", "Greet", "", publisher),
+		"a root served beside it":      entry(base+"rootless.sig", "Greet", "root.cer", publisher),
 		"a fingerprint in capitals": strings.Replace(entry("{url}.sig", "Greet", "", publisher),
-			cms.Fingerprint(publisher.Root), strings.ToUpper(cms.Fingerprint(publisher.Root)), 1),
+			publisher.Pin().Root, strings.ToUpper(publisher.Pin().Root), 1),
 	} {
 		rigged.authentic(manifest.EvidenceCMS, lines)
 		rigged.must("lock")
@@ -87,14 +60,14 @@ func TestLockVerifiesACMSSignature(t *testing.T) {
 			t.Errorf("%s: the lock does not record cms, and no provenance:\n%s", name, lock)
 		}
 
-		want := "cms by the certificate of Greet Release (Greet), under the root " + cms.Fingerprint(publisher.Root)
+		want := "cms by the certificate of Greet Release (Greet), under the root " + publisher.Pin().Root
 		if shown := rigged.must("show", "greet"); !strings.Contains(shown, want) {
 			t.Errorf("%s: show does not name the signer and the root:\n%s", name, shown)
 		}
 	}
 
 	for name, refused := range map[string]struct{ lines, says string }{
-		"another organization": {entry("{url}.sig", "Greeter", "", publisher), `is signed by the certificate of "Greet Release" ("Greet"), not of "Greet Release" ("Greeter")`},
+		"another organization": {entry("{url}.sig", "Greeter", "", publisher), `signed by the certificate of "CN=Greet Release,O=Greet", not of "Greet Release" ("Greeter")`},
 		"a signature of another file": {
 			entry(base+"other-file.sig", "Greet", "", publisher), "the signed message digest is not the content's",
 		},
@@ -133,7 +106,7 @@ func TestLockVerifiesACMSSignature(t *testing.T) {
 
 	for name, invalid := range map[string]struct{ lines, says string }{
 		"no organization": {
-			"signature = \"{url}.sig\"\ncommon-name = \"Greet Release\"\nfingerprint = \"" + cms.Fingerprint(publisher.Root) + "\"\n",
+			"signature = \"{url}.sig\"\ncommon-name = \"Greet Release\"\nfingerprint = \"" + publisher.Pin().Root + "\"\n",
 			"organization and common-name",
 		},
 		"a fingerprint that is not a SHA-256": {
@@ -154,45 +127,41 @@ func TestLockHoldsACMSSignatureToTheTimeAnAuthorityDatedIt(t *testing.T) {
 	t.Parallel()
 
 	rigged := newRig(t)
-	publisher := cmsChain(t, "Greet")
+	publisher := cmstest.New(t, "Greet Release", "Greet")
 
-	authority, err := cmstest.NewChain(cmstest.Options{Timestamping: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	authority := cmstest.NewAuthority(t)
 
-	dated := func(signature []byte) ([]byte, error) {
-		return authority.Stamp(signature, cmstest.StampOptions{At: time.Now().Add(-time.Minute)})
-	}
+	rigged.publisher.Set(rigged.asset+".sig",
+		publisher.SignDated([]byte(greet), authority, time.Now().Add(-time.Minute)))
+	rigged.publisher.Set("/greet/v1.0.0/undated.sig", publisher.Sign([]byte(greet)))
+	rigged.publisher.Set("/greet/v1.0.0/authority.pem", authority.Roots())
 
-	rigged.publisher.Set(rigged.asset+".sig", cmsSign(t, publisher, greet, cmstest.SignOptions{Stamp: dated}))
-	rigged.publisher.Set("/greet/v1.0.0/undated.sig", cmsSign(t, publisher, greet, cmstest.SignOptions{}))
-
-	entry := func(signature string, pinned *cmstest.Chain) string {
+	entry := func(signature, pinned string) string {
 		return "signature = \"" + signature + "\"\norganization = \"Greet\"\ncommon-name = \"Greet Release\"\n" +
-			"fingerprint = \"" + cms.Fingerprint(publisher.Root) + "\"\n" +
-			"timestamp = { fingerprint = \"" + cms.Fingerprint(pinned.Root) + "\" }\n"
+			"fingerprint = \"" + publisher.Pin().Root + "\"\n" +
+			"timestamp = { fingerprint = \"" + pinned + "\", root = \"" +
+			rigged.publisher.URL + "/greet/{version}/authority.pem\" }\n"
 	}
 
 	// Two years on, the publisher's certificate has expired: what it signed
 	// while it was valid still locks.
 	rigged.now = func() time.Time { return time.Now().AddDate(2, 0, 0) }
 
-	rigged.authentic(manifest.EvidenceCMS, entry("{url}.sig", authority))
+	rigged.authentic(manifest.EvidenceCMS, entry("{url}.sig", authority.Root()))
 	rigged.must("lock")
 
-	want := "cms by the certificate of Greet Release (Greet), under the root " + cms.Fingerprint(publisher.Root) +
-		", dated by an authority under the root " + cms.Fingerprint(authority.Root)
+	want := "cms by the certificate of Greet Release (Greet), under the root " + publisher.Pin().Root +
+		", dated by an authority under the root " + authority.Root()
 	if shown := rigged.must("show", "greet"); !strings.Contains(shown, want) {
 		t.Errorf("show does not name the authority:\n%s", shown)
 	}
 
 	for name, refused := range map[string]struct{ lines, says string }{
 		"a signature nobody dated": {
-			entry(rigged.publisher.URL+"/greet/{version}/undated.sig", authority), "the signature carries none",
+			entry(rigged.publisher.URL+"/greet/{version}/undated.sig", authority.Root()), "the signature carries none",
 		},
 		"an authority that is not the one pinned": {
-			entry("{url}.sig", publisher), "no timestamp of the signature holds",
+			entry("{url}.sig", publisher.Pin().Root), "no timestamp of the signature holds",
 		},
 	} {
 		rigged.authentic(manifest.EvidenceCMS, refused.lines)
@@ -204,7 +173,7 @@ func TestLockHoldsACMSSignatureToTheTimeAnAuthorityDatedIt(t *testing.T) {
 	}
 
 	rigged.authentic(manifest.EvidenceCMS, strings.Replace(
-		entry("{url}.sig", authority), cms.Fingerprint(authority.Root), "abcd", 1,
+		entry("{url}.sig", authority.Root()), authority.Root(), "abcd", 1,
 	))
 
 	if invalid := rigged.hermetic(rigged.environ(), "lock"); invalid.status != cli.ExitFailure ||

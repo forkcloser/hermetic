@@ -20,8 +20,9 @@ golangci:
             allow:
               # The fleet's TOML: strict decoding of the manifest and the lock.
               - github.com/forkcloser/go-toml
-              # The fleet's digest type.
-              - github.com/mycophonic/primordium
+              # The fleet's digest type, and its verifiers of what a publisher
+              # signed: minisign, OpenPGP and CMS.
+              - github.com/forkcloser/go-integrity
               # The fleet's file primitives: where an application keeps its files,
               # file locks, a write that replaces a file whole; and os itself with
               # files that can be renamed while open on Windows.
@@ -35,9 +36,6 @@ golangci:
               # its trust root is refreshed with: internal/verify alone.
               - github.com/sigstore/sigstore-go
               - github.com/theupdateframework/go-tuf/v2
-              # BLAKE2b, the digest a minisign signature signs, which the
-              # standard library does not have: internal/minisign alone.
-              - golang.org/x/crypto/blake2b
               # GitHub serves an attestation compressed with snappy, which the
               # standard library does not read: internal/github alone.
               - github.com/klauspost/compress/snappy

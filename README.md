@@ -355,9 +355,6 @@ internal/run         hand the process over to a command
 internal/fetch       the one door to the network
 internal/lockfile    the lock: read, write, stale or not
 internal/manifest    the manifest: read, strictly
-internal/minisign    a minisign signature against a key
-internal/openpgp     an OpenPGP signature, detached or clearsigned, against keys
-internal/cms         a detached CMS signature against a pinned root
 internal/store       blobs and trees by digest
 internal/host        the host configuration
 internal/root        hermetic's variables, and every path under the root
