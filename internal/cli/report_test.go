@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -252,13 +253,15 @@ func TestHermeticIsANameInTheSealedEnvironment(t *testing.T) {
 	// From another directory, and with nothing of the caller's but what the seal
 	// carries: the hermetic it reaches is the one that sealed it, for the same
 	// root and project.
-	inside := rigged.child(rigged.environ(), "exec", "--", "sh", "-c", "cd / && hermetic which greet")
+	inside := rigged.child(rigged.environ(), slices.Concat([]string{"exec", "--"},
+		inShell("cd / && hermetic which greet", `cd \ && hermetic which greet`))...)
 	if inside != outside {
 		t.Errorf("hermetic which greet under exec: %+v; want %+v", inside, outside)
 	}
 
-	offline := rigged.child(rigged.environ(), "exec", "--offline", "--", "sh", "-c", "echo $"+root.OfflineVariable)
-	if offline.status != 0 || offline.stdout != "1\n" {
+	offline := rigged.child(rigged.environ(), slices.Concat([]string{"exec", "--offline", "--"},
+		inShell("echo $"+root.OfflineVariable, "echo %"+root.OfflineVariable+"%"))...)
+	if offline.status != 0 || strings.TrimSpace(offline.stdout) != "1" {
 		t.Errorf("exec --offline does not carry offline into the seal: %+v", offline)
 	}
 }

@@ -6,10 +6,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/forkcloser/hermetic/internal/cli"
+	"github.com/forkcloser/hermetic/internal/tooltest"
 )
 
 // installed is a directory holding hermetic and the launcher that ships beside
@@ -20,7 +22,7 @@ func installed(t *testing.T) string {
 
 	dir := t.TempDir()
 
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(dir, "hermetic-launch"),
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(dir, "hermetic-launch"+tooltest.Exe()),
 		"github.com/forkcloser/hermetic/cmd/hermetic-launch")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build the launcher: %v\n%s", err, output)
@@ -31,11 +33,21 @@ func installed(t *testing.T) string {
 		t.Fatal(err)
 	}
 
-	if err := os.WriteFile(filepath.Join(dir, "hermetic"), self, 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "hermetic"+tooltest.Exe()), self, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	return filepath.Join(dir, "hermetic")
+	return filepath.Join(dir, "hermetic"+tooltest.Exe())
+}
+
+// basePath is what follows a caller's own directories on its PATH: where Unix
+// keeps a shell, and nothing on Windows, whose tools here need none.
+func basePath() string {
+	if runtime.GOOS == "windows" {
+		return ""
+	}
+
+	return string(os.PathListSeparator) + "/usr/bin:/bin"
 }
 
 // run runs a file as its own process in a directory, as a shell does a typed
@@ -71,13 +83,13 @@ func TestATypedNameRunsSealedOnceTheProjectIsAllowed(t *testing.T) {
 
 	hermetic := installed(t)
 	links := filepath.Join(rigged.home, "bin")
-	typed := filepath.Join(links, "greet")
+	typed := filepath.Join(links, "greet"+tooltest.Exe())
 
 	// What the name means when hermetic stands aside.
 	elsewhere := t.TempDir()
 	if err := os.WriteFile(
-		filepath.Join(elsewhere, "greet"),
-		[]byte("#!/bin/sh\necho elsewhere\n"),
+		filepath.Join(elsewhere, "greet"+tooltest.Exe()),
+		tooltest.Program(t, "#!/bin/sh\necho elsewhere\n"),
 		0o755,
 	); err != nil {
 		t.Fatal(err)
@@ -88,7 +100,7 @@ func TestATypedNameRunsSealedOnceTheProjectIsAllowed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	path := "PATH=" + links + string(os.PathListSeparator) + elsewhere + string(os.PathListSeparator) + "/usr/bin:/bin"
+	path := "PATH=" + links + string(os.PathListSeparator) + elsewhere + basePath()
 	caller := rigged.environ("TOKEN=secret", "SECRET=not asked for", path)
 	asked := append([]string{asHermetic + "=1"}, caller...)
 
