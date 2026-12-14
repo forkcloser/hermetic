@@ -84,7 +84,7 @@ func TestArtifactsAreFetchedAndTheProjectIsToldWhere(t *testing.T) {
 	// The project's variables say where each is, a tool's directory included.
 	explained := rigged.must("exec", "--explain")
 	for _, line := range []string{
-		"CORPUS=" + filepath.Join(corpus, "corpus") + "\t", "WORDS=" + words + "\t",
+		"CORPUS=" + corpus + "/corpus\t", "WORDS=" + words + "\t",
 		"GREET=" + strings.TrimSpace(rigged.must("path", "greet")) + "\t",
 	} {
 		if !strings.Contains(explained, line) {
