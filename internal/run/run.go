@@ -23,6 +23,8 @@ var ErrNotFound = errors.New("command not found")
 const (
 	windows        = "windows"
 	executableBits = 0o111
+	// defaultExtensions is what Windows takes PATHEXT to be when it is not set.
+	defaultExtensions = ".com;.exe;.bat;.cmd"
 )
 
 // Look returns the file a command name stands for in an environment, in the form
@@ -38,7 +40,7 @@ func Look(name string, environ []string) (string, error) {
 	}
 
 	for _, dir := range filepath.SplitList(lookup(environ, "PATH")) {
-		for _, candidate := range candidates(name) {
+		for _, candidate := range candidates(name, environ) {
 			if file := filepath.Join(dir, candidate); dir != "" && runnable(file) {
 				return file, nil
 			}
@@ -68,7 +70,7 @@ func After(name, dir string, environ []string) (string, error) {
 			continue
 		}
 
-		for _, candidate := range candidates(name) {
+		for _, candidate := range candidates(name, environ) {
 			if file := filepath.Join(entry, candidate); runnable(file) {
 				return file, nil
 			}
@@ -94,13 +96,28 @@ func same(one, other string) bool {
 	return err == nil && os.SameFile(first, second)
 }
 
-// candidates is the file names a command name may have on this system.
-func candidates(name string) []string {
-	if runtime.GOOS == windows && filepath.Ext(name) == "" {
-		return []string{name, name + ".exe"}
+// candidates is the file names a command name may have on this system. On
+// Windows a file with no extension is not one the system starts: a name
+// without one stands for the files PATHEXT makes of it, in its order.
+func candidates(name string, environ []string) []string {
+	if runtime.GOOS != windows || filepath.Ext(name) != "" {
+		return []string{name}
 	}
 
-	return []string{name}
+	extensions := lookup(environ, "PATHEXT")
+	if extensions == "" {
+		extensions = defaultExtensions
+	}
+
+	var names []string
+
+	for extension := range strings.SplitSeq(extensions, string(filepath.ListSeparator)) {
+		if strings.HasPrefix(extension, ".") && len(extension) > 1 {
+			names = append(names, name+extension)
+		}
+	}
+
+	return names
 }
 
 func runnable(file string) bool {
@@ -109,7 +126,11 @@ func runnable(file string) bool {
 		return false
 	}
 
-	return info.Mode().IsRegular() && (runtime.GOOS == windows || info.Mode().Perm()&executableBits != 0)
+	if runtime.GOOS == windows {
+		return info.Mode().IsRegular() && filepath.Ext(file) != ""
+	}
+
+	return info.Mode().IsRegular() && info.Mode().Perm()&executableBits != 0
 }
 
 // lookup is the value of a variable in an environment, the last when it is set
