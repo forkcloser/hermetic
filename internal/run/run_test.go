@@ -11,6 +11,27 @@ import (
 	"github.com/forkcloser/hermetic/internal/run"
 )
 
+// asCommand, set in a child's environment, makes the test binary run its
+// arguments as a command, as hermetic and its launcher do.
+const asCommand = "TEST_AS_COMMAND"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(asCommand) != "1" {
+		m.Run()
+
+		return
+	}
+
+	err := run.Command(os.Args[1:], os.Environ())
+	if code, exited := run.Exited(err); exited {
+		os.Exit(code)
+	}
+
+	if err != nil {
+		os.Exit(125)
+	}
+}
+
 // tool is the name of the file a command named tool is on this system.
 func tool(name string) string {
 	if runtime.GOOS == "windows" {

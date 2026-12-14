@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"regexp"
 	"strconv"
 	"strings"
@@ -33,6 +34,12 @@ func main() {
 		case command == "" || strings.HasPrefix(command, "#"):
 		case command == "echo":
 			fmt.Fprintln(os.Stdout, said)
+		case command == "await":
+			// Not a shell's: it waits for the console's interrupt.
+			interrupted := make(chan os.Signal, 1)
+			signal.Notify(interrupted, os.Interrupt)
+			fmt.Fprintln(os.Stdout, said)
+			<-interrupted
 		case command == "exit":
 			status, err := strconv.Atoi(said)
 			if err != nil {
@@ -42,7 +49,7 @@ func main() {
 
 			os.Exit(status)
 		default:
-			fmt.Fprintln(os.Stderr, "tooltest: a script says only echo and exit, not", command)
+			fmt.Fprintln(os.Stderr, "tooltest: a script says only echo, await and exit, not", command)
 			os.Exit(unreadable)
 		}
 	}

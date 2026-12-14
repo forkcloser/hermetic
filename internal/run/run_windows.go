@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
+	"syscall"
 )
 
 // ExitError is the error for a command that ran and exited with a status other
@@ -38,6 +40,16 @@ func Command(argv, environ []string) error {
 func File(file string, argv, environ []string) error {
 	// #nosec G204 -- running the command it was given is what this function is for.
 	child := &exec.Cmd{Path: file, Args: argv, Env: environ, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
+
+	// The console sends its events (Ctrl+C, Ctrl+Break, its closing) to every
+	// process attached to it, the command included. Left alone, this process
+	// would end at the first, before a command that handles it: it outlives
+	// them, so that what they mean is the command's to say, and its status the
+	// one returned.
+	events := make(chan os.Signal, 1)
+	signal.Notify(events, os.Interrupt, syscall.SIGTERM)
+
+	defer signal.Stop(events)
 
 	err := child.Run()
 
