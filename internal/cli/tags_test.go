@@ -9,6 +9,7 @@ import (
 	"github.com/forkcloser/hermetic/internal/cli"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
+	"github.com/forkcloser/hermetic/internal/tooltest"
 )
 
 func TestVersionsAreListedFromARepositorysTags(t *testing.T) {
@@ -24,7 +25,8 @@ func TestVersionsAreListedFromARepositorysTags(t *testing.T) {
 
 	rigged.publisher.Set("/repos/acme/greet/tags",
 		[]byte(`[{"name":"nightly"},{"name":"v2.0.0-rc.1"},{"name":"v1.1.0"},{"name":"v1.0.0"},{"name":"docs-v9"}]`))
-	rigged.publisher.Set("/greet/v1.1.0/greet-"+host.OS()+"-"+host.Arch(), []byte("#!/bin/sh\necho greet 1.1.0\n"))
+	rigged.publisher.Set("/greet/v1.1.0/greet-"+host.OS()+"-"+host.Arch()+tooltest.Exe(),
+		tooltest.Program(t, "#!/bin/sh\necho greet 1.1.0\n"))
 
 	// under writes the manifest with the cooldown of every origin.
 	under := func(cooldown string) {

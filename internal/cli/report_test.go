@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -137,9 +138,9 @@ func TestShow(t *testing.T) {
 
 	// The file is the one the publisher served, so its digest is that content's.
 	only := report.Platforms[0]
-	if only.Platform != host.String() || !only.Host || !only.Installed || only.Size != int64(len(greet)) ||
-		only.Digest != digest.Of([]byte(greet)).String() || len(only.Provides) != 1 ||
-		only.Provides[0].Digest != digest.Of([]byte(greet)).String() {
+	if only.Platform != host.String() || !only.Host || !only.Installed || only.Size != int64(len(greeting(t))) ||
+		only.Digest != digest.Of(greeting(t)).String() || len(only.Provides) != 1 ||
+		only.Provides[0].Digest != digest.Of(greeting(t)).String() {
 		t.Errorf("show --json, the host's platform: %+v", only)
 	}
 
@@ -172,7 +173,7 @@ func TestWhichAndPath(t *testing.T) {
 	file := strings.TrimSpace(rigged.must("which", "greet"))
 
 	content, err := os.ReadFile(file)
-	if err != nil || string(content) != greet {
+	if err != nil || !bytes.Equal(content, greeting(t)) {
 		t.Errorf("which greet names %q, which holds %q, %v", file, content, err)
 	}
 

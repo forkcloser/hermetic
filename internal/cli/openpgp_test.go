@@ -21,11 +21,11 @@ func TestLockVerifiesAnOpenPGPSignature(t *testing.T) {
 
 	file := filepath.Base(rigged.asset)
 	base := rigged.publisher.URL + "/greet/{version}/"
-	checksums := "0000  another-file\n" + digest.Of([]byte(greet)).Hex() + "  " + file + "\n"
+	checksums := "0000  another-file\n" + digest.Of(greeting(t)).Hex() + "  " + file + "\n"
 	wrong := strings.Repeat("0", 64) + "  " + file + "\n"
 
 	for path, content := range map[string][]byte{
-		rigged.asset + ".asc":                 publisher.Sign([]byte(greet)),
+		rigged.asset + ".asc":                 publisher.Sign(greeting(t)),
 		"/greet/v1.0.0/checksums.txt":         []byte(checksums),
 		"/greet/v1.0.0/checksums.txt.asc":     publisher.Sign([]byte(checksums)),
 		"/greet/v1.0.0/checksums.asc":         publisher.Clearsign(checksums),

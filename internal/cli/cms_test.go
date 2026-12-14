@@ -21,10 +21,10 @@ func TestLockVerifiesACMSSignature(t *testing.T) {
 	base := rigged.publisher.URL + "/greet/{version}/"
 
 	for path, content := range map[string][]byte{
-		rigged.asset + ".sig":          publisher.Sign([]byte(greet)),
-		"/greet/v1.0.0/rootless.sig":   publisher.SignWithoutRoot([]byte(greet)),
+		rigged.asset + ".sig":          publisher.Sign(greeting(t)),
+		"/greet/v1.0.0/rootless.sig":   publisher.SignWithoutRoot(greeting(t)),
 		"/greet/v1.0.0/other-file.sig": publisher.Sign([]byte("another file")),
-		"/greet/v1.0.0/other.sig":      other.Sign([]byte(greet)),
+		"/greet/v1.0.0/other.sig":      other.Sign(greeting(t)),
 		"/greet/v1.0.0/root.cer":       publisher.Roots(),
 		"/greet/v1.0.0/other.cer":      other.Roots(),
 	} {
@@ -132,8 +132,8 @@ func TestLockHoldsACMSSignatureToTheTimeAnAuthorityDatedIt(t *testing.T) {
 	authority := cmstest.NewAuthority(t)
 
 	rigged.publisher.Set(rigged.asset+".sig",
-		publisher.SignDated([]byte(greet), authority, time.Now().Add(-time.Minute)))
-	rigged.publisher.Set("/greet/v1.0.0/undated.sig", publisher.Sign([]byte(greet)))
+		publisher.SignDated(greeting(t), authority, time.Now().Add(-time.Minute)))
+	rigged.publisher.Set("/greet/v1.0.0/undated.sig", publisher.Sign(greeting(t)))
 	rigged.publisher.Set("/greet/v1.0.0/authority.pem", authority.Roots())
 
 	entry := func(signature, pinned string) string {
