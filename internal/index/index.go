@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
 
 	xos "github.com/forkcloser/go-xos"
 
@@ -81,10 +82,20 @@ func (e Entry) Fresh(name string) bool {
 		return true
 	}
 
-	// The link's target is in the store, which a prune may have emptied.
-	_, err := xos.Stat(filepath.Join(e.Rules.Tools, name))
+	// The link's target is in the store, which a prune may have emptied. On
+	// Windows the link carries its file's extension.
+	names := []string{name}
+	if runtime.GOOS == "windows" {
+		names = append(names, name+".exe")
+	}
 
-	return err == nil
+	for _, link := range names {
+		if _, err := xos.Stat(filepath.Join(e.Rules.Tools, link)); err == nil {
+			return true
+		}
+	}
+
+	return false
 }
 
 // Encode is the entry as it is written.
