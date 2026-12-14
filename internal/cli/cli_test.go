@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -46,6 +47,16 @@ func greeting(t *testing.T) []byte {
 	t.Helper()
 
 	return tooltest.Program(t, greet)
+}
+
+// inShell is the command line of the system's shell running one line: sh's on
+// Unix, cmd's on Windows.
+func inShell(unix, windows string) []string {
+	if runtime.GOOS == "windows" {
+		return []string{"cmd", "/c", windows}
+	}
+
+	return []string{"sh", "-c", unix}
 }
 
 // rig is a project, a publisher of its one tool for this host, and a root.
@@ -256,16 +267,24 @@ func TestExplain(t *testing.T) {
 		t.Fatalf("exec --explain: %+v", explained)
 	}
 
-	for _, want := range []string{
+	wants := []string{
 		"MODE=plain\tproject (env)\n",
 		"WHERE=" + rigged.project + "\tproject (env)\n",
 		"TOKEN (value not shown)\tproject (pass-env)\n",
-		"HOME (value not shown)\tos\n",
 		"HERMETIC_HOME=" + rigged.home + "\thermetic\n",
 		"HERMETIC_PROJECT=" + rigged.project + "\thermetic\n",
 		"PATH=" + rigged.home + string(filepath.Separator),
-		"/bin:" + filepath.Join(rigged.project, "scripts") + ":/usr/bin:/bin:/usr/sbin:/sbin\thermetic\n",
-	} {
+	}
+
+	// What the system itself gives a command is the system's: these are Unix's.
+	if runtime.GOOS != "windows" {
+		wants = append(wants,
+			"HOME (value not shown)\tos\n",
+			"/bin:"+filepath.Join(rigged.project, "scripts")+":/usr/bin:/bin:/usr/sbin:/sbin\thermetic\n",
+		)
+	}
+
+	for _, want := range wants {
 		if !strings.Contains(explained.stdout, want) {
 			t.Errorf("exec --explain does not say %q:\n%s", want, explained.stdout)
 		}
@@ -312,8 +331,11 @@ func TestWithNoRootNamedTheRootIsWhereThePlatformSays(t *testing.T) {
 
 	// The command finds the root as its caller did: no one directory to hand it,
 	// the platform's own variable instead.
-	if strings.Contains(explained.stdout, root.HomeVariable+"=") ||
-		!strings.Contains(explained.stdout, "XDG_DATA_HOME (value not shown)\tos\n") ||
+	// The variable is Unix's: Windows names its directories with others.
+	carried := runtime.GOOS == "windows" ||
+		strings.Contains(explained.stdout, "XDG_DATA_HOME (value not shown)\tos\n")
+
+	if strings.Contains(explained.stdout, root.HomeVariable+"=") || !carried ||
 		!strings.Contains(explained.stdout, "PATH="+places.State+string(filepath.Separator)) {
 		t.Errorf("exec --explain:\n%s", explained.stdout)
 	}
@@ -353,7 +375,7 @@ func TestExec(t *testing.T) {
 
 	// The host has a shell in the base directories, and the sealed environment
 	// keeps them: what it does not have is the caller's PATH.
-	shell := rigged.child(environ, "exec", "--", "sh", "-c", "echo $PATH")
+	shell := rigged.child(environ, slices.Concat([]string{"exec", "--"}, inShell("echo $PATH", "echo %PATH%"))...)
 	if shell.status != 0 || strings.Contains(shell.stdout, "/opt/elsewhere") {
 		t.Errorf("exec -- sh: %+v", shell)
 	}
