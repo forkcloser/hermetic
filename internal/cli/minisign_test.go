@@ -37,10 +37,10 @@ cooldown = { default = "0" }
 platforms = ["` + host.String() + `"]
 
 [tools.greet]
-source = "` + r.publisher.URL + `/greet/{version}/greet-{os}-{arch}"
+source = "` + r.publisher.URL + `/greet/{version}/greet-{os}-{arch}{exe}"
 version = "v1.0.0"
 unpack = "none"
-provides = { greet = "greet-{os}-{arch}" }
+provides = { greet = "greet-{os}-{arch}{exe}" }
 
 [tools.greet.authenticity.` + kind + `]
 ` + lines
@@ -60,9 +60,9 @@ func TestLockVerifiesAMinisignSignature(t *testing.T) {
 	publisher, other := minisigntest.New(t), minisigntest.New(t)
 
 	file := filepath.Base(rigged.asset)
-	checksums := []byte(digest.Of([]byte(greet)).Hex() + "  " + file + "\n")
+	checksums := []byte(digest.Of(greeting(t)).Hex() + "  " + file + "\n")
 
-	rigged.publisher.Set(rigged.asset+".minisig", publisher.Sign([]byte(greet)))
+	rigged.publisher.Set(rigged.asset+".minisig", publisher.Sign(greeting(t)))
 	rigged.publisher.Set("/greet/v1.0.0/checksums.txt", checksums)
 	rigged.publisher.Set("/greet/v1.0.0/checksums.txt.minisig", publisher.Sign(checksums))
 	rigged.publisher.Set("/greet/v1.0.0/wrong.txt", []byte(strings.Repeat("0", 64)+"  "+file+"\n"))
