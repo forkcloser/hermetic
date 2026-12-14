@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +19,7 @@ import (
 	"github.com/forkcloser/hermetic/internal/releasetest"
 	"github.com/forkcloser/hermetic/internal/root"
 	"github.com/forkcloser/hermetic/internal/store/storetest"
+	"github.com/forkcloser/hermetic/internal/tooltest"
 	"github.com/forkcloser/hermetic/internal/verify/verifytest"
 )
 
@@ -40,6 +40,14 @@ echo "MODE=$MODE WHERE=$WHERE GOFLAGS=${GOFLAGS:-unset} TOKEN=${TOKEN:-unset} SE
 exit "${STATUS:-0}"
 `
 
+// greeting is the file of the tool the rig publishes: greet, as this system
+// runs it.
+func greeting(t *testing.T) []byte {
+	t.Helper()
+
+	return tooltest.Program(t, greet)
+}
+
 // rig is a project, a publisher of its one tool for this host, and a root.
 type rig struct {
 	t         *testing.T
@@ -55,17 +63,13 @@ type rig struct {
 func newRig(t *testing.T) rig {
 	t.Helper()
 
-	if runtime.GOOS == "windows" {
-		t.Skip("the tool under test is a shell script")
-	}
-
 	host, err := platform.Host()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	asset := "/greet/v1.0.0/greet-" + host.OS() + "-" + host.Arch()
-	publisher := releasetest.Serve(t, map[string][]byte{asset: []byte(greet)})
+	asset := "/greet/v1.0.0/greet-" + host.OS() + "-" + host.Arch() + tooltest.Exe()
+	publisher := releasetest.Serve(t, map[string][]byte{asset: greeting(t)})
 
 	projectDir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -98,10 +102,10 @@ env = { MODE = "plain", WHERE = "{project}" }
 pass-env = ["TOKEN", "STATUS", "` + asHermetic + `"]
 
 [tools.greet]
-source = "` + r.publisher.URL + `/greet/{version}/greet-{os}-{arch}"
+source = "` + r.publisher.URL + `/greet/{version}/greet-{os}-{arch}{exe}"
 ` + version + `
 unpack = "none"
-provides = { greet = "greet-{os}-{arch}" }
+provides = { greet = "greet-{os}-{arch}{exe}" }
 opt-out.authenticity = "a test's tool, signed by nobody"
 `
 
@@ -542,7 +546,7 @@ func TestAToolIsNotThereOnAPlatformItExcludes(t *testing.T) {
 
 	elsewhere := other(t, host)
 	file := "/absent/v1.0.0/absent-" + elsewhere.OS() + "-" + elsewhere.Arch()
-	rigged.publisher.Set(file, []byte(greet))
+	rigged.publisher.Set(file, greeting(t))
 
 	path := filepath.Join(rigged.project, manifest.Directory, manifest.File)
 

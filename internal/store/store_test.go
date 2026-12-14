@@ -1043,6 +1043,10 @@ func TestARestoredTreeIsCheckedBeforeUse(t *testing.T) {
 		t.Run(title, func(t *testing.T) {
 			t.Parallel()
 
+			if runtime.GOOS == "windows" && title == "a file no longer executable" {
+				t.Skip("Windows keeps no executable bit to take away")
+			}
+
 			held := open(t)
 
 			name, err := held.Unpack(held.put(t, targz(t, tool()...)), store.FormatTarGz, "")

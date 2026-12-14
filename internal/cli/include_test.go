@@ -9,6 +9,7 @@ import (
 	"github.com/forkcloser/hermetic/internal/cli"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
+	"github.com/forkcloser/hermetic/internal/tooltest"
 )
 
 const baseline = "shared/tools.toml"
@@ -25,15 +26,15 @@ type includingRig struct {
 func (r includingRig) tool(name, version string, more ...string) string {
 	r.t.Helper()
 
-	r.publisher.Set("/"+name+"/"+version+"/"+name+"-"+r.host.OS()+"-"+r.host.Arch(),
-		[]byte("#!/bin/sh\necho "+name+" "+version+"\n"))
+	r.publisher.Set("/"+name+"/"+version+"/"+name+"-"+r.host.OS()+"-"+r.host.Arch()+tooltest.Exe(),
+		tooltest.Program(r.t, "#!/bin/sh\necho "+name+" "+version+"\n"))
 
 	return `
 [tools.` + name + `]
-source = "` + r.publisher.URL + `/` + name + `/{version}/` + name + `-{os}-{arch}"
+source = "` + r.publisher.URL + `/` + name + `/{version}/` + name + `-{os}-{arch}{exe}"
 version = "` + version + `"
 unpack = "none"
-provides = { ` + name + ` = "` + name + `-{os}-{arch}" }
+provides = { ` + name + ` = "` + name + `-{os}-{arch}{exe}" }
 opt-out.authenticity = "a test's tool, signed by nobody"
 ` + strings.Join(more, "\n") + "\n"
 }
