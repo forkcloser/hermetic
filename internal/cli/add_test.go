@@ -13,6 +13,7 @@ import (
 	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/releasetest"
 	"github.com/forkcloser/hermetic/internal/store/storetest"
+	"github.com/forkcloser/hermetic/internal/tooltest"
 )
 
 // other is a platform that is not the host's.
@@ -32,15 +33,42 @@ func other(t *testing.T, host platform.Platform) platform.Platform {
 	return target
 }
 
+// exe is what the name of a program's file ends with on target.
+func exe(target platform.Platform) string {
+	if target.OS() == "windows" {
+		return ".exe"
+	}
+
+	return ""
+}
+
+// program is a file target runs, that does what script does: one the host
+// runs, when target is the host.
+func program(t *testing.T, target platform.Platform, script string) string {
+	t.Helper()
+
+	if target.OS() == "windows" {
+		return string(tooltest.Program(t, script))
+	}
+
+	return script
+}
+
+// placed is how a manifest writes exe, when the host makes one of its
+// platforms Windows.
+func placed() string {
+	if runtime.GOOS == "windows" {
+		return "{exe}"
+	}
+
+	return ""
+}
+
 // unaddedRig is a project with no tool, and a GitHub the rig plays where
 // acme/greet released 1.0.0 and 1.1.0 long ago and 1.2.0 yesterday, each as an
 // archive for the host and for another platform, with no evidence.
 func unaddedRig(t *testing.T) (rig, string) {
 	t.Helper()
-
-	if runtime.GOOS == "windows" {
-		t.Skip("the tool under test is a shell script")
-	}
 
 	host, err := platform.Host()
 	if err != nil {
@@ -48,7 +76,13 @@ func unaddedRig(t *testing.T) (rig, string) {
 	}
 
 	elsewhere := other(t, host)
-	spelt := map[string]string{"darwin": "macOS", "linux": "linux", "amd64": "x86_64", "arm64": "arm64"}
+	spelt := map[string]string{
+		"darwin":  "macOS",
+		"linux":   "linux",
+		"windows": "windows",
+		"amd64":   "x86_64",
+		"arm64":   "arm64",
+	}
 	file := func(version string, target platform.Platform) string {
 		return "greet_" + version + "_" + spelt[target.OS()] + "_" + spelt[target.Arch()] + ".tar.gz"
 	}
@@ -69,12 +103,13 @@ func unaddedRig(t *testing.T) (rig, string) {
 				releasetest.TarGz(
 					t,
 					releasetest.File{
-						Name: "greet-" + version + "/bin/greet", Body: "#!/bin/sh\necho greet " + version + "\n",
+						Name:       "greet-" + version + "/bin/greet" + exe(target),
+						Body:       program(t, target, "#!/bin/sh\necho greet "+version+"\n"),
 						Executable: true,
 					},
 					releasetest.File{
-						Name:       "greet-" + version + "/libexec/helper",
-						Body:       "#!/bin/sh\n",
+						Name:       "greet-" + version + "/libexec/helper" + exe(target),
+						Body:       program(t, target, "#!/bin/sh\n"),
 						Executable: true,
 					},
 					releasetest.File{Name: "greet-" + version + "/README", Body: "read me"},
@@ -197,7 +232,7 @@ func TestAddDescribesAndLocks(t *testing.T) {
 	for _, line := range []string{
 		"[tools.greet]", `version = "1.1.0"`, `tag = "v{version}"`, `unpack = "tar.gz"`,
 		`/acme/greet/releases/download/{tag}/greet_{version}_{os}_{arch}.tar.gz"`,
-		`provides = { greet = "greet-{version}/bin/greet" }`,
+		`provides = { greet = "greet-{version}/bin/greet` + placed() + `" }`,
 		`opt-out.authenticity = "a test's tool, signed by nobody"`,
 	} {
 		if !strings.Contains(now, line) {
@@ -283,10 +318,11 @@ func TestAddNamesAProgramThatIsTheFileAfterItsTool(t *testing.T) {
 	files := make([]string, 0, 2)
 
 	for _, target := range []platform.Platform{host, other(t, host)} {
-		file := "tell-" + target.OS() + "-" + target.Arch()
+		file := "tell-" + target.OS() + "-" + target.Arch() + exe(target)
 		files = append(files, file)
 
-		rigged.publisher.Set("/"+repository+"/releases/download/v2.0.0/"+file, []byte("#!/bin/sh\necho told\n"))
+		rigged.publisher.Set("/"+repository+"/releases/download/v2.0.0/"+file,
+			[]byte(program(t, target, "#!/bin/sh\necho told\n")))
 	}
 
 	rigged.publisher.Publish(t, repository, releasetest.Release{Tag: "v2.0.0", Published: march(1), Files: files})
@@ -297,7 +333,7 @@ func TestAddNamesAProgramThatIsTheFileAfterItsTool(t *testing.T) {
 	}
 
 	now := rigged.manifestText()
-	if !strings.Contains(now, `provides = { tell = "tell-{os}-{arch}" }`) ||
+	if !strings.Contains(now, `provides = { tell = "tell-{os}-{arch}`+placed()+`" }`) ||
 		strings.Contains(now, "[tools.tell.platform") {
 		t.Errorf("the manifest does not name the program after its tool, once for every platform:\n%s", now)
 	}
@@ -321,10 +357,13 @@ func TestAddTakesAToolThatIsNotForEveryPlatform(t *testing.T) {
 
 	const repository = "acme/here"
 
-	file, elsewhere := "here-"+host.OS()+"-"+host.Arch(), other(t, host).String()
+	file, elsewhere := "here-"+host.OS()+"-"+host.Arch()+exe(host), other(t, host).String()
 
 	rigged.publisher.Describe(t, repository, 4444, 77)
-	rigged.publisher.Set("/"+repository+"/releases/download/v3.0.0/"+file, []byte("#!/bin/sh\necho here\n"))
+	rigged.publisher.Set(
+		"/"+repository+"/releases/download/v3.0.0/"+file,
+		[]byte(program(t, host, "#!/bin/sh\necho here\n")),
+	)
 	rigged.publisher.Publish(t, repository,
 		releasetest.Release{Tag: "v3.0.0", Published: march(1), Files: []string{file}})
 
