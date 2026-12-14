@@ -59,6 +59,13 @@ func inShell(unix, windows string) []string {
 	return []string{"sh", "-c", unix}
 }
 
+// said is what a child wrote to its standard error, less what Go's coverage
+// says when a binary built for it exits: where a process cannot be replaced,
+// the hermetic of these tests, which is the test binary, exits after its tool.
+func said(stderr string) string {
+	return strings.ReplaceAll(stderr, "warning: GOCOVERDIR not set, no coverage data emitted\n", "")
+}
+
 // rig is a project, a publisher of its one tool for this host, and a root.
 type rig struct {
 	t         *testing.T
@@ -188,14 +195,14 @@ func (r rig) child(environ []string, args ...string) outcome {
 	err := command.Run()
 
 	if exit, exited := errors.AsType[*exec.ExitError](err); exited {
-		return outcome{exit.ExitCode(), stdout.String(), stderr.String()}
+		return outcome{exit.ExitCode(), stdout.String(), said(stderr.String())}
 	}
 
 	if err != nil {
 		r.t.Fatal(err)
 	}
 
-	return outcome{0, stdout.String(), stderr.String()}
+	return outcome{0, stdout.String(), said(stderr.String())}
 }
 
 func TestLockThenInstall(t *testing.T) {
