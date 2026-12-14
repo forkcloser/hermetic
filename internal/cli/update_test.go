@@ -3,7 +3,6 @@ package cli_test
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/releasetest"
 	"github.com/forkcloser/hermetic/internal/store/storetest"
+	"github.com/forkcloser/hermetic/internal/tooltest"
 )
 
 const greetRepository = "acme/greet"
@@ -27,10 +27,6 @@ func march(day int) time.Time {
 // use. The project is at 1.0.0, locked.
 func releasedRig(t *testing.T) rig {
 	t.Helper()
-
-	if runtime.GOOS == "windows" {
-		t.Skip("the tool under test is a shell script")
-	}
 
 	host, err := platform.Host()
 	if err != nil {
@@ -46,8 +42,10 @@ func releasedRig(t *testing.T) rig {
 	)
 
 	for _, version := range []string{"1.0.0", "1.1.0", "1.2.0"} {
-		publisher.Set("/"+greetRepository+"/releases/download/v"+version+"/greet-"+host.OS()+"-"+host.Arch(),
-			[]byte("#!/bin/sh\necho greet "+version+"\n"))
+		publisher.Set(
+			"/"+greetRepository+"/releases/download/v"+version+"/greet-"+host.OS()+"-"+host.Arch()+tooltest.Exe(),
+			tooltest.Program(t, "#!/bin/sh\necho greet "+version+"\n"),
+		)
 	}
 
 	projectDir, err := filepath.EvalSymlinks(t.TempDir())
@@ -67,11 +65,11 @@ func releasedRig(t *testing.T) rig {
 platforms = ["` + host.String() + `"]
 
 [tools.greet]
-source = "` + publisher.URL + `/` + greetRepository + `/releases/download/{tag}/greet-{os}-{arch}"
+source = "` + publisher.URL + `/` + greetRepository + `/releases/download/{tag}/greet-{os}-{arch}{exe}"
 version = "1.0.0"   # the audited one
 tag = "v{version}"
 unpack = "none"
-provides = { greet = "greet-{os}-{arch}" }
+provides = { greet = "greet-{os}-{arch}{exe}" }
 opt-out.authenticity = "a test's tool, signed by nobody"
 `)
 	rigged.must("lock")
