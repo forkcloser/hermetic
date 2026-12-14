@@ -500,7 +500,7 @@ an approved name excepted (R7).
 | Files | `forkcloser/go-filesystem` (atomic write, `flock`, `dirs`) on `forkcloser/go-xos`; the standard library's `os.Root` inside a tree | nothing |
 | Archives | the standard library for tar, gzip, bzip2 and zip; `forkcloser/compress` for xz and zstd | nothing: the store writes every entry itself, through a handle on the tree |
 | Digests | `forkcloser/go-integrity` `digest`, held to SHA-256 by `internal/digest` | nothing; the tree digest is the store's |
-| HTTP | the standard library | nothing |
+| HTTP | `forkcloser/go-xhttp`: its transports and TLS levels (D23), over the standard library's client | nothing |
 | minisign, OpenPGP, CMS | `forkcloser/go-integrity` | nothing |
 | sigstore | `sigstore-go` | nothing |
 | Errors, exit codes | the standard library's `errors`: a sentinel per class, mapped to its exit code in `internal/cli` | nothing |
