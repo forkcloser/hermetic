@@ -45,6 +45,11 @@ func launch(argv, environ []string) int {
 		name = strings.TrimSuffix(strings.ToLower(name), ".exe")
 	}
 
+	// In a project's tools directory, the name is that directory's to say.
+	if tools, record, placed := within(); placed {
+		return provided(tools, record, name, argv, environ)
+	}
+
 	root, err := belonging()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "hermetic: %s: %v; to repair: hermetic allow\n", name, err)
@@ -72,6 +77,52 @@ func launch(argv, environ []string) int {
 
 		return status(run.File(root.Hermetic, asked, environ))
 	}
+}
+
+// within is the tools directory this launcher is a name of, when it is one,
+// with what hermetic recorded of it: there a name runs its file in the
+// environment of whoever calls it, which is sealed already.
+func within() (string, index.Tools, bool) {
+	self, err := os.Executable()
+	if err != nil {
+		return "", index.Tools{}, false
+	}
+
+	tools := filepath.Dir(self)
+
+	record, err := index.ReadTools(filepath.Join(filepath.Dir(tools), index.ToolsFile))
+	if err != nil {
+		return "", index.Tools{}, false
+	}
+
+	return tools, record, true
+}
+
+// provided runs a name of a tools directory: its file where the store holds
+// it, and otherwise hermetic, which fetches the tool first.
+func provided(tools string, record index.Tools, name string, argv, environ []string) int {
+	named, known := record.Names[name]
+	if !known {
+		fmt.Fprintf(os.Stderr, "hermetic: %s is not a name of %s\n", name, tools)
+
+		return exitNotFound
+	}
+
+	command := append([]string{name}, argv[1:]...)
+
+	if _, err := os.Stat(named.File); err == nil {
+		return status(run.File(named.File, command, environ))
+	}
+
+	if record.Hermetic == "" {
+		fmt.Fprintf(os.Stderr, "hermetic: %s is not in the store; to fetch it: hermetic install\n", name)
+
+		return exitFailure
+	}
+
+	asked := append([]string{"hermetic", "launch", "--in", tools, name, "--"}, argv[1:]...)
+
+	return status(run.File(record.Hermetic, asked, environ))
 }
 
 // belonging is the root this launcher is of: a file hermetic wrote in the

@@ -373,6 +373,19 @@ func (a App) open(offline bool) (session, error) {
 
 	settings.Offline = settings.Offline || offline
 
+	reached, err := a.reach(settings)
+	if err != nil {
+		return session{}, err
+	}
+
+	reached.project = found
+
+	return reached, nil
+}
+
+// reach is a session with no project: the root's store and the network as the
+// settings allow it.
+func (a App) reach(settings root.Settings) (session, error) {
 	held, err := store.Open(store.Places{
 		Trees: settings.Root.Store(), Blobs: settings.Root.Downloads(), Verified: settings.Root.Verified(),
 	}, store.Limits{})
@@ -398,7 +411,7 @@ func (a App) open(offline bool) (session, error) {
 		return session{}, err
 	}
 
-	return session{settings: settings, project: found, store: held, fetch: client, github: api}, nil
+	return session{settings: settings, store: held, fetch: client, github: api}, nil
 }
 
 // resolver is what writes a lock: the store, the network, and a verifier whose
@@ -529,8 +542,35 @@ const (
 	stateDirectoryMode = 0o700
 )
 
-// tools makes the project ready for this host, and returns its tools directory.
-func (a App) tools(ctx context.Context, opened session) (string, error) {
+// tools makes the project ready for this host: the store holds every tool of
+// it.
+func (a App) tools(ctx context.Context, opened session) error {
+	lock, err := opened.project.Lock()
+	if err != nil {
+		return err
+	}
+
+	host, err := platform.Host()
+	if err != nil {
+		return err
+	}
+
+	_, err = a.preparer(opened).Tools(ctx, opened.project, lock, host)
+
+	return err
+}
+
+func (a App) preparer(opened session) prepare.Preparer {
+	return prepare.Preparer{
+		Root: opened.settings.Root, Store: opened.store, Fetch: opened.fetch,
+		Report: a.report, Self: a.Executable, Launcher: a.shipped(),
+	}
+}
+
+// environment is the project's tools directory for a command about to run: the
+// store holds what the project's variables refer to, and a tool nothing names
+// yet is fetched when its name is first called.
+func (a App) environment(ctx context.Context, opened session) (string, error) {
 	lock, err := opened.project.Lock()
 	if err != nil {
 		return "", err
@@ -541,12 +581,7 @@ func (a App) tools(ctx context.Context, opened session) (string, error) {
 		return "", err
 	}
 
-	preparer := prepare.Preparer{
-		Root: opened.settings.Root, Store: opened.store, Fetch: opened.fetch,
-		Report: a.report, Self: a.Executable,
-	}
-
-	return preparer.Tools(ctx, opened.project, lock, host)
+	return a.preparer(opened).Environment(ctx, opened.project, lock, host, opened.project.Manifest.Referred())
 }
 
 // places is where each package the project's variables refer to is, in a
@@ -591,9 +626,7 @@ func (a App) install(ctx context.Context, arguments []string) error {
 		return err
 	}
 
-	_, err = a.tools(ctx, opened)
-
-	return err
+	return a.tools(ctx, opened)
 }
 
 func (a App) exec(ctx context.Context, arguments []string) error {

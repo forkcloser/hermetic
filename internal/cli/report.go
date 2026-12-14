@@ -581,7 +581,7 @@ func (r showReport) lines() []string {
 // hostAsset is what the lock records of a tool for this host, in a project made
 // ready for it.
 func (a App) hostAssets(ctx context.Context, opened session) (map[string]lockfile.Tool, platform.Platform, error) {
-	if _, err := a.tools(ctx, opened); err != nil {
+	if err := a.tools(ctx, opened); err != nil {
 		return nil, platform.Platform{}, err
 	}
 
@@ -696,7 +696,7 @@ func (a App) path(ctx context.Context, arguments []string) error {
 			strings.Join(packages(opened.project), ", "))
 	}
 
-	if _, err = a.tools(ctx, opened); err != nil {
+	if err = a.tools(ctx, opened); err != nil {
 		return err
 	}
 

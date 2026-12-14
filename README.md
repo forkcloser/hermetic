@@ -307,10 +307,8 @@ What is not there:
   read in `env`, and nowhere else.
 - The launcher: no tool has an environment of its own or runs unsealed
   (`unsealed`), nothing makes a project's names fail instead of standing aside
-  (`fallthrough = "never"`), and the first typed name fetches every tool of the
-  host, not its own alone. A link nothing provides any more stays. `allow` asks
-  nothing: running it is the approval. Hard links for Windows are written and
-  were never run.
+  (`fallthrough = "never"`). A link nothing provides any more stays. `allow` asks
+  nothing: running it is the approval.
 - No registries: `source` is an https URL pattern.
 - `tar.gz`, `tar.xz`, `tar.bz2`, `tar.zst`, `zip` and single-file assets unpack;
   nothing else does. A hard link in an archive is refused. Unpacking is bounded in
@@ -336,8 +334,9 @@ What is not there:
   running command uses, and leaves the directories of working trees it emptied.
 - On Windows, an entry restored from elsewhere is checked, then recorded as
   checked, without being flushed to disk first: a read-only file cannot be.
-- Windows: everything builds for it and a Windows platform locks; nothing here was
-  run on it, and a name in the tools directory has no `.exe`.
+- Windows: the tests run on it, with programs built for them as tools; no
+  published tool was run there. Every name is the launcher, which starts the
+  tool from where its file is: one more process at each call.
 
 ## Layout
 

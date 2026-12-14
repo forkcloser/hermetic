@@ -30,7 +30,9 @@ import (
 var ErrLinks = errors.New("allowed, and not every name could be linked")
 
 const (
-	launcherName   = "hermetic-launch"
+	launcherName = "hermetic-launch"
+	// windowsExe is what the name of a program's file ends with on Windows.
+	windowsExe     = ".exe"
 	executableMode = 0o700
 	recordMode     = 0o600
 )
@@ -190,7 +192,7 @@ func (a App) launcher(kept root.Root) (string, error) {
 
 	file := launcherName
 	if runtime.GOOS == "windows" {
-		file += ".exe"
+		file += windowsExe
 	}
 
 	shipped := filepath.Join(filepath.Dir(self), file)
@@ -259,7 +261,7 @@ func (a App) rules(ctx context.Context, opened session) (seal.Rules, error) {
 		return seal.Rules{}, err
 	}
 
-	tools, err := a.tools(ctx, opened)
+	tools, err := a.environment(ctx, opened)
 	if err != nil {
 		return seal.Rules{}, err
 	}
@@ -290,6 +292,10 @@ func (a App) rules(ctx context.Context, opened session) (seal.Rules, error) {
 // to, and as the next command of that name otherwise. It leaves the launcher
 // what it needs to answer the next call itself.
 func (a App) launch(ctx context.Context, arguments []string) error {
+	if len(arguments) >= 4 && arguments[0] == "--in" && arguments[3] == "--" {
+		return a.fetched(ctx, arguments[1], append([]string{arguments[2]}, arguments[4:]...))
+	}
+
 	if len(arguments) < 2 || arguments[1] != "--" {
 		return errUsage
 	}
@@ -338,6 +344,55 @@ func (a App) launch(ctx context.Context, arguments []string) error {
 	}
 
 	return a.next(settings.Root, command)
+}
+
+// fetched is what a launcher asks from inside a tools directory, for a name
+// whose tool the store does not hold: fetch the tool, as the directory records
+// it, and run the command in the caller's environment, which is sealed
+// already. No project is read: the directory says all there is to know.
+func (a App) fetched(ctx context.Context, tools string, command []string) error {
+	settings, err := root.Read(a.Environ, a.Platform)
+	if err != nil {
+		return err
+	}
+
+	reached, err := a.reach(settings)
+	if err != nil {
+		return err
+	}
+
+	file, err := a.preparer(reached).Held(ctx, tools, command[0])
+	if err != nil {
+		return err
+	}
+
+	return run.File(file, command, a.Environ)
+}
+
+// shipped is the launcher that ships beside this hermetic, and nothing when
+// there is none.
+func (a App) shipped() string {
+	if a.Executable == "" {
+		return ""
+	}
+
+	self, err := filepath.EvalSymlinks(a.Executable)
+	if err != nil {
+		return ""
+	}
+
+	file := launcherName
+	if runtime.GOOS == "windows" {
+		file += windowsExe
+	}
+
+	shipped := filepath.Join(filepath.Dir(self), file)
+
+	if info, err := xos.Stat(shipped); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+
+	return shipped
 }
 
 // next runs a command as what follows the links on the caller's PATH, in the

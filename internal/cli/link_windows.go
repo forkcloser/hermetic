@@ -16,7 +16,7 @@ import (
 // a symbolic link needs a privilege here. A link keeps the file it was made
 // from, so each is made again.
 func linkName(launcher, path string) error {
-	path += ".exe"
+	path += windowsExe
 
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("replace %s: %w", path, err)

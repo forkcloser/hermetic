@@ -129,7 +129,10 @@ $HERMETIC_HOME/
     state/                    {state} (R12)
     checkouts/<checkout>/     keyed by the project directory
       index/<name>            what the name runs here (R10)
-      env/<digest>/bin/       the sealed PATH's tool directory (R1)
+      env/<digest>/           one per set of tools, named after its record (D14)
+        bin/                  the sealed PATH's tool directory (R1)
+        tools.json            what each name runs, and each package's file
+        launch                the launcher the names are made of, when any is
       writing                 locked by whoever writes the project's lock (M4)
       uses                    last use, for prune (S4)
   shared/                     {shared} (R12)
@@ -306,22 +309,35 @@ an approved name excepted (R7).
 
 ## Running tools
 
-- **D14. The sealed `PATH` is a directory of links, not a list of store paths.** The
-  checkout's tool directory holds one entry per provided name. It is named after
-  the digest of what it links, so it never changes once it exists: a lock that
-  changes gives another directory, a command already running keeps the one it
-  started with, and two processes preparing at once make the same one. A tool with no environment of
-  its own is a symbolic link straight into the store, so a recipe calling `fmt` a
-  thousand times never starts hermetic (R10). A tool with its own `env`, or
-  `unsealed`, is a link to the launcher. On Windows every entry is a hard link to
-  the launcher, since an executable linked away from its directory loses the
-  libraries beside it.
+- **D14. The sealed `PATH` is a directory of names, not a list of store paths.** The
+  checkout's tool directory holds one entry per provided name, and beside it a
+  record (`tools.json`) of the file each name runs and of what the lock says of
+  each package. The directory is named after the digest of that record, so what
+  it means never changes once it exists: a lock that changes gives another
+  directory, a command already running keeps the one it started with, and two
+  processes preparing at once make the same one. A tool the store holds, with no
+  environment of its own, is a symbolic link straight into the store, so a recipe
+  calling `fmt` a thousand times never starts hermetic (R10). A tool with its own
+  `env`, or `unsealed`, is the launcher. On Windows every entry is the launcher,
+  which starts the tool from where its file is: an executable linked away from
+  its directory loses the libraries beside it, and a symbolic link takes a
+  privilege there. An entry that is the launcher is a hard link to the one copy
+  the directory keeps, so the launcher finds the record from its own file, with
+  no variable and no argument; it runs the tool in the environment of whoever
+  called the name, which is sealed already.
 - A tool is started with `argv[0]` set to the name it was called by, whatever its
   file is called: a multi-call executable (`coreutils` as `cat`) depends on it.
-- **D14b. An entry whose package is not in the store yet is a link to the
-  launcher.** Its first call takes the cold path, which fetches the package and
-  replaces the entry with the direct link (R16). A CI job that uses three tools of
-  twenty downloads three. `install` leaves no such entry.
+- **D14b. An entry whose package is not in the store is the launcher.** Its first
+  call takes the cold path: the launcher asks hermetic, which fetches the package
+  as the directory's record describes it, holds it to the record's digests, and
+  on Unix replaces the entry with the direct link (R16). No lock is read then:
+  the directory says all there is to know. A CI job that uses three tools of
+  twenty downloads three. `exec` and a typed name fetch nothing but what the
+  project's variables refer to, and the artifacts; `install` holds every tool and
+  leaves no such entry. An entry is never a link that leads nowhere, which would
+  leave the name to the next directory of `PATH`: each preparing makes the
+  launcher of any whose file a prune took. A hermetic with no launcher beside it
+  holds every tool first, and prepares nothing on Windows.
 - The tool directory also holds `hermetic` (R17).
 - The environment a process gets is `seal`'s output from: the built-in OS list; the
   host's pass-list and detected profiles; the project's `pass-env`; the manifest's
