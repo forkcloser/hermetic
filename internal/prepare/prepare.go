@@ -14,6 +14,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -267,6 +268,16 @@ func (p Preparer) fetch(ctx context.Context, entry manifest.Tool, asset lockfile
 	return err
 }
 
+// linked is the file name of the link a name is run by. Windows runs a file by
+// its extension, so a link there carries its file's.
+func linked(name, executable string) string {
+	if runtime.GOOS == "windows" && filepath.Ext(name) == "" {
+		return name + filepath.Ext(executable)
+	}
+
+	return name
+}
+
 // link returns the directory holding the links, creating it when it does not
 // exist. Its name is the digest of what it links: the same tools always give the
 // same directory, and a change of any gives another.
@@ -302,7 +313,7 @@ func (p Preparer) link(owner project.Project, links map[string]string) (string, 
 	}
 
 	for name, executable := range links {
-		if err := os.Symlink(executable, filepath.Join(work, "bin", name)); err != nil {
+		if err := os.Symlink(executable, filepath.Join(work, "bin", linked(name, executable))); err != nil {
 			return "", fmt.Errorf("prepare the tools: %w", err)
 		}
 	}
