@@ -250,7 +250,7 @@ func TestPutBlob(t *testing.T) {
 		t.Errorf("the blob holds %q, %v", read, readErr)
 	}
 
-	if mode := modeOf(t, path); mode != 0o400 {
+	if mode := modeOf(t, path); mode != onDisk(0o400) {
 		t.Errorf("the blob has mode %v, want a read-only file", mode)
 	}
 
@@ -537,7 +537,7 @@ func TestUnpack(t *testing.T) {
 	if target, err := os.Readlink(
 		filepath.Join(tree, "tool", "libexec", "tool"),
 	); err != nil ||
-		target != "../bin/tool" {
+		filepath.ToSlash(target) != "../bin/tool" {
 		t.Errorf("tool/libexec/tool points to %q, %v", target, err)
 	}
 
@@ -547,7 +547,7 @@ func TestUnpack(t *testing.T) {
 		"tool/bin":      0o500 | fs.ModeDir,
 		".":             0o500 | fs.ModeDir,
 	} {
-		if mode := modeOf(t, filepath.Join(tree, path)); mode != want {
+		if mode := modeOf(t, filepath.Join(tree, path)); mode != onDisk(want) {
 			t.Errorf("%s has mode %v, want %v", path, mode, want)
 		}
 	}
@@ -986,7 +986,7 @@ func TestUnpackAFileThatIsTheTool(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if mode := modeOf(t, filepath.Join(tree, "tool-linux-amd64")); mode != 0o500 {
+	if mode := modeOf(t, filepath.Join(tree, "tool-linux-amd64")); mode != onDisk(0o500) {
 		t.Errorf("the tool has mode %v, want an executable, read-only file", mode)
 	}
 
@@ -1061,6 +1061,19 @@ func TestARestoredTreeIsCheckedBeforeUse(t *testing.T) {
 				t.Errorf("a restored tree with %s: held %v, %v; want ErrCorrupt", title, found, err)
 			}
 		})
+	}
+}
+
+// onDisk is the mode a file system reports for what the store sealed with
+// mode: Windows keeps one bit, read-only, and reports it for everyone.
+func onDisk(mode fs.FileMode) fs.FileMode {
+	switch {
+	case runtime.GOOS != "windows":
+		return mode
+	case mode.IsDir():
+		return fs.ModeDir | 0o555
+	default:
+		return 0o444
 	}
 }
 
@@ -1159,6 +1172,11 @@ func TestExecutable(t *testing.T) {
 	// tool/escape reads as inside the tree and leads out of it through
 	// tool/self: following it must fail, not reach the host's shell.
 	for _, file := range []string{"tool/README", "tool/bin", "tool/missing", "tool/escape", "../outside"} {
+		// Nothing marks what runs on Windows: there a regular file does.
+		if runtime.GOOS == "windows" && file == "tool/README" {
+			continue
+		}
+
 		if path, err := held.Executable(name, file); err == nil {
 			t.Errorf("Executable(%q) = %q, want an error", file, path)
 		}
