@@ -5,16 +5,15 @@
 // anything but a digest hermetic accepts or the zero value. [Parse] is the only
 // way in from text; [Of] and [Hash.Digest] are the only ways in from content.
 //
-// The type and its text form are primordium's, which knows more algorithms than
-// hermetic accepts: this package is where the others are refused.
+// The type and its text form are go-integrity's, which knows more algorithms
+// than hermetic accepts: this package is where the others are refused.
 package digest
 
 import (
 	"errors"
 	"fmt"
-	"hash"
 
-	primordium "github.com/mycophonic/primordium/digest"
+	integrity "github.com/forkcloser/go-integrity/digest"
 )
 
 // ErrMalformed is the error of [Parse] for text that is not a digest hermetic
@@ -24,17 +23,17 @@ var ErrMalformed = errors.New("malformed digest")
 // The one algorithm: what hermetic computes, and all it accepts. Whatever writes a
 // digest writes this name with it; a place that kept the digits alone would read
 // another algorithm's entries as this one's the day this changes.
-const algorithm = primordium.SHA256
+const algorithm = integrity.SHA256
 
 // Digest is a SHA-256. The zero value is no digest: [Digest.IsZero] is true and
 // [Digest.String] is empty.
 type Digest struct {
-	value primordium.Digest
+	value integrity.Digest
 }
 
 // Parse reads a digest in its text form.
 func Parse(text string) (Digest, error) {
-	parsed, err := primordium.FromString(text)
+	parsed, err := integrity.Parse(text)
 	if err != nil {
 		return Digest{}, fmt.Errorf("%w: %q: %w", ErrMalformed, text, err)
 	}
@@ -48,37 +47,28 @@ func Parse(text string) (Digest, error) {
 
 // Of is the digest of content.
 func Of(content []byte) Digest {
-	hashed := NewHash()
-	hashed.state.Write(content)
-
-	return hashed.Digest()
+	return Digest{value: algorithm.Of(content)}
 }
 
 // Hash computes the digest of content written to it as a stream. [NewHash] makes
 // one.
 type Hash struct {
-	state hash.Hash
+	state *integrity.Hash
 }
 
 // NewHash returns a hash that has seen no content.
 func NewHash() *Hash {
-	return &Hash{state: algorithm.Hash()}
+	return &Hash{state: algorithm.NewHash()}
 }
 
 // Write adds content. It never fails.
 func (h *Hash) Write(content []byte) (int, error) {
-	return h.state.Write(content) //nolint:wrapcheck // a hash.Hash never returns an error.
+	return h.state.Write(content) //nolint:wrapcheck // a hash never returns an error.
 }
 
 // Digest is the digest of everything written so far.
 func (h *Hash) Digest() Digest {
-	made, err := primordium.New(algorithm, h.state.Sum(nil))
-	if err != nil {
-		// The sum of the algorithm's own hash, refused as a sum of that algorithm.
-		panic(err)
-	}
-
-	return Digest{value: made}
+	return Digest{value: h.state.Digest()}
 }
 
 // IsZero reports whether d is no digest.
@@ -89,7 +79,7 @@ func (d Digest) IsZero() bool {
 // Hex is the digest's 64 hexadecimal digits, without the algorithm; empty for the
 // zero value.
 func (d Digest) Hex() string {
-	return d.value.Encoded()
+	return d.value.Hex()
 }
 
 // Algorithm is the name of the digest's hash, as it appears in its text form;

@@ -2,13 +2,15 @@ package resolve
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
-	"slices"
+
+	integrity "github.com/forkcloser/go-integrity"
+	"github.com/forkcloser/go-integrity/openpgp"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/fetch"
-	"github.com/forkcloser/hermetic/internal/openpgp"
 	"github.com/forkcloser/hermetic/internal/verify"
 )
 
@@ -17,14 +19,6 @@ import (
 type pgp struct {
 	fingerprint, key, signature, checksums string
 }
-
-// maxKeysTried is how many keys of a served block a signature the pinned key
-// did not make is tried against, to say whose it is.
-const maxKeysTried = 32
-
-// pgpCheck verifies what is signed against keys, and returns who signed and the
-// checksums as the signature vouches for them, when there are any.
-type pgpCheck func(keys []openpgp.Key) (openpgp.Fingerprint, []byte, error)
 
 // openPGPSigned verifies an OpenPGP signature the publisher serves, by the key
 // the entry pins and no other: a detached one over the file, or over a file of
@@ -38,48 +32,29 @@ func (r Resolver) openPGPSigned(
 	blob digest.Digest,
 	exchange fetch.Level,
 ) error {
+	publisher, err := openpgp.ParsePublisher(signed.fingerprint)
+	if err != nil {
+		return fmt.Errorf("%w: %w", verify.ErrIdentity, err)
+	}
+
 	block, err := r.Fetch.Read(ctx, signed.key, exchange, maxEvidence)
 	if err != nil {
 		return err
 	}
 
-	keys, err := openpgp.ParseKeys(block)
-	if err != nil {
-		return fmt.Errorf("%w: %s: %w", verify.ErrEvidence, signed.key, err)
+	keys, err := publisher.Keys(block)
+	if errors.Is(err, openpgp.ErrNoKey) {
+		return fmt.Errorf("%w: %s holds no key with the fingerprint pinned, %s",
+			verify.ErrEvidence, signed.key, signed.fingerprint)
 	}
 
-	// The pin picks the signer: a file several keys signed holds when the
-	// pinned one is among them, wherever its signature stands.
-	pinned := slices.DeleteFunc(slices.Clone(keys), func(key openpgp.Key) bool {
-		return string(key.Fingerprint) != signed.fingerprint
-	})
-
-	check, where, err := r.pgpSigned(ctx, signed, blob, exchange)
 	if err != nil {
+		return refused(signed.key, err)
+	}
+
+	checksums, err := r.pgpSigned(ctx, keys, signed, blob, exchange)
+	if err != nil || signed.checksums == "" {
 		return err
-	}
-
-	_, checksums, err := check(pinned)
-	if err != nil {
-		// Refused: say who did sign when the block knows them, and that the
-		// block lacks the key pinned when that is why.
-		// Among the first keys of the block alone: this is said to help, and a
-		// block is as long as whoever serves it likes.
-		if other, _, otherErr := check(keys[:min(len(keys), maxKeysTried)]); otherErr == nil {
-			return fmt.Errorf("%w: %s is signed by %s, not by the key pinned, %s",
-				verify.ErrEvidence, where, other, signed.fingerprint)
-		}
-
-		if len(pinned) == 0 {
-			return fmt.Errorf("%w: %s holds no key with the fingerprint pinned, %s",
-				verify.ErrEvidence, signed.key, signed.fingerprint)
-		}
-
-		return fmt.Errorf("%w: %s: %w", verify.ErrEvidence, where, err)
-	}
-
-	if signed.checksums == "" {
-		return nil
 	}
 
 	if err := listed(checksums, file, blob); err != nil {
@@ -89,46 +64,49 @@ func (r Resolver) openPGPSigned(
 	return nil
 }
 
-// pgpSigned fetches what an entry's OpenPGP evidence is made of, and returns the
-// check of it against keys, with the address of what carries the signature.
+// pgpSigned fetches what an entry's OpenPGP evidence is made of and verifies it
+// by keys. It returns the checksums as the signature vouches for them, when
+// there are any.
 func (r Resolver) pgpSigned(
 	ctx context.Context,
+	keys openpgp.Keys,
 	signed pgp,
 	blob digest.Digest,
 	exchange fetch.Level,
-) (pgpCheck, string, error) {
+) ([]byte, error) {
 	var checksums []byte
 
 	if signed.checksums != "" {
 		read, err := r.Fetch.Read(ctx, signed.checksums, exchange, maxEvidence)
 		if err != nil {
-			return nil, "", err
+			return nil, err
 		}
 
 		checksums = read
 	}
 
 	if signed.signature == "" {
-		return func(keys []openpgp.Key) (openpgp.Fingerprint, []byte, error) {
-			verified, err := openpgp.VerifyClearsigned(checksums, keys)
+		text, err := keys.Clearsigned(checksums)
+		if err != nil {
+			return nil, refused(signed.checksums, err)
+		}
 
-			return verified.Signer, verified.Text, err
-		}, signed.checksums, nil
+		return text, nil
 	}
 
 	signature, err := r.Fetch.Read(ctx, signed.signature, exchange, maxEvidence)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 
-	content := openpgp.Bytes(checksums)
+	content := integrity.Bytes(checksums)
 	if signed.checksums == "" {
 		content = func(into io.Writer) error { return r.Store.Digest(blob, into) }
 	}
 
-	return func(keys []openpgp.Key) (openpgp.Fingerprint, []byte, error) {
-		signer, err := openpgp.VerifyDetached(content, signature, keys)
+	if err := keys.Signed(content, signature); err != nil {
+		return nil, refused(signed.signature, err)
+	}
 
-		return signer, checksums, err
-	}, signed.signature, nil
+	return checksums, nil
 }

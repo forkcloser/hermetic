@@ -6,12 +6,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
+
+	integrity "github.com/forkcloser/go-integrity"
+	"github.com/forkcloser/go-integrity/minisign"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/manifest"
-	"github.com/forkcloser/hermetic/internal/minisign"
 	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/verify"
 )
@@ -122,7 +125,7 @@ func (r Resolver) minisigned(
 	blob digest.Digest,
 	exchange fetch.Level,
 ) error {
-	key, err := minisign.ParseKey(publisher)
+	key, err := minisign.ParsePublisher(publisher)
 	if err != nil {
 		return fmt.Errorf("%w: %w", verify.ErrIdentity, err)
 	}
@@ -132,7 +135,7 @@ func (r Resolver) minisigned(
 		return err
 	}
 
-	hashed := key.Hash()
+	content := integrity.Content(func(into io.Writer) error { return r.Store.Digest(blob, into) })
 
 	if checksumsAddress != "" {
 		checksums, err := r.Fetch.Read(ctx, checksumsAddress, exchange, maxEvidence)
@@ -144,16 +147,24 @@ func (r Resolver) minisigned(
 			return fmt.Errorf("%s: %w", checksumsAddress, err)
 		}
 
-		hashed.Write(checksums)
-	} else if err := r.Store.Digest(blob, hashed); err != nil {
-		return err
+		content = integrity.Bytes(checksums)
 	}
 
-	if _, err := key.Verify(signature, hashed.Sum(nil)); err != nil {
-		return fmt.Errorf("%w: %s: %w", verify.ErrEvidence, signatureAddress, err)
+	if err := key.Signed(content, signature); err != nil {
+		return refused(signatureAddress, err)
 	}
 
 	return nil
+}
+
+// refused is the error of evidence at an address that a verification did not
+// take: the publisher's it is not, or the file could not be read.
+func refused(address string, err error) error {
+	if errors.Is(err, integrity.ErrRefused) {
+		return fmt.Errorf("%w: %s: %w", verify.ErrEvidence, address, err)
+	}
+
+	return fmt.Errorf("%s: %w", address, err)
 }
 
 // attested verifies the attestations GitHub holds for a file. GitHub holds

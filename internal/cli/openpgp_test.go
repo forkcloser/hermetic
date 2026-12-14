@@ -1,63 +1,23 @@
 package cli_test
 
 import (
-	"crypto"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/forkcloser/go-integrity/openpgp/openpgptest"
+
 	"github.com/forkcloser/hermetic/internal/cli"
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/manifest"
-	"github.com/forkcloser/hermetic/internal/openpgp/openpgptest"
 )
-
-// pgpSigner is a key, and what it publishes of it and signs with it.
-type pgpSigner struct {
-	*openpgptest.Signer
-
-	t *testing.T
-}
-
-func newPGPSigner(t *testing.T) pgpSigner {
-	t.Helper()
-
-	signer, err := openpgptest.NewEd25519()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	return pgpSigner{t: t, Signer: signer}
-}
-
-func (s pgpSigner) detached(content []byte) []byte {
-	s.t.Helper()
-
-	signature, err := s.SignDetached(content, crypto.SHA512, openpgptest.Detached{Armored: true})
-	if err != nil {
-		s.t.Fatal(err)
-	}
-
-	return signature
-}
-
-func (s pgpSigner) clearsigned(text string) []byte {
-	s.t.Helper()
-
-	signed, err := s.Clearsign(text, crypto.SHA256)
-	if err != nil {
-		s.t.Fatal(err)
-	}
-
-	return signed
-}
 
 func TestLockVerifiesAnOpenPGPSignature(t *testing.T) {
 	t.Parallel()
 
 	rigged := newRig(t)
-	publisher, other := newPGPSigner(t), newPGPSigner(t)
+	publisher, other := openpgptest.New(t), openpgptest.New(t)
 
 	file := filepath.Base(rigged.asset)
 	base := rigged.publisher.URL + "/greet/{version}/"
@@ -65,22 +25,22 @@ func TestLockVerifiesAnOpenPGPSignature(t *testing.T) {
 	wrong := strings.Repeat("0", 64) + "  " + file + "\n"
 
 	for path, content := range map[string][]byte{
-		rigged.asset + ".asc":                 publisher.detached([]byte(greet)),
+		rigged.asset + ".asc":                 publisher.Sign([]byte(greet)),
 		"/greet/v1.0.0/checksums.txt":         []byte(checksums),
-		"/greet/v1.0.0/checksums.txt.asc":     publisher.detached([]byte(checksums)),
-		"/greet/v1.0.0/checksums.asc":         publisher.clearsigned(checksums),
-		"/greet/v1.0.0/wrong.asc":             publisher.clearsigned(wrong),
+		"/greet/v1.0.0/checksums.txt.asc":     publisher.Sign([]byte(checksums)),
+		"/greet/v1.0.0/checksums.asc":         publisher.Clearsign(checksums),
+		"/greet/v1.0.0/wrong.asc":             publisher.Clearsign(wrong),
 		"/greet/v1.0.0/unsigned.asc":          []byte(checksums),
-		"/greet/v1.0.0/appended.asc":          append(publisher.clearsigned(wrong), []byte(checksums)...),
-		"/greet/v1.0.0/publisher.asc":         publisher.PublicKeyBlock(),
-		"/greet/v1.0.0/other.asc":             other.PublicKeyBlock(),
-		"/greet/v1.0.0/both.asc":              openpgptest.KeyBlock(other.Signer, publisher.Signer),
-		"/greet/v1.0.0/checksums-by-both.asc": clearsignedBy(t, checksums, other, publisher),
+		"/greet/v1.0.0/appended.asc":          append(publisher.Clearsign(wrong), []byte(checksums)...),
+		"/greet/v1.0.0/publisher.asc":         publisher.KeyBlock(),
+		"/greet/v1.0.0/other.asc":             other.KeyBlock(),
+		"/greet/v1.0.0/both.asc":              openpgptest.KeyBlock(other, publisher),
+		"/greet/v1.0.0/checksums-by-both.asc": openpgptest.Clearsign(checksums, other, publisher),
 	} {
 		rigged.publisher.Set(path, content)
 	}
 
-	pinned := func(block string, who pgpSigner) string {
+	pinned := func(block string, who openpgptest.Publisher) string {
 		return "key = \"" + base + block + "\"\nfingerprint = \"" + who.Fingerprint() + "\"\n"
 	}
 
@@ -127,7 +87,7 @@ func TestLockVerifiesAnOpenPGPSignature(t *testing.T) {
 	for name, refused := range map[string]struct{ lines, says string }{
 		"another key pinned, and served": {
 			"signature = \"{url}.asc\"\n" + pinned("both.asc", other),
-			"is signed by " + publisher.Fingerprint() + ", not by the key pinned, " + other.Fingerprint(),
+			"no key for the signer, " + publisher.Fingerprint(),
 		},
 		"a block without the key pinned": {
 			"signature = \"{url}.asc\"\n" + pinned("other.asc", publisher),
@@ -174,20 +134,4 @@ func TestLockVerifiesAnOpenPGPSignature(t *testing.T) {
 			t.Errorf("%s: %+v; want exit %d, saying %q", name, locked, cli.ExitFailure, invalid.says)
 		}
 	}
-}
-
-func clearsignedBy(t *testing.T, text string, signers ...pgpSigner) []byte {
-	t.Helper()
-
-	keys := make([]*openpgptest.Signer, 0, len(signers))
-	for _, signer := range signers {
-		keys = append(keys, signer.Signer)
-	}
-
-	signed, err := openpgptest.ClearsignBy(text, crypto.SHA256, keys...)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	return signed
 }

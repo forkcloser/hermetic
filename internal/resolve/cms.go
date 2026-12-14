@@ -2,13 +2,11 @@ package resolve
 
 import (
 	"context"
-	"crypto/x509"
 	"fmt"
 	"io"
-	"slices"
-	"strings"
 
-	"github.com/forkcloser/hermetic/internal/cms"
+	"github.com/forkcloser/go-integrity/cms"
+
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/manifest"
@@ -36,62 +34,41 @@ func (r Resolver) cmsSigned(
 	blob digest.Digest,
 	exchange fetch.Level,
 ) error {
+	pin := cms.Pin{Root: signed.Fingerprint, CommonName: signed.CommonName, Organization: signed.Organization}
+	if signed.Timestamp != nil {
+		pin.TimestampRoot = signed.Timestamp.Fingerprint
+	}
+
+	publisher, err := cms.ParsePublisher(pin)
+	if err != nil {
+		return fmt.Errorf("%w: %w", verify.ErrIdentity, err)
+	}
+
 	signature, err := r.Fetch.Read(ctx, served.signature, exchange, maxEvidence)
 	if err != nil {
 		return err
 	}
 
-	roots, err := r.certificates(ctx, served.root, exchange)
-	if err != nil {
-		return err
+	for _, address := range []string{served.root, served.timestampRoot} {
+		if address == "" {
+			continue
+		}
+
+		roots, err := r.Fetch.Read(ctx, address, exchange, maxEvidence)
+		if err != nil {
+			return err
+		}
+
+		if publisher, err = publisher.Roots(roots); err != nil {
+			return refused(address, err)
+		}
 	}
 
 	content := func(into io.Writer) error { return r.Store.Digest(blob, into) }
 
-	var verified cms.Verified
-
-	if dated := signed.Timestamp; dated != nil {
-		var authority []*x509.Certificate
-
-		if authority, err = r.certificates(ctx, served.timestampRoot, exchange); err != nil {
-			return err
-		}
-
-		verified, err = cms.VerifyDated(content, signature, roots, signed.Fingerprint,
-			cms.Authority{Roots: authority, Fingerprint: dated.Fingerprint}, r.now())
-	} else {
-		verified, err = cms.Verify(content, signature, roots, signed.Fingerprint, r.now())
-	}
-
-	if err != nil {
-		return fmt.Errorf("%w: %s: %w", verify.ErrEvidence, served.signature, err)
-	}
-
-	subject := verified.Signer.Subject
-	if subject.CommonName != signed.CommonName || !slices.Equal(subject.Organization, []string{signed.Organization}) {
-		return fmt.Errorf("%w: %s is signed by the certificate of %q (%q), not of %q (%q)",
-			verify.ErrEvidence, served.signature,
-			subject.CommonName, strings.Join(subject.Organization, ", "), signed.CommonName, signed.Organization)
+	if err := publisher.Signed(content, signature, r.now()); err != nil {
+		return refused(served.signature, err)
 	}
 
 	return nil
-}
-
-// certificates fetches the certificates at an address, when there is one.
-func (r Resolver) certificates(ctx context.Context, address string, exchange fetch.Level) ([]*x509.Certificate, error) {
-	if address == "" {
-		return nil, nil
-	}
-
-	served, err := r.Fetch.Read(ctx, address, exchange, maxEvidence)
-	if err != nil {
-		return nil, err
-	}
-
-	certificates, err := cms.ParseCertificates(served)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", verify.ErrEvidence, address, err)
-	}
-
-	return certificates, nil
 }
