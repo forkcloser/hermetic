@@ -9,6 +9,7 @@ import (
 	"compress/gzip"
 	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"log/slog"
 	"maps"
@@ -70,6 +71,9 @@ type Server struct {
 	URL string
 	// Roots trusts the server's certificate, and nothing else.
 	Roots *x509.CertPool
+	// Certificate is the server's certificate, in PEM: what a process of its
+	// own is told to trust.
+	Certificate []byte
 
 	mutex          sync.Mutex
 	assets         map[string][]byte
@@ -96,6 +100,7 @@ func Serve(t *testing.T, assets map[string][]byte) *Server {
 
 	served.URL = server.URL
 	served.Roots.AddCert(server.Certificate())
+	served.Certificate = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
 
 	return served
 }

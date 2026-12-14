@@ -35,6 +35,19 @@ func (s *Store) Tree(name digest.Digest) (string, bool, error) {
 	return filepath.Join(path, contentName), true, nil
 }
 
+// Where returns the path a file of a tree has in this store, whether the store
+// holds the tree or not: the one [Store.Executable] returns once it does. It
+// reads nothing, and vouches for nothing.
+func (s *Store) Where(name digest.Digest, file string) (string, error) {
+	local := filepath.FromSlash(file)
+
+	if name.IsZero() || !filepath.IsLocal(local) {
+		return "", fmt.Errorf("%q in the tree %s: %w", file, name, fs.ErrInvalid)
+	}
+
+	return filepath.Join(s.entry(trees, name), contentName, local), nil
+}
+
 // Executable returns the path of an executable file of a tree the store holds,
 // named by its path in the tree. The path is followed through the tree's links,
 // and never out of the tree: a file reached outside it would be one no digest

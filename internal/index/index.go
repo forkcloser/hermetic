@@ -82,8 +82,8 @@ func (e Entry) Fresh(name string) bool {
 		return true
 	}
 
-	// The link's target is in the store, which a prune may have emptied. On
-	// Windows the link carries its file's extension.
+	// A name that is a link leads into the store, which a prune may have
+	// emptied. On Windows a name is a file with an extension.
 	names := []string{name}
 	if runtime.GOOS == "windows" {
 		names = append(names, name+".exe")
@@ -164,6 +164,76 @@ func ReadRoot(path string) (Root, error) {
 	}
 
 	return root, nil
+}
+
+// Tools is what a tools directory holds, written beside it: for each name, the
+// file it runs, and for each package, what the lock records of its file. A
+// launcher linked there reads it to run a name from where its file is, and
+// hermetic to fetch a package the store does not hold yet.
+type Tools struct {
+	Version int `json:"version"`
+	// Hermetic is the hermetic a launcher asks for a package the store does not
+	// hold. Empty, nothing is asked.
+	Hermetic string `json:"hermetic,omitempty"`
+	// Launcher is the digest of the launcher the directory's names are made
+	// of, when any may be: another launcher is another directory.
+	Launcher string `json:"launcher,omitempty"`
+	// Names is each name of the directory.
+	Names map[string]Name `json:"names"`
+	// Packages is each package a name is of.
+	Packages map[string]Package `json:"packages,omitempty"`
+}
+
+// Name is what one name of a tools directory runs.
+type Name struct {
+	// File is the file, absolute: in the store for a tool's name.
+	File string `json:"file"`
+	// Package is the package the file is of, and Path the file's path in its
+	// tree; hermetic's own name has neither.
+	Package string `json:"package,omitempty"`
+	Path    string `json:"path,omitempty"`
+}
+
+// Package is a package as its lock records it for this host: enough to fetch
+// its file again and hold it to the same digests, with no lock to read.
+type Package struct {
+	Version string `json:"version"`
+	URL     string `json:"url"`
+	Digest  string `json:"digest"`
+	Size    int64  `json:"size"`
+	Unpack  string `json:"unpack"`
+	Tree    string `json:"tree"`
+	// GivesUp names the protections of the exchange the package's entry gives
+	// up.
+	GivesUp []string `json:"givesUp,omitempty"`
+}
+
+// ToolsFile is the name of the file a [Tools] is written to, in the directory
+// above the one that holds the names.
+const ToolsFile = "tools.json"
+
+// Encode is the record as it is written: the same record always gives the same
+// bytes.
+func (t Tools) Encode() ([]byte, error) {
+	written := t
+	written.Version = Version
+
+	return encode(written)
+}
+
+// ReadTools reads the record at path.
+func ReadTools(path string) (Tools, error) {
+	var tools Tools
+
+	if err := decode(path, &tools); err != nil {
+		return Tools{}, err
+	}
+
+	if tools.Version != Version {
+		return Tools{}, fmt.Errorf("%w: %s is of version %d", ErrUnusable, path, tools.Version)
+	}
+
+	return tools, nil
 }
 
 func encode(value any) ([]byte, error) {

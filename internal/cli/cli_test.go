@@ -2,7 +2,10 @@ package cli_test
 
 import (
 	"bytes"
+	"context"
+	"crypto/x509"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,12 +30,65 @@ import (
 // asHermetic, set in a child's environment, makes the test binary be hermetic.
 const asHermetic = "TEST_AS_HERMETIC"
 
+// trusting, set in such a child's environment, names a file of certificates it
+// trusts as authorities: a child that fetches from a test's publisher has no
+// other way to know it.
+const trusting = "TEST_TRUSTING"
+
 func TestMain(m *testing.M) {
 	if os.Getenv(asHermetic) == "1" {
-		os.Exit(cli.Main())
+		os.Exit(asChild())
+	}
+
+	// The launcher ships beside hermetic, and hermetic here is this binary.
+	launcher := filepath.Join(filepath.Dir(os.Args[0]), "hermetic-launch"+tooltest.Exe())
+
+	build := exec.CommandContext(
+		context.Background(),
+		"go",
+		"build",
+		"-o",
+		launcher,
+		"github.com/forkcloser/hermetic/cmd/hermetic-launch",
+	)
+	if output, err := build.CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "build the launcher: %v\n%s", err, output)
+		os.Exit(1)
 	}
 
 	m.Run()
+}
+
+// asChild is the command line of this process, as hermetic's own main runs it,
+// trusting what the test that started it says to.
+func asChild() int {
+	named := os.Getenv(trusting)
+	if named == "" {
+		return cli.Main()
+	}
+
+	dir, err := os.Getwd()
+	if err != nil {
+		return cli.ExitFailure
+	}
+
+	self, err := os.Executable()
+	if err != nil {
+		return cli.ExitFailure
+	}
+
+	certificates, err := os.ReadFile(named)
+	if err != nil {
+		return cli.ExitFailure
+	}
+
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(certificates)
+
+	return cli.App{
+		Args: os.Args[1:], Environ: os.Environ(), Platform: root.Platform, Dir: dir, Executable: self,
+		Stdout: os.Stdout, Stderr: os.Stderr, Roots: roots,
+	}.Run(context.Background())
 }
 
 // greet prints what it sees of the environment, and exits as STATUS says.
@@ -153,7 +209,7 @@ func (r rig) hermetic(environ []string, args ...string) outcome {
 	var stdout, stderr bytes.Buffer
 
 	status := cli.App{
-		Args: args, Environ: environ, Dir: r.project,
+		Args: args, Environ: environ, Dir: r.project, Executable: os.Args[0],
 		Stdout: &stdout, Stderr: &stderr, Roots: r.publisher.Roots,
 		GitHub: r.publisher.URL, GitHubWeb: r.publisher.URL, Now: r.now,
 		TrustRoot:       verifytest.Read(r.t, verifytest.TrustRoot),
@@ -320,8 +376,9 @@ func TestWithNoRootNamedTheRootIsWhereThePlatformSays(t *testing.T) {
 
 		status := cli.App{
 			Args: args, Environ: []string{"HOME=" + rigged.home, "XDG_DATA_HOME=/somewhere"}, Dir: rigged.project,
-			Platform: func() (root.Locations, error) { return places, nil },
-			Stdout:   &stdout, Stderr: &stderr, Roots: rigged.publisher.Roots,
+			Executable: os.Args[0],
+			Platform:   func() (root.Locations, error) { return places, nil },
+			Stdout:     &stdout, Stderr: &stderr, Roots: rigged.publisher.Roots,
 		}.Run(t.Context())
 
 		return outcome{status, stdout.String(), stderr.String()}

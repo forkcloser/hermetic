@@ -191,8 +191,18 @@ func TestAllowKeepsTheApprovalWhenItCannotLink(t *testing.T) {
 
 	rigged := newRig(t)
 
-	// This hermetic, run in the test's own process, has no launcher beside it.
-	refused := rigged.hermetic(rigged.environ(), "allow")
+	// A hermetic installed alone, with no launcher beside it.
+	self, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	alone := filepath.Join(t.TempDir(), "hermetic"+tooltest.Exe())
+	if err = os.WriteFile(alone, self, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	refused := run(t, rigged.project, append([]string{asHermetic + "=1"}, rigged.environ()...), alone, "allow")
 	if refused.status != cli.ExitFailure || !strings.Contains(refused.stderr, "install the launcher") {
 		t.Errorf("allow with no launcher to install: %+v", refused)
 	}
