@@ -267,7 +267,9 @@ func scan(content string, listed []entry) ([]entry, error) {
 				return fmt.Errorf("read the link %s: %w", visited, err)
 			}
 
-			found = append(found, entry{path: name, link: true, target: target})
+			// Windows hands a target back with its own separator, and a tree
+			// holds no target written with one.
+			found = append(found, entry{path: name, link: true, target: filepath.ToSlash(target)})
 		case item.Type().IsRegular():
 			scanned, err := scanFile(visited, name, executable[name])
 			if err != nil {
