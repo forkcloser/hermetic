@@ -458,10 +458,11 @@ an approved name excepted (R7).
 
 - **D24. One error class per thing a caller acts on**, each with an exit code that is
   part of the contract: stale, not allowed, verification failed, policy refused,
-  offline, host requirement unmet, not found, network. primordium's `fault` classes
-  where they fit. Assigned so far: 10 not locked or stale, 11 not verified, 12
-  offline, 13 network, 14 no such project, tool or name; 1 is any other failure, 2
-  usage, and 127 a command `exec` does not find.
+  offline, host requirement unmet, not found, network. Each is a sentinel error of
+  the package that finds it, which the CLI maps to its code. Assigned so far: 10
+  not locked or stale, 11 not verified, 12 offline, 13 network, 14 no such project,
+  tool or name; 1 is any other failure, 2 usage, and 127 a command `exec` does not
+  find.
 - **D25. Results on standard output, progress and diagnostics on standard error.**
   `--json` gives a versioned shape for every command that reports.
 - The launcher prints nothing on the warm path. When it must speak, the line starts
@@ -502,7 +503,7 @@ an approved name excepted (R7).
 | HTTP | the standard library | nothing |
 | minisign, OpenPGP, CMS | `forkcloser/go-integrity` | nothing |
 | sigstore | `sigstore-go` | nothing |
-| Errors, exit codes, logging | primordium `fault`, `app/shutdown`, `app/logger` | nothing |
+| Errors, exit codes | the standard library's `errors`: a sentinel per class, mapped to its exit code in `internal/cli` | nothing |
 | CLI parsing | the standard library's `flag` | nothing |
 
 ## Build order
