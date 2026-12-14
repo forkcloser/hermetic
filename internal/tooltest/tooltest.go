@@ -1,7 +1,9 @@
 // Package tooltest makes the programs tests publish as tools. A test writes one
 // as a shell script; where no shell runs it, the program is one that does what
 // the script says, which sets what a script may say: lines of echo and exit,
-// with variables as $NAME and ${NAME:-default}.
+// with variables as $NAME and ${NAME:-default}. A compiled program reads one
+// line more, which no shell does: await says its line, then waits for the
+// console's interrupt.
 package tooltest
 
 import (
