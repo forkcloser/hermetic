@@ -18,7 +18,8 @@ dist: .build/release
 # here, `git describe` there), mod_timestamp, and the target matrix (releases
 # cross-compile, dev builds are native).
 builds:
-  - main: ./cmd/hermetic
+  - id: hermetic
+    main: ./cmd/hermetic
     binary: hermetic
     # CGO off, categorically: it is what makes the whole target matrix
     # buildable from one machine.
@@ -46,7 +47,8 @@ builds:
 
   # The launcher every link points at ships beside hermetic, in the same
   # archive: allow installs it from there.
-  - main: ./cmd/hermetic-launch
+  - id: hermetic-launch
+    main: ./cmd/hermetic-launch
     binary: hermetic-launch
     env:
       - CGO_ENABLED=0
