@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"time"
 
-	filesystem "github.com/forkcloser/go-filesystem"
-	xos "github.com/forkcloser/go-xos"
+	filesystem "go.farcloser.world/filesystem"
+	xos "go.farcloser.world/xos"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/lockfile"

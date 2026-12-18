@@ -14,9 +14,8 @@ import (
 	"github.com/sigstore/sigstore-go/pkg/root"
 	"github.com/sigstore/sigstore-go/pkg/tuf"
 	"github.com/theupdateframework/go-tuf/v2/metadata"
-
-	"github.com/forkcloser/go-filesystem/flock"
-	xos "github.com/forkcloser/go-xos"
+	"go.farcloser.world/filesystem/flock"
+	xos "go.farcloser.world/xos"
 )
 
 const (

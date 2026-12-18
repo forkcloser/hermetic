@@ -3,7 +3,7 @@ package root
 import (
 	"fmt"
 
-	"github.com/forkcloser/go-filesystem/dirs"
+	"go.farcloser.world/filesystem/dirs"
 )
 
 // application names hermetic's directories under the platform's.

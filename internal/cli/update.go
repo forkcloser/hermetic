@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	xos "github.com/forkcloser/go-xos"
+	xos "go.farcloser.world/xos"
 
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/project"

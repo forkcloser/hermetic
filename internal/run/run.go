@@ -14,7 +14,7 @@ import (
 	"runtime"
 	"strings"
 
-	xos "github.com/forkcloser/go-xos"
+	xos "go.farcloser.world/xos"
 )
 
 // ErrNotFound is the error for a command the environment does not provide.

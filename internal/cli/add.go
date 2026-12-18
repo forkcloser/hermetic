@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	xos "github.com/forkcloser/go-xos"
+	xos "go.farcloser.world/xos"
 
 	"github.com/forkcloser/hermetic/internal/github"
 	"github.com/forkcloser/hermetic/internal/manifest"

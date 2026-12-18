@@ -22,14 +22,14 @@ golangci:
               - github.com/forkcloser/go-toml
               # The fleet's digest type, and its verifiers of what a publisher
               # signed: minisign, OpenPGP and CMS.
-              - github.com/forkcloser/go-integrity
+              - go.farcloser.world/integrity
               # The fleet's file primitives: where an application keeps its files,
               # file locks, a write that replaces a file whole; and os itself with
               # files that can be renamed while open on Windows.
-              - github.com/forkcloser/go-filesystem
-              - github.com/forkcloser/go-xos
+              - go.farcloser.world/filesystem
+              - go.farcloser.world/xos
               # The fleet's HTTP transports, by level of TLS: internal/fetch alone.
-              - github.com/forkcloser/go-xhttp
+              - go.farcloser.world/xhttp
               # The fleet's xz and zstd readers: the standard library has neither.
               - github.com/forkcloser/go-compress
               # The reference verifier of sigstore bundles, and the TUF client

@@ -14,7 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	xos "github.com/forkcloser/go-xos"
+	xos "go.farcloser.world/xos"
 
 	"github.com/forkcloser/hermetic/internal/locate"
 	"github.com/forkcloser/hermetic/internal/lockfile"

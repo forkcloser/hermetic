@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/forkcloser/go-integrity/openpgp/openpgptest"
+	"go.farcloser.world/integrity/openpgp/openpgptest"
 
 	"github.com/forkcloser/hermetic/internal/cli"
 	"github.com/forkcloser/hermetic/internal/digest"
