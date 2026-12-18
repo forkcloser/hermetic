@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"io"
 
-	integrity "github.com/forkcloser/go-integrity"
-	"github.com/forkcloser/go-integrity/openpgp"
+	integrity "go.farcloser.world/integrity"
+	"go.farcloser.world/integrity/openpgp"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/fetch"

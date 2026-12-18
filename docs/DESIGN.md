@@ -62,17 +62,17 @@ Three kinds of file, three writers, no overlap:
   program runs the initialisers of every package linked into it before `main`, so a
   launcher sharing a binary with the verifier would pay for, and be exposed to, the
   verifier's whole dependency tree on every call. `hermetic-launch` links the
-  standard library, and of what is not, only `forkcloser/go-xos` and
-  `forkcloser/go-filesystem`: file primitives of ours that link the standard
+  standard library, and of what is not, only `go.farcloser.world/xos` and
+  `go.farcloser.world/filesystem`: file primitives of ours that link the standard
   library alone themselves. A test asserts its dependency list, theirs included.
-  It opens and reads its files through `go-xos`, as hermetic does everywhere, so
+  It opens and reads its files through `xos`, as hermetic does everywhere, so
   that on Windows a file one process has open can still be replaced by another:
   the index a launcher is reading, by the hermetic that writes it anew.
   When it cannot answer from the index, it runs `hermetic` and lets it decide.
 - **D3b. The launcher is told its root; it does not compute it.** It has to be
   told which hermetic to ask, so it is told the rest in the same file, and reads
   no variable to find it. (`root` reads the platform's directories through
-  `go-filesystem`, which the launcher may link: it could compute the root, and
+  `filesystem`, which the launcher may link: it could compute the root, and
   does not need to.) `allow` writes `launch.json` in
   the data directory, beside `bin/` and `libexec/`: the state directory, the links
   directory, the root's one directory when it has one, and the hermetic that wrote
@@ -87,8 +87,8 @@ Three kinds of file, three writers, no overlap:
   name, where a restored store is checked (D5); its entries are safe only while a
   live process holds a lock on them, where hermetic replaces itself with the
   tool; and it has no unpacked trees. What the two share is underneath: the digest
-  type, which the store takes from `go-integrity`, and the file locks, which are
-  `go-filesystem`'s. A lock is on a file the store makes, never on a directory. The store
+  type, which the store takes from `integrity`, and the file locks, which are
+  `filesystem`'s. A lock is on a file the store makes, never on a directory. The store
   is an internal package; its blob half is the part a cache could later be built
   on.
 - **D5. Everything a cached store could change is pinned in the lock.** The lock
@@ -139,7 +139,7 @@ $HERMETIC_HOME/
 ```
 
 `HERMETIC_HOME` names that one directory. Unset, the same tree is laid over the
-platform's directories, named by `go-filesystem`'s `dirs`: `config.toml`,
+platform's directories, named by `filesystem`'s `dirs`: `config.toml`,
 `policy.toml` and the global manifest in the configuration directory; `store/trees`,
 `bin/`, `libexec/`, `launch.json` and `shared/` in the data directory; `verified/`, `trust/` and
 `projects/` in the state directory; `store/blobs` in the cache directory. The trees
@@ -402,7 +402,7 @@ an approved name excepted (R7).
 - **D18. SLSA provenance is verified when it is a bundle.** Older generator output,
   a DSSE envelope without a bundle, needs a transparency-log lookup; it is added
   when a package needs it, without `slsa-verifier`.
-- **D19. minisign is verified by the fleet's library** (`forkcloser/go-integrity`,
+- **D19. minisign is verified by the fleet's library** (`go.farcloser.world/integrity`,
   `minisign`, which grew here), in its two forms; the key says which.
   An Ed25519 key signs a BLAKE2b-512 prehash, and signs the signature and the
   trusted comment again (`.minisig`); a signature of the file itself, which
@@ -414,7 +414,7 @@ an approved name excepted (R7).
   other. The package is small and fuzzed; its one dependency is
   `golang.org/x/crypto/blake2b`, a hash the standard library does not have.
 - **D20. OpenPGP is verified by the fleet's library.** The verifier limen wrote
-  for `limen pins` grew here and moved to `forkcloser/go-integrity`
+  for `limen pins` grew here and moved to `go.farcloser.world/integrity`
   (`openpgp`: version 4 keys and signatures, RSA and Ed25519, SHA-2 only,
   clearsigned text and detached binary signatures; the key pinned is the one
   key a signature is checked with). The entry pins the key by its whole
@@ -452,7 +452,7 @@ an approved name excepted (R7).
 - **D23. One door.** `fetch` is the only package that opens a connection: TLS 1.3
   with post-quantum hybrid key exchange required (H5), the forge credential per
   host, mirror rewrites and the added CA from the host configuration, and offline
-  mode as an error naming the URL. The transports are `forkcloser/go-xhttp`'s,
+  mode as an error naming the URL. The transports are `go.farcloser.world/xhttp`'s,
   and the levels are its own: any hybrid by default; for a package that carries
   `opt-out.tls-classical`, TLS 1.3 with the curve P-384 or P-521 alone as well;
   for one that carries `opt-out.tls-legacy`, TLS as Go defaults it, 1.2 and the
@@ -461,7 +461,7 @@ an approved name excepted (R7).
   transport's, for every connection it makes, so `fetch` keeps one transport for
   each and picks by the package a request is for; no request falls back. The
   error for a host that refuses names the host and the opt-outs left to it.
-  go-xhttp also ends an exchange the server leaves silent for a minute, the
+  xhttp also ends an exchange the server leaves silent for a minute, the
   read of a body included, and sends a credential to its host alone, never
   after a redirect from another.
 - Downloads resume by range with a strong validator, so a file republished mid-way
@@ -513,11 +513,11 @@ an approved name excepted (R7).
 | Need | From | To add, and where |
 |---|---|---|
 | TOML | `forkcloser/go-toml` | nothing |
-| Files | `forkcloser/go-filesystem` (atomic write, `flock`, `dirs`) on `forkcloser/go-xos`; the standard library's `os.Root` inside a tree | nothing |
+| Files | `go.farcloser.world/filesystem` (atomic write, `flock`, `dirs`) on `go.farcloser.world/xos`; the standard library's `os.Root` inside a tree | nothing |
 | Archives | the standard library for tar, gzip, bzip2 and zip; `forkcloser/compress` for xz and zstd | nothing: the store writes every entry itself, through a handle on the tree |
-| Digests | `forkcloser/go-integrity` `digest`, held to SHA-256 by `internal/digest` | nothing; the tree digest is the store's |
-| HTTP | `forkcloser/go-xhttp`: its transports and TLS levels (D23), over the standard library's client | nothing |
-| minisign, OpenPGP, CMS | `forkcloser/go-integrity` | nothing |
+| Digests | `go.farcloser.world/integrity` `digest`, held to SHA-256 by `internal/digest` | nothing; the tree digest is the store's |
+| HTTP | `go.farcloser.world/xhttp`: its transports and TLS levels (D23), over the standard library's client | nothing |
+| minisign, OpenPGP, CMS | `go.farcloser.world/integrity` | nothing |
 | sigstore | `sigstore-go` | nothing |
 | Errors, exit codes | the standard library's `errors`: a sentinel per class, mapped to its exit code in `internal/cli` | nothing |
 | CLI parsing | the standard library's `flag` | nothing |
@@ -591,7 +591,7 @@ opt-out. None of them changes a requirement (principle 12).
   `raw.githubusercontent.com`, `dl.google.com`, `static.rust-lang.org`,
   `ziglang.org` and sigstore's hosts accept it. Tried again on 2026-12-13, one
   exchange at a time under TLS 1.3: the two take X25519 and P-256 and nothing
-  else, no hybrid and no long curve, which is below go-xhttp's classical level.
+  else, no hybrid and no long curve, which is below xhttp's classical level.
   Until GitHub offers better, every package whose source is a GitHub repository
   carries `opt-out.tls-legacy`, and says so in `list`.
 - **A forge credential in every recipe's environment.** Passed only where the

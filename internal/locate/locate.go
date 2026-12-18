@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	xos "github.com/forkcloser/go-xos"
+	xos "go.farcloser.world/xos"
 )
 
 // ErrNone is the error for a directory that is in no project.

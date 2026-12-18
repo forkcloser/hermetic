@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	xos "github.com/forkcloser/go-xos"
+	xos "go.farcloser.world/xos"
 )
 
 // An entry is on disk before the store says it checked it: a mark that survived a

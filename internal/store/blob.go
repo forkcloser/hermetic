@@ -6,7 +6,7 @@ import (
 	"io/fs"
 	"os"
 
-	xos "github.com/forkcloser/go-xos"
+	xos "go.farcloser.world/xos"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 )

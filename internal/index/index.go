@@ -16,7 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 
-	xos "github.com/forkcloser/go-xos"
+	xos "go.farcloser.world/xos"
 
 	"github.com/forkcloser/hermetic/internal/seal"
 )

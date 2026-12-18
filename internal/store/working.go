@@ -6,8 +6,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/forkcloser/go-filesystem/flock"
-	xos "github.com/forkcloser/go-xos"
+	"go.farcloser.world/filesystem/flock"
+	xos "go.farcloser.world/xos"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 )

@@ -239,7 +239,7 @@ What is there, and holds:
   `hermetic-launch`: it runs the name as the project of the current directory
   provides it, sealed as under `exec`, from what hermetic last prepared, and asks
   hermetic when the manifest, the lock, the approval or the host configuration
-  changed since. It links the standard library, with `go-xos` and `go-filesystem`
+  changed since. It links the standard library, with `xos` and `filesystem`
   at most, and reads no manifest.
 - An approval covers every working tree of the repository, and a later version of
   what was allowed. A changed source, signer, opt-out, variable or `PATH`

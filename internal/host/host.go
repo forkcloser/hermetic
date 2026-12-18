@@ -17,8 +17,9 @@ import (
 	"slices"
 	"strings"
 
+	xos "go.farcloser.world/xos"
+
 	toml "github.com/forkcloser/go-toml"
-	xos "github.com/forkcloser/go-xos"
 )
 
 const (
