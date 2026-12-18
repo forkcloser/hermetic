@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/forkcloser/go-integrity/cms"
+	"go.farcloser.world/integrity/cms"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/fetch"

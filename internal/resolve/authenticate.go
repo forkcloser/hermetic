@@ -9,8 +9,8 @@ import (
 	"io"
 	"strings"
 
-	integrity "github.com/forkcloser/go-integrity"
-	"github.com/forkcloser/go-integrity/minisign"
+	integrity "go.farcloser.world/integrity"
+	"go.farcloser.world/integrity/minisign"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/fetch"

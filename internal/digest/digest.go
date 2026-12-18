@@ -5,7 +5,7 @@
 // anything but a digest hermetic accepts or the zero value. [Parse] is the only
 // way in from text; [Of] and [Hash.Digest] are the only ways in from content.
 //
-// The type and its text form are go-integrity's, which knows more algorithms
+// The type and its text form are integrity's, which knows more algorithms
 // than hermetic accepts: this package is where the others are refused.
 package digest
 
@@ -13,7 +13,7 @@ import (
 	"errors"
 	"fmt"
 
-	integrity "github.com/forkcloser/go-integrity/digest"
+	integrity "go.farcloser.world/integrity/digest"
 )
 
 // ErrMalformed is the error of [Parse] for text that is not a digest hermetic

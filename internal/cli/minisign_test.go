@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/forkcloser/go-integrity/minisign/minisigntest"
+	"go.farcloser.world/integrity/minisign/minisigntest"
 
 	"github.com/forkcloser/hermetic/internal/cli"
 	"github.com/forkcloser/hermetic/internal/digest"

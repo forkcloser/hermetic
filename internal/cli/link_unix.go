@@ -8,7 +8,7 @@ import (
 	"io/fs"
 	"os"
 
-	xos "github.com/forkcloser/go-xos"
+	xos "go.farcloser.world/xos"
 )
 
 // linkName makes path a symbolic link to the launcher, replacing a link that

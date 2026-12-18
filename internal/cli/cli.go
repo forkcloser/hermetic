@@ -30,9 +30,9 @@ import (
 	"strings"
 	"time"
 
-	filesystem "github.com/forkcloser/go-filesystem"
-	"github.com/forkcloser/go-filesystem/flock"
-	xos "github.com/forkcloser/go-xos"
+	filesystem "go.farcloser.world/filesystem"
+	"go.farcloser.world/filesystem/flock"
+	xos "go.farcloser.world/xos"
 
 	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/github"

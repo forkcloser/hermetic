@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/forkcloser/go-integrity/cms/cmstest"
+	"go.farcloser.world/integrity/cms/cmstest"
 
 	"github.com/forkcloser/hermetic/internal/cli"
 	"github.com/forkcloser/hermetic/internal/manifest"

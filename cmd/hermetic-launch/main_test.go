@@ -28,7 +28,7 @@ func TestTheLauncherLinksLittle(t *testing.T) {
 	}
 
 	allowed := func(dependency string) bool {
-		for _, primitives := range []string{"github.com/forkcloser/go-xos", "github.com/forkcloser/go-filesystem"} {
+		for _, primitives := range []string{"go.farcloser.world/xos", "go.farcloser.world/filesystem"} {
 			if dependency == primitives || strings.HasPrefix(dependency, primitives+"/") {
 				return true
 			}

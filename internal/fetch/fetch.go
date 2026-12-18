@@ -1,7 +1,7 @@
 // Package fetch is hermetic's one door to the network: nothing else opens a
 // connection.
 //
-// Every connection is HTTPS, at one of three of go-xhttp's levels. Unless told
+// Every connection is HTTPS, at one of three of xhttp's levels. Unless told
 // otherwise it is TLS 1.3 with a post-quantum hybrid key exchange, and a host
 // that offers less is refused. A request for a package whose manifest entry
 // settles for less by name is made at the level it names, and no other request
@@ -22,7 +22,7 @@ import (
 	"strconv"
 	"time"
 
-	xhttp "github.com/forkcloser/go-xhttp"
+	xhttp "go.farcloser.world/xhttp"
 )
 
 var (
