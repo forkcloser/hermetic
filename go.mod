@@ -9,7 +9,8 @@ require (
 	github.com/sigstore/sigstore-go v1.4.1
 	github.com/theupdateframework/go-tuf/v2 v2.4.2
 	go.farcloser.world/filesystem v0.0.0-20261218044212-c77139fb41e1
-	go.farcloser.world/integrity v0.0.0-20261218052437-77548118c36f
+	go.farcloser.world/integrity v0.0.0-20261219192951-b9ec8530db14
+	go.farcloser.world/trust v0.0.0-20261219192110-6f89d2607edb
 	go.farcloser.world/xhttp v0.0.0-20261218041929-46c6df851399
 	go.farcloser.world/xos v1.0.0-rc.1.0.20261218041943-1ef59e0080c0
 )
@@ -77,9 +78,9 @@ require (
 	go.opentelemetry.io/otel/metric v1.47.0 // indirect
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
-	golang.org/x/crypto v0.61.0 // indirect
+	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/mod v0.43.0 // indirect
-	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/term v0.49.0 // indirect
