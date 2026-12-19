@@ -23,6 +23,7 @@ limen pinned in a manifest, builds, passes its whole test suite and lints under
 and runs its tools sealed. Windows is built and linted for, and was not run.
 
 ```
+hermetic init --platforms <list>   make this directory a project, for those platforms
 hermetic add <owner>/<repo>[@<v>]  describe a tool from its release on GitHub, and lock it
 hermetic remove <tool>             take a tool out of the manifest and the lock
 hermetic lock                      resolve the manifest into the lock, verifying
