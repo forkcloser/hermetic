@@ -402,7 +402,7 @@ an approved name excepted (R7).
 - **D18. SLSA provenance is verified when it is a bundle.** Older generator output,
   a DSSE envelope without a bundle, needs a transparency-log lookup; it is added
   when a package needs it, without `slsa-verifier`.
-- **D19. minisign is verified by the fleet's library** (`go.farcloser.world/integrity`,
+- **D19. minisign is verified by the fleet's library** (`go.farcloser.world/trust`,
   `minisign`, which grew here), in its two forms; the key says which.
   An Ed25519 key signs a BLAKE2b-512 prehash, and signs the signature and the
   trusted comment again (`.minisig`); a signature of the file itself, which
@@ -414,7 +414,7 @@ an approved name excepted (R7).
   other. The package is small and fuzzed; its one dependency is
   `golang.org/x/crypto/blake2b`, a hash the standard library does not have.
 - **D20. OpenPGP is verified by the fleet's library.** The verifier limen wrote
-  for `limen pins` grew here and moved to `go.farcloser.world/integrity`
+  for `limen pins` grew here and moved to `go.farcloser.world/trust`
   (`openpgp`: version 4 keys and signatures, RSA and Ed25519, SHA-2 only,
   clearsigned text and detached binary signatures; the key pinned is the one
   key a signature is checked with). The entry pins the key by its whole
@@ -517,7 +517,7 @@ an approved name excepted (R7).
 | Archives | the standard library for tar, gzip, bzip2 and zip; `forkcloser/compress` for xz and zstd | nothing: the store writes every entry itself, through a handle on the tree |
 | Digests | `go.farcloser.world/integrity` `digest`, held to SHA-256 by `internal/digest` | nothing; the tree digest is the store's |
 | HTTP | `go.farcloser.world/xhttp`: its transports and TLS levels (D23), over the standard library's client | nothing |
-| minisign, OpenPGP, CMS | `go.farcloser.world/integrity` | nothing |
+| minisign, OpenPGP, CMS | `go.farcloser.world/trust` | nothing |
 | sigstore | `sigstore-go` | nothing |
 | Errors, exit codes | the standard library's `errors`: a sentinel per class, mapped to its exit code in `internal/cli` | nothing |
 | CLI parsing | the standard library's `flag` | nothing |
