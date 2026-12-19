@@ -75,6 +75,9 @@ const (
 )
 
 const usage = `usage:
+  hermetic init --platforms <platform>[,<platform>]…
+                                   make this directory a project: a manifest
+                                   for those platforms, with no tool yet
   hermetic add <owner>/<repository>[@<version>] [--name <name>] [--signer <workflow>]
                [--ref <ref>] [--exclude <platform>=<why>]… [--opt-out <protection>=<why>]…
                                    describe a tool from its release on GitHub,
@@ -215,6 +218,10 @@ func (a App) Run(ctx context.Context) int {
 
 	fmt.Fprintf(a.Stderr, "error: %v\n", err)
 
+	if errors.Is(err, project.ErrNone) {
+		fmt.Fprintln(a.Stderr, "to make this directory a project: hermetic init --platforms <platform>[,<platform>]…")
+	}
+
 	if errors.Is(err, fetch.ErrLimited) && !slices.ContainsFunc(a.Environ, func(set string) bool {
 		token, found := strings.CutPrefix(set, root.GitHubTokenVariable+"=")
 
@@ -264,6 +271,8 @@ func (a App) dispatch(ctx context.Context) error {
 	switch command {
 	case "version":
 		return a.version(arguments)
+	case "init":
+		return a.start(arguments)
 	case "lock":
 		return a.lock(ctx, arguments)
 	case "add":
