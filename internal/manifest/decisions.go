@@ -10,8 +10,8 @@ import (
 
 // Decisions is the digest of everything the manifest decides for whoever types
 // one of its names: each tool and artifact with where it comes from and who
-// vouches for it, the variables set and asked for, and the directories added to
-// PATH. Versions are not part of it; [Manifest.Versions] has them. Neither are
+// vouches for it, the variables set and asked for, the directories added to PATH, and
+// the programs of the host run by name. Versions are not part of it; [Manifest.Versions] has them. Neither are
 // the platforms, the cooldown or the hermetic required, which change nothing a
 // name runs.
 //
@@ -41,6 +41,12 @@ func (m Manifest) Decisions() digest.Digest {
 
 	for _, name := range m.PassEnv {
 		lines = append(lines, line("pass-env", name))
+	}
+
+	for system, programs := range m.System {
+		for name, file := range programs {
+			lines = append(lines, line("system."+system+"."+name, file))
+		}
 	}
 
 	// The order of PATH is a decision: an earlier directory wins.

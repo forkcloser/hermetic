@@ -181,7 +181,7 @@ source = "` + r.publisher.URL + `/greet/{version}/greet-{os}-{arch}{exe}"
 unpack = "none"
 provides = { greet = "greet-{os}-{arch}{exe}" }
 opt-out.authenticity = "a test's tool, signed by nobody"
-`
+` + hostShell()
 
 	if err := errors.Join(
 		os.MkdirAll(filepath.Join(r.project, manifest.Directory), 0o755),
@@ -189,6 +189,17 @@ opt-out.authenticity = "a test's tool, signed by nobody"
 	); err != nil {
 		r.t.Fatal(err)
 	}
+}
+
+// hostShell is the manifest's table that names the host's shell, the one
+// [inShell] runs: a test that runs a line of shell names what runs it, as a
+// project does.
+func hostShell() string {
+	if runtime.GOOS == "windows" {
+		return "\n[system.windows]\ncmd = '" + os.Getenv("SystemRoot") + `\System32\cmd.exe` + "'\n"
+	}
+
+	return "\n[system." + runtime.GOOS + "]\nsh = \"/bin/sh\"\n"
 }
 
 func (r rig) environ(extra ...string) []string {
@@ -343,7 +354,7 @@ func TestExplain(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		wants = append(wants,
 			"HOME (value not shown)\tos\n",
-			"/bin:"+filepath.Join(rigged.project, "scripts")+":/usr/bin:/bin:/usr/sbin:/sbin\thermetic\n",
+			"/bin:"+filepath.Join(rigged.project, "scripts")+"\thermetic\n",
 		)
 	}
 

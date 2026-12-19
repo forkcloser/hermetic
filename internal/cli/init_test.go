@@ -3,12 +3,14 @@ package cli_test
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/forkcloser/hermetic/internal/cli"
 	"github.com/forkcloser/hermetic/internal/manifest"
+	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/root"
 	"github.com/forkcloser/hermetic/internal/store/storetest"
 )
@@ -97,13 +99,124 @@ func TestInitMakesADirectoryAProject(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if want := "schema = 1\nplatforms = [\"linux/amd64\", \"darwin/arm64\"]\n"; string(content) != want {
+	// The platforms as listed, then a shell, the text tools, git and what
+	// signs on macOS, for each operating system that has them.
+	want := `schema = 1
+platforms = ["linux/amd64", "darwin/arm64"]
+
+[system.darwin]
+awk = "/usr/bin/awk"
+bash = "/bin/bash"
+cmp = "/usr/bin/cmp"
+codesign = "/usr/bin/codesign"
+diff = "/usr/bin/diff"
+ditto = "/usr/bin/ditto"
+git = "/usr/bin/git"
+grep = "/usr/bin/grep"
+security = "/usr/bin/security"
+sed = "/usr/bin/sed"
+sh = "/bin/sh"
+xcode-select = "/usr/bin/xcode-select"
+xcrun = "/usr/bin/xcrun"
+
+[system.linux]
+awk = "/usr/bin/awk"
+bash = "/bin/bash"
+cmp = "/usr/bin/cmp"
+diff = "/usr/bin/diff"
+git = "/usr/bin/git"
+grep = "/usr/bin/grep"
+sed = "/usr/bin/sed"
+sh = "/bin/sh"
+`
+	if string(content) != want {
 		t.Errorf("the manifest is %q, want %q", content, want)
 	}
 
 	// The project is one now, with no tool.
 	if ran := made.run(made.dir, nil, "list"); ran != (outcome{0, "", ""}) {
 		t.Errorf("list in the new project: %+v", ran)
+	}
+}
+
+func TestInitNamesNoProgramOfTheHostWhenToldNone(t *testing.T) {
+	t.Parallel()
+
+	for title, test := range map[string]struct {
+		args []string
+		want string
+	}{
+		"none": {
+			[]string{"init", "--platforms", "linux/amd64,darwin/arm64", "--system", "none"},
+			"schema = 1\nplatforms = [\"linux/amd64\", \"darwin/arm64\"]\n",
+		},
+		// Windows has no program a project takes from it by default.
+		"Windows alone": {
+			[]string{"init", "--platforms", "windows/amd64,windows/arm64"},
+			"schema = 1\nplatforms = [\"windows/amd64\", \"windows/arm64\"]\n",
+		},
+	} {
+		made := newFresh(t)
+
+		if ran := made.run(made.dir, nil, test.args...); ran.status != 0 {
+			t.Fatalf("%s: init: %+v", title, ran)
+		}
+
+		content, err := os.ReadFile(manifestOf(made.dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if string(content) != test.want {
+			t.Errorf("%s: the manifest is %q, want %q", title, content, test.want)
+		}
+	}
+}
+
+func TestWhatInitNamesOfTheHostIsThere(t *testing.T) {
+	t.Parallel()
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if host.OS() == "windows" {
+		t.Skip("init names no program of a Windows host")
+	}
+
+	made := newFresh(t)
+
+	for _, command := range [][]string{{"init", "--platforms", host.String()}, {"lock"}} {
+		if ran := made.run(made.dir, nil, command...); ran.status != 0 {
+			t.Fatalf("%v: %+v", command, ran)
+		}
+	}
+
+	// Every program init names is checked before a command runs: one this host
+	// lacked would refuse this.
+	var stdout, stderr bytes.Buffer
+
+	command := exec.CommandContext(
+		t.Context(),
+		os.Args[0],
+		"exec",
+		"--",
+		"sh",
+		"-c",
+		"echo sealed | sed s/sealed/named/",
+	)
+	command.Dir = made.dir
+	command.Env = []string{root.HomeVariable + "=" + made.home, "HOME=" + made.home, asHermetic + "=1"}
+	command.Stdout, command.Stderr = &stdout, &stderr
+
+	if err = command.Run(); err != nil || stdout.String() != "named\n" {
+		t.Errorf(
+			"a command in a project init made: %v, stdout %q, stderr %q",
+			err,
+			stdout.String(),
+			said(stderr.String()),
+		)
 	}
 }
 
@@ -179,6 +292,7 @@ func TestInitRefusesPlatformsItCannotWrite(t *testing.T) {
 		"an empty one":    {[]string{"init", "--platforms", "linux/amd64,"}, "known:"},
 		"an argument":     {[]string{"init", "--platforms", "linux/amd64", "here"}, "usage:"},
 		"an unknown flag": {[]string{"init", "--force"}, "usage:"},
+		"an unknown set":  {[]string{"init", "--platforms", "linux/amd64", "--system", "all"}, "default or none"},
 	} {
 		ran := made.run(made.dir, nil, test.args...)
 		if ran.status != cli.ExitUsage || !strings.Contains(ran.stderr, test.says) || ran.stdout != "" {

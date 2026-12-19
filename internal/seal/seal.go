@@ -57,8 +57,7 @@ const windows = "windows"
 type Rules struct {
 	// Tools is the directory holding the project's tools, first on PATH.
 	Tools string
-	// Path is the directories the project adds to PATH, after its tools and
-	// before the operating system's.
+	// Path is the directories the project adds to PATH, after its tools.
 	Path []string
 	// Host names the caller's variables the host configuration passes; a name
 	// ending in "*" stands for every name that starts with what precedes it.
@@ -102,7 +101,7 @@ func Environment(rules Rules, caller []string, goos string) []Variable {
 		sealed.put(name, value, LayerEnv)
 	}
 
-	sealed.put(pathVariable, path(rules.Tools, rules.Path, caller, goos), LayerHermetic)
+	sealed.put(pathVariable, path(rules.Tools, rules.Path, goos), LayerHermetic)
 
 	if rules.Home != "" {
 		sealed.put(homeVariable, rules.Home, LayerHermetic)
@@ -165,42 +164,16 @@ func Strings(variables []Variable) []string {
 	return environ
 }
 
-// path is the sealed PATH: the project's tools, then the directories it adds,
-// then the operating system's base directories.
-func path(tools string, added, caller []string, goos string) string {
+// path is the sealed PATH: the project's tools, then the directories it adds.
+// No directory of the operating system is on it: a program of the host the
+// project runs is one it names, which is then among its tools.
+func path(tools string, added []string, goos string) string {
 	separator := ":"
 	if goos == windows {
 		separator = ";"
 	}
 
-	directories := append([]string{tools}, added...)
-
-	return strings.Join(append(directories, baseDirectories(caller, goos)...), separator)
-}
-
-// baseDirectories is where the operating system keeps its own commands. On
-// Windows they hang on the system directory, which only the caller's environment
-// names.
-func baseDirectories(caller []string, goos string) []string {
-	if goos != windows {
-		return []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin"}
-	}
-
-	systemRoot := ""
-
-	for _, entry := range caller {
-		if name, value, _ := strings.Cut(entry, "="); strings.EqualFold(name, "SYSTEMROOT") {
-			systemRoot = value
-		}
-	}
-
-	if systemRoot == "" {
-		return nil
-	}
-
-	system32 := systemRoot + `\System32`
-
-	return []string{system32, systemRoot, system32 + `\Wbem`, system32 + `\WindowsPowerShell\v1.0`}
+	return strings.Join(append([]string{tools}, added...), separator)
 }
 
 // osVariables is the caller's variables a process needs whatever it is. A name

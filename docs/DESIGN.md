@@ -558,8 +558,8 @@ with the aqua-based hermetic today, and where each lands here. Read from limen a
 | A local registry file, plus the aqua standard registry at a moving ref. | The baseline's entries carry their descriptions, or name hermetic's own registry (slice 4). The aqua importer is not needed by the fleet. |
 | A committed `policy.yaml` allowing two registries, and `hermetic policy allow`. | No project policy. `hermetic allow` approves what the manifest decides (R6). |
 | Recipes build `PATH` as the root's `bin` plus the base directories, and neutralise `GOFLAGS`, `GOROOT`, `GOPROXY` and kin by hand. | `just` typed by name runs sealed (R5); those variables never pass (R2). |
-| On Windows, the pins are prepended to the runner's whole `PATH`, for want of a base list; `bash` is the runner's Git for Windows. | The Windows base directories are named (R1). The baseline's Git for Windows entry provides `bash` and `git` with the coreutils (R14). |
-| Xcode's own `git` and `clang` are put ahead of `/usr/bin` by the recipes, from `xcode-select -p`. | Unchanged: a recipe may still extend the `PATH` it was given. The seal constrains what the manifest adds, not what the project's code does. |
+| On Windows, the pins are prepended to the runner's whole `PATH`, for want of a base list; `bash` is the runner's Git for Windows. | No directory of the runner is on the sealed `PATH` (R1). The baseline's Git for Windows entry provides `bash` and `git` with the coreutils (R14). |
+| Xcode's own `git` and `clang` are put ahead of `/usr/bin` by the recipes, from `xcode-select -p`. | `/usr/bin` is not on the sealed `PATH`: the baseline names the host's `git` (R1), and a recipe may still extend the `PATH` it was given. The seal constrains what the manifest adds, not what the project's code does. |
 | `hermetic install -l` at every recipe run plants links; a tool is fetched at first use. | The cold path (R16, D14b). |
 | CI exports `HERMETIC_CONFIG` so that steps outside the checkout resolve the job's pins. | `HERMETIC_PROJECT` (R4b). |
 | The release lane hands `HERMETIC_ROOT_DIR` and `HERMETIC_CONFIG` to goreleaser's SBOM hook so that `syft` resolves. | A tool with no environment of its own is a direct link into the store and needs no variable (D14). |
@@ -581,8 +581,9 @@ Uses the fleet has today that this design gives up, or serves only under a named
 opt-out. None of them changes a requirement (principle 12).
 
 - **Tools found on the ambient `PATH`.** Recipes locate `brew` and `gpg` with
-  `command -v`. A sealed `just` has no ambient `PATH`, and the base directories hold
-  neither. Such a recipe is run outside the seal, or the tool is pinned.
+  `command -v`. A sealed `just` has no ambient `PATH` and no directory of the
+  operating system. Such a recipe is run outside the seal, or the tool is pinned,
+  or the manifest names the host's file (R1).
 - **The runner's own Git and bash on Windows.** Not in the sealed `PATH`; the
   project declares them (R14).
 - **GitHub without the hybrid key exchange.** A handshake offering only

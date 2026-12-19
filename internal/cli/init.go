@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -27,14 +28,17 @@ const projectDirectoryMode = 0o755
 // project is used on, and no tool. The directory is the working directory, or
 // the one the environment names as the project.
 func (a App) start(arguments []string) error {
-	var listed string
+	listed, profile := "", systemDefault
 
-	rest, err := flags("init", arguments, func(set *flag.FlagSet) { set.StringVar(&listed, "platforms", "", "") })
+	rest, err := flags("init", arguments, func(set *flag.FlagSet) {
+		set.StringVar(&listed, "platforms", "", "")
+		set.StringVar(&profile, "system", systemDefault, "")
+	})
 	if err != nil || len(rest) != 0 {
 		return errUsage
 	}
 
-	content, err := started(listed)
+	content, err := started(listed, profile)
 	if err != nil {
 		return err
 	}
@@ -109,9 +113,59 @@ func (a App) unclaimed(named string) (string, error) {
 	return dir, nil
 }
 
+// The sets of programs of the host init writes for a project to run by name.
+const (
+	// systemDefault is a shell, the text tools a script takes for granted, git,
+	// and on macOS what signs and packages.
+	systemDefault = "default"
+	// systemNone is none: the project runs what it pins and nothing else.
+	systemNone = "none"
+)
+
+// hostPrograms is the default set, by operating system: the files as the
+// system itself installs them. Windows has none: its shell and its git are
+// tools a project pins.
+func hostPrograms() map[string][]string {
+	common := []string{
+		`awk = "/usr/bin/awk"`, `bash = "/bin/bash"`, `cmp = "/usr/bin/cmp"`, `diff = "/usr/bin/diff"`,
+		`git = "/usr/bin/git"`, `grep = "/usr/bin/grep"`, `sed = "/usr/bin/sed"`, `sh = "/bin/sh"`,
+	}
+
+	return map[string][]string{
+		"linux": common,
+		"darwin": slices.Sorted(slices.Values(slices.Concat(common, []string{
+			`codesign = "/usr/bin/codesign"`, `ditto = "/usr/bin/ditto"`, `security = "/usr/bin/security"`,
+			`xcode-select = "/usr/bin/xcode-select"`, `xcrun = "/usr/bin/xcrun"`,
+		}))),
+	}
+}
+
+// hostTables is the manifest's tables for a set of programs of the host, one
+// for each of the operating systems that has some.
+func hostTables(profile string, systems []string) string {
+	var tables strings.Builder
+
+	if profile != systemDefault {
+		return ""
+	}
+
+	for _, system := range slices.Sorted(slices.Values(systems)) {
+		if programs := hostPrograms()[system]; len(programs) > 0 {
+			tables.WriteString("\n[system." + system + "]\n" + strings.Join(programs, "\n") + "\n")
+		}
+	}
+
+	return tables.String()
+}
+
 // started is the manifest of a project that has no tool yet, for the platforms
-// listed, separated by commas.
-func started(listed string) ([]byte, error) {
+// listed, separated by commas, with a set of programs of the host to run by
+// name.
+func started(listed, profile string) ([]byte, error) {
+	if profile != systemDefault && profile != systemNone {
+		return nil, fmt.Errorf("%w: --system is %s or %s", errUsage, systemDefault, systemNone)
+	}
+
 	if listed == "" {
 		known := make([]string, 0, len(platform.All()))
 		for _, each := range platform.All() {
@@ -124,7 +178,7 @@ func started(listed string) ([]byte, error) {
 		)
 	}
 
-	quoted := []string{}
+	var quoted, systems []string
 
 	for name := range strings.SplitSeq(listed, ",") {
 		parsed, err := platform.Parse(strings.TrimSpace(name))
@@ -133,11 +187,14 @@ func started(listed string) ([]byte, error) {
 		}
 
 		quoted = append(quoted, strconv.Quote(parsed.String()))
+
+		if !slices.Contains(systems, parsed.OS()) {
+			systems = append(systems, parsed.OS())
+		}
 	}
 
-	content := []byte(
-		"schema = " + strconv.Itoa(manifest.Schema) + "\nplatforms = [" + strings.Join(quoted, ", ") + "]\n",
-	)
+	content := []byte("schema = " + strconv.Itoa(manifest.Schema) + "\nplatforms = [" +
+		strings.Join(quoted, ", ") + "]\n" + hostTables(profile, systems))
 
 	// What init writes is read as any manifest is: a platform listed twice is
 	// refused here, before a file says it.

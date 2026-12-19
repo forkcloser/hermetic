@@ -14,6 +14,9 @@
 //	requires = { hermetic = ">= 1.2.0" }
 //	cooldown = { default = "3d", "github:acme/*" = "0" }
 //
+//	[system.darwin]
+//	git = "/usr/bin/git"
+//
 //	[tools.fmt]
 //	source = "https://example.org/fmt/{tag}/fmt_{version}_{os}_{arch}.{ext}"
 //	version = "1.4.2"
@@ -98,6 +101,10 @@ type Manifest struct {
 	PassEnv []string
 	// Path is the directories the project adds to PATH, as written.
 	Path []string
+	// System is the programs of the host the project runs by name: by
+	// operating system, as Go names it, then by name, the file each is. Nothing
+	// else of the host is on the sealed PATH.
+	System map[string]map[string]string
 	// Requires is the hermetic the project relies on, as written (">= 1.2.3"),
 	// or empty.
 	Requires string
@@ -167,16 +174,17 @@ type Versions struct {
 
 // file and tool are the manifest as TOML holds it.
 type file struct {
-	Schema    int                 `toml:"schema"`
-	Platforms []string            `toml:"platforms"`
-	Env       map[string]string   `toml:"env"`
-	PassEnv   []string            `toml:"pass-env"`
-	Path      []string            `toml:"path"`
-	Requires  requires            `toml:"requires"`
-	Cooldown  map[string]string   `toml:"cooldown"`
-	Tools     map[string]tool     `toml:"tools"`
-	Artifacts map[string]artifact `toml:"artifacts"`
-	Include   []include           `toml:"include"`
+	Schema    int                          `toml:"schema"`
+	Platforms []string                     `toml:"platforms"`
+	Env       map[string]string            `toml:"env"`
+	PassEnv   []string                     `toml:"pass-env"`
+	Path      []string                     `toml:"path"`
+	System    map[string]map[string]string `toml:"system"`
+	Requires  requires                     `toml:"requires"`
+	Cooldown  map[string]string            `toml:"cooldown"`
+	Tools     map[string]tool              `toml:"tools"`
+	Artifacts map[string]artifact          `toml:"artifacts"`
+	Include   []include                    `toml:"include"`
 }
 
 type requires struct {
@@ -254,7 +262,7 @@ func Parse(content []byte) (Manifest, error) {
 		return Manifest{}, err
 	}
 
-	if err := checkPath(read.Path); err != nil {
+	if err := errors.Join(checkPath(read.Path), checkSystem(read.System)); err != nil {
 		return Manifest{}, err
 	}
 
@@ -265,7 +273,7 @@ func Parse(content []byte) (Manifest, error) {
 
 	parsed := Manifest{
 		Platforms: platforms, Env: read.Env, PassEnv: read.PassEnv, Path: read.Path,
-		Requires: read.Requires.Hermetic, Cooldown: cooldown, Tools: map[string]Tool{},
+		System: read.System, Requires: read.Requires.Hermetic, Cooldown: cooldown, Tools: map[string]Tool{},
 		Artifacts: map[string]Tool{},
 	}
 
@@ -419,6 +427,47 @@ func checkEnvironment(set map[string]string, pass []string) error {
 	for index, name := range pass {
 		if slices.Contains(pass[:index], name) {
 			return fmt.Errorf("%w: pass-env names %s twice", ErrInvalid, name)
+		}
+	}
+
+	return nil
+}
+
+// The operating systems a manifest names host programs for, as Go names them.
+const (
+	systemDarwin  = "darwin"
+	systemLinux   = "linux"
+	systemWindows = "windows"
+)
+
+// A program of a Windows host is on a drive, written with backslashes.
+var windowsProgram = regexp.MustCompile(`^[A-Za-z]:(\\[^\\/:*?"<>|{}]+)+$`)
+
+// checkSystem checks the programs of the host the project runs by name: each
+// is one file, written whole, since a name looked up on the host would run
+// whatever the host has first.
+func checkSystem(read map[string]map[string]string) error {
+	for system, programs := range read {
+		if system != systemDarwin && system != systemLinux && system != systemWindows {
+			return fmt.Errorf("%w: system.%s: the operating systems are %s, %s and %s",
+				ErrInvalid, system, systemDarwin, systemLinux, systemWindows)
+		}
+
+		for name, file := range programs {
+			where := "system." + system + "." + name
+
+			switch {
+			case !providedName.MatchString(name):
+				return fmt.Errorf("%w: %s: %q is not a name a program is run by", ErrInvalid, where, name)
+			case name == "hermetic":
+				return fmt.Errorf("%w: %s: the name is hermetic's own", ErrInvalid, where)
+			case system == systemWindows && !windowsProgram.MatchString(file):
+				return fmt.Errorf("%w: %s = %q is not a file's whole path, from its drive, with backslashes",
+					ErrInvalid, where, file)
+			case system != systemWindows && (!path.IsAbs(file) || path.Clean(file) != file || file == "/" ||
+				strings.ContainsAny(file, "{}")):
+				return fmt.Errorf("%w: %s = %q is not a file's whole path, from /", ErrInvalid, where, file)
+			}
 		}
 	}
 
