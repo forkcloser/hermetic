@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"go.farcloser.world/integrity/minisign"
+	"go.farcloser.world/trust/minisign"
 
 	"github.com/forkcloser/hermetic/internal/platform"
 )

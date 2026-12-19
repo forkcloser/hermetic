@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"io"
 
-	integrity "go.farcloser.world/integrity"
-	"go.farcloser.world/integrity/openpgp"
+	"go.farcloser.world/trust"
+	"go.farcloser.world/trust/openpgp"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/fetch"
@@ -99,7 +99,7 @@ func (r Resolver) pgpSigned(
 		return nil, err
 	}
 
-	content := integrity.Bytes(checksums)
+	content := trust.Bytes(checksums)
 	if signed.checksums == "" {
 		content = func(into io.Writer) error { return r.Store.Digest(blob, into) }
 	}

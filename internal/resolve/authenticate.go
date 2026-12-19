@@ -9,8 +9,8 @@ import (
 	"io"
 	"strings"
 
-	integrity "go.farcloser.world/integrity"
-	"go.farcloser.world/integrity/minisign"
+	"go.farcloser.world/trust"
+	"go.farcloser.world/trust/minisign"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/fetch"
@@ -135,7 +135,7 @@ func (r Resolver) minisigned(
 		return err
 	}
 
-	content := integrity.Content(func(into io.Writer) error { return r.Store.Digest(blob, into) })
+	content := trust.Content(func(into io.Writer) error { return r.Store.Digest(blob, into) })
 
 	if checksumsAddress != "" {
 		checksums, err := r.Fetch.Read(ctx, checksumsAddress, exchange, maxEvidence)
@@ -147,7 +147,7 @@ func (r Resolver) minisigned(
 			return fmt.Errorf("%s: %w", checksumsAddress, err)
 		}
 
-		content = integrity.Bytes(checksums)
+		content = trust.Bytes(checksums)
 	}
 
 	if err := key.Signed(content, signature); err != nil {
@@ -160,7 +160,7 @@ func (r Resolver) minisigned(
 // refused is the error of evidence at an address that a verification did not
 // take: the publisher's it is not, or the file could not be read.
 func refused(address string, err error) error {
-	if errors.Is(err, integrity.ErrRefused) {
+	if errors.Is(err, trust.ErrRefused) {
 		return fmt.Errorf("%w: %s: %w", verify.ErrEvidence, address, err)
 	}
 
