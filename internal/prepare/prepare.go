@@ -40,6 +40,9 @@ var (
 	ErrPlatform = errors.New("the project is not for this platform")
 	// ErrConflict is the error for a name two tools provide.
 	ErrConflict = errors.New("a name is provided twice")
+	// ErrSystem is the error for a program of the host the project runs by
+	// name, which the host does not have where the manifest says.
+	ErrSystem = errors.New("no such program on this host")
 	// ErrLauncher is the error for a name that has to be the launcher's, with no
 	// launcher to make it of.
 	ErrLauncher = errors.New("the launcher that ships beside hermetic is not there")
@@ -223,6 +226,10 @@ func (p Preparer) prepare(
 		record.Packages[name] = described(lock.Tools[name].Version, asset, entry)
 	}
 
+	if err := system(record, owners, owner.Manifest.System[target.OS()], target); err != nil {
+		return "", err
+	}
+
 	if err := p.artifacts(ctx, owner, lock, target); err != nil {
 		return "", err
 	}
@@ -232,6 +239,33 @@ func (p Preparer) prepare(
 	}
 
 	return p.link(owner, record)
+}
+
+// system adds to a record each program of the host the project runs by name.
+// One a tool provides the name of, and one the host does not have, are refused:
+// the first would hide a tool, and the second would be found missing by
+// whatever called it.
+func system(record index.Tools, owners, programs map[string]string, target platform.Platform) error {
+	for _, name := range slices.Sorted(maps.Keys(programs)) {
+		where := "system." + target.OS() + "." + name
+
+		if tool, taken := owners[name]; taken {
+			return fmt.Errorf("%w: %s, by %s and by %s", ErrConflict, name, tool, where)
+		}
+
+		info, err := xos.Stat(programs[name])
+
+		switch {
+		case err != nil:
+			return fmt.Errorf("%w: %s: %w", ErrSystem, where, err)
+		case !info.Mode().IsRegular():
+			return fmt.Errorf("%w: %s: %s is not a file", ErrSystem, where, programs[name])
+		}
+
+		record.Names[name] = index.Name{File: programs[name]}
+	}
+
+	return nil
 }
 
 // described is a package as a tools directory records it.

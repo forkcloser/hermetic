@@ -602,7 +602,7 @@ type whichReport struct {
 	Schema int    `json:"schema"`
 	Name   string `json:"name"`
 	// Tool and Version are the tool that provides the name; hermetic's own name
-	// has neither.
+	// and a program of the host have neither.
 	Tool    string `json:"tool,omitempty"`
 	Version string `json:"version,omitempty"`
 	Path    string `json:"path"`
@@ -638,6 +638,12 @@ func (a App) which(ctx context.Context, arguments []string) error {
 	}
 
 	from := opened.project.Manifest
+
+	if file, named := from.System[host.OS()][report.Name]; named {
+		report.Path = file
+
+		return a.write(asJSON, report, report.Path)
+	}
 
 	for _, name := range slices.Sorted(maps.Keys(tools)) {
 		if _, provided := tools[name].Assets[host].Provides[report.Name]; !provided {

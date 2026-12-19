@@ -23,7 +23,8 @@ limen pinned in a manifest, builds, passes its whole test suite and lints under
 and runs its tools sealed. Windows is built and linted for, and was not run.
 
 ```
-hermetic init --platforms <list>   make this directory a project, for those platforms
+hermetic init --platforms <list> [--system default|none]
+                                   make this directory a project, for those platforms
 hermetic add <owner>/<repo>[@<v>]  describe a tool from its release on GitHub, and lock it
 hermetic remove <tool>             take a tool out of the manifest and the lock
 hermetic lock                      resolve the manifest into the lock, verifying
@@ -234,7 +235,8 @@ What is there, and holds:
   command that resolves it.
 - **A name is typed once its project is allowed.** `hermetic allow` shows what the
   manifest decides (each tool with its source, what it gives up and whom its
-  evidence must be from, the variables set and asked for, the additions to `PATH`),
+  evidence must be from, the programs of the host named, the variables set and
+  asked for, the additions to `PATH`),
   records it for the repository, and links each name the tools provide in the
   root's `bin`, the one directory to put on `PATH`. A link is the launcher,
   `hermetic-launch`: it runs the name as the project of the current directory
@@ -254,8 +256,13 @@ What is there, and holds:
   project's `pass-env`; the project's `env`. `exec --explain` lists each variable
   and its layer, without the values taken from the caller.
 - `PATH` is the project's tools, then the directories of the project its manifest
-  adds, then the operating system's own. A directory outside the project cannot be
-  added.
+  adds, and nothing of the operating system. A program of the host a project runs
+  is named in its manifest with the one file it is, by operating system
+  (`[system.darwin]`, `git = "/usr/bin/git"`), and is then a name among its tools;
+  nothing vouches for it, and `allow` says so. One the host does not have there
+  refuses the environment. `init` writes a default set (a shell, `sed`, `grep`,
+  `awk`, `diff`, `cmp`, `git`, and on macOS what signs), or none with
+  `--system none`. A directory outside the project cannot be added.
 - A description says what a release's files are called without a template
   language: `{version}`, `{major}` (the version's first number), `{tag}`, `{os}`,
   `{arch}`, `{ext}`, `{exe}`, the publisher's names for systems and
@@ -324,7 +331,6 @@ What is not there:
 - An include is of the project's own files: nothing fetches a manifest from
   another repository. `lock` refuses the versions that wait one manifest at a
   time, and `add` writes the project's own manifest alone.
-- The operating system's directories are always on the sealed `PATH`.
 - A `lock` that fails writes nothing, and fetches every file of the stale tools
   again the next time.
 - One `hermetic lock` writes at a time; one that waits does not say for whom.

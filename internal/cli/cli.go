@@ -75,9 +75,12 @@ const (
 )
 
 const usage = `usage:
-  hermetic init --platforms <platform>[,<platform>]…
+  hermetic init --platforms <platform>[,<platform>]… [--system default|none]
                                    make this directory a project: a manifest
-                                   for those platforms, with no tool yet
+                                   for those platforms, with no tool yet, and
+                                   the programs of the host it runs by name (a
+                                   shell, sed, grep, awk, diff, cmp, git, and
+                                   on macOS what signs; none with none)
   hermetic add <owner>/<repository>[@<version>] [--name <name>] [--signer <workflow>]
                [--ref <ref>] [--exclude <platform>=<why>]… [--opt-out <protection>=<why>]…
                                    describe a tool from its release on GitHub,

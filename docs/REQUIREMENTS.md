@@ -252,8 +252,14 @@ already implies, asked before any typed name resolves to the project.
 ### Running
 
 - **R1** `hermetic exec -- <command>` runs sealed. `PATH` is the project's tools,
-  then directories the manifest adds, then (unless the manifest says otherwise) the
-  OS base directories. Added directories never come before the tools.
+  then directories of the project the manifest adds, and nothing else: no
+  directory of the operating system. A program of the host the project runs is
+  named in the manifest, by operating system, with the one file it is
+  (`[system.darwin]`, `git = "/usr/bin/git"`); it is then a name among the
+  project's tools. One the host does not have where the manifest says refuses the
+  whole environment, as does one whose name a tool provides. `init` writes a
+  default set (a shell, `sed`, `grep`, `awk`, `diff`, `cmp`, `git`, and on macOS
+  what signs), or none.
 - **R2** The sealed environment is built, not inherited, from three layers: what a
   process needs on its OS (built in); the host's pass-list from the host
   configuration, plus built-in profiles switched on by detection (GitHub Actions);
@@ -382,7 +388,7 @@ Every package, identity and number is invented.
 # .hermetic/hermetic.toml
 schema = 1
 platforms = ["darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64"]
-path = ["{project}/.build/bin"]        # after the tools, before the OS directories
+path = ["{project}/.build/bin"]        # after the tools; no OS directory follows
 env = { TMPDIR = "{location:tmp}" }    # for every command
 pass-env = ["GITHUB_TOKEN"]            # what this project needs from the caller
 cooldown = { default = "3d", "github:acme/*" = "0" }
@@ -485,7 +491,7 @@ provides = { fmt = "fmt" }
 ## The CLI at a glance
 
 ```
-hermetic init --platforms <list> [--include <path>]…
+hermetic init --platforms <list> [--system default|none] [--include <path>]…
 hermetic add [--global] <source> | <registry>:<alias>[@<version>] [--from <registry>] [--name <name>]
              [--signer <identity>] [--ref <ref>]
              [--opt-out <protection>=<why>]… [--missing <record>=<why>]… [--exclude <platform>=<why>]…

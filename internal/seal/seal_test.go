@@ -2,7 +2,6 @@ package seal_test
 
 import (
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/forkcloser/hermetic/internal/seal"
@@ -61,7 +60,7 @@ func TestOnlyNamedVariablesPass(t *testing.T) {
 		{"HOME", "/home/me", seal.LayerOS},
 		{"LANG", "en_US.UTF-8", seal.LayerOS},
 		{"LC_ALL", "C", seal.LayerOS},
-		{"PATH", "/root/tools:/usr/bin:/bin:/usr/sbin:/sbin", seal.LayerHermetic},
+		{"PATH", "/root/tools", seal.LayerHermetic},
 		{"TERM", "xterm", seal.LayerOS},
 		{"TMPDIR", "/project/.build/tmp", seal.LayerEnv},
 		{"USER", "me", seal.LayerOS},
@@ -98,7 +97,7 @@ func TestLaterLayersWin(t *testing.T) {
 	for name, want := range map[string]seal.Variable{
 		"HOME":             {"HOME", "/home/me", seal.LayerPass},
 		"TMPDIR":           {"TMPDIR", "/set", seal.LayerEnv},
-		"PATH":             {"PATH", "/root/tools:/usr/bin:/bin:/usr/sbin:/sbin", seal.LayerHermetic},
+		"PATH":             {"PATH", "/root/tools", seal.LayerHermetic},
 		"HERMETIC_HOME":    {"HERMETIC_HOME", "/root", seal.LayerHermetic},
 		"HERMETIC_PROJECT": {"HERMETIC_PROJECT", "/project", seal.LayerHermetic},
 	} {
@@ -147,11 +146,7 @@ func TestWindows(t *testing.T) {
 		"SystemRoot":   {"SystemRoot", `C:\Windows`, seal.LayerOS},
 		"UserProfile":  {"UserProfile", `C:\Users\me`, seal.LayerOS},
 		"GITHUB_TOKEN": {"GITHUB_TOKEN", "secret", seal.LayerPass},
-		"PATH": {
-			"PATH",
-			`C:\root\tools;C:\Windows\System32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0`,
-			seal.LayerHermetic,
-		},
+		"PATH":         {"PATH", `C:\root\tools`, seal.LayerHermetic},
 	} {
 		if got, _ := find(sealed, name); got != want {
 			t.Errorf("%s = %v, want %v", name, got, want)
@@ -201,7 +196,7 @@ func TestStrings(t *testing.T) {
 		"HERMETIC_HOME=/root",
 		"HERMETIC_PROJECT=/project",
 		"HOME=/home/me",
-		"PATH=/root/tools:/usr/bin:/bin:/usr/sbin:/sbin",
+		"PATH=/root/tools",
 		"TMPDIR=/project/.build/tmp",
 	}
 
@@ -210,23 +205,21 @@ func TestStrings(t *testing.T) {
 	}
 }
 
-func TestTheProjectsDirectoriesComeAfterItsTools(t *testing.T) {
+func TestThePathIsTheProjectsToolsAndItsDirectories(t *testing.T) {
 	t.Parallel()
 
 	added := rules()
 	added.Path = []string{"/project/.build/bin", "/project/scripts"}
 
-	path, _ := find(seal.Environment(added, []string{"PATH=/opt/elsewhere"}, "linux"), "PATH")
-	if want := "/root/tools:/project/.build/bin:/project/scripts:/usr/bin:/bin:/usr/sbin:/sbin"; path.Value != want {
+	// Nothing of the host is on it, whatever the caller's holds.
+	path, _ := find(seal.Environment(added, []string{"PATH=/opt/elsewhere:/usr/bin"}, "linux"), "PATH")
+	if want := "/root/tools:/project/.build/bin:/project/scripts"; path.Value != want {
 		t.Errorf("PATH = %q, want %q", path.Value, want)
 	}
 
 	path, _ = find(seal.Environment(added, []string{`SystemRoot=C:\Windows`}, "windows"), "PATH")
-	if want := `/root/tools;/project/.build/bin;/project/scripts;C:\Windows\System32;`; !strings.HasPrefix(
-		path.Value,
-		want,
-	) {
-		t.Errorf("PATH on Windows = %q, want it to start with %q", path.Value, want)
+	if want := "/root/tools;/project/.build/bin;/project/scripts"; path.Value != want {
+		t.Errorf("PATH on Windows = %q, want %q", path.Value, want)
 	}
 }
 

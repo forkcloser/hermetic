@@ -98,13 +98,20 @@ func (m Manifest) checkOverrides() error {
 // Every package of an include is taken, under its name, but those the include
 // excludes and the one an entry of this manifest overrides. A name two
 // packages have is an error: nothing decides by order. An include describes
-// packages and nothing else: one that sets the environment is refused. The
+// packages and the programs of the host run by name, and nothing else: one
+// that sets the environment is refused. A program of the host two manifests
+// name is one when both name the same file, and an error otherwise. The
 // platforms are this manifest's, and an include that is not for one of them a
 // package is taken for is refused.
 func (m Manifest) Merge(read []Included) (Manifest, error) {
 	merged := m
 	merged.Tools, merged.Artifacts = maps.Clone(m.Tools), maps.Clone(m.Artifacts)
 	merged.From = map[string]string{}
+	merged.System = map[string]map[string]string{}
+
+	for system, programs := range m.System {
+		merged.System[system] = maps.Clone(programs)
+	}
 
 	for index, each := range m.Includes {
 		if index >= len(read) || read[index].Path != each.Path {
@@ -112,6 +119,10 @@ func (m Manifest) Merge(read []Included) (Manifest, error) {
 		}
 
 		if err := take(&merged, m, each, read[index].Manifest); err != nil {
+			return Manifest{}, err
+		}
+
+		if err := takeSystem(&merged, each, read[index].Manifest); err != nil {
 			return Manifest{}, err
 		}
 	}
@@ -187,6 +198,28 @@ func take(merged *Manifest, own Manifest, from Include, read Manifest) error {
 			merged.Artifacts[name] = entry
 		} else {
 			merged.Tools[name] = entry
+		}
+	}
+
+	return nil
+}
+
+// takeSystem adds the programs of the host one include names to merged. Said
+// twice the same, a program is said once; said two ways, nothing decides
+// between them.
+func takeSystem(merged *Manifest, from Include, read Manifest) error {
+	for system, programs := range read.System {
+		if merged.System[system] == nil {
+			merged.System[system] = map[string]string{}
+		}
+
+		for name, file := range programs {
+			if had, said := merged.System[system][name]; said && had != file {
+				return fmt.Errorf("%w: include %q: system.%s.%s is %s there, and %s already",
+					ErrInvalid, from.Path, system, name, file, had)
+			}
+
+			merged.System[system][name] = file
 		}
 	}
 

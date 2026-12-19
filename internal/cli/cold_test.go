@@ -53,6 +53,8 @@ opt-out.authenticity = "a test's tool, signed by nobody"
 `)
 	}
 
+	content.WriteString(hostShell())
+
 	if err := os.WriteFile(
 		filepath.Join(rigged.project, manifest.Directory, manifest.File),
 		[]byte(content.String()),

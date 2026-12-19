@@ -37,9 +37,10 @@ const (
 	recordMode     = 0o600
 )
 
-// names is every name the manifest's tools are run by, sorted.
+// names is every name the manifest's tools are run by, and every program of
+// this host it runs by name, sorted.
 func names(from manifest.Manifest) []string {
-	var provided []string
+	provided := slices.Collect(maps.Keys(from.System[runtime.GOOS]))
 
 	for _, entry := range from.Tools {
 		provided = append(provided, slices.Collect(maps.Keys(entry.Provides))...)
@@ -54,6 +55,13 @@ func names(from manifest.Manifest) []string {
 // lines allow shows before it records anything.
 func decided(from manifest.Manifest) []string {
 	lines := slices.Concat(described("tool", from.Tools), described("artifact", from.Artifacts))
+
+	for _, system := range slices.Sorted(maps.Keys(from.System)) {
+		for _, name := range slices.Sorted(maps.Keys(from.System[system])) {
+			lines = append(lines, fmt.Sprintf("on %s, %s runs the host's %s, which nothing vouches for",
+				system, name, from.System[system][name]))
+		}
+	}
 
 	for _, name := range slices.Sorted(maps.Keys(from.Env)) {
 		lines = append(lines, fmt.Sprintf("sets %s=%s", name, from.Env[name]))
