@@ -1,0 +1,11 @@
+description: "aqua as a library behind one binary, with a root, a configuration and an environment of its own: the tools it installs never depend on the shell's aqua or its settings"
+topics:
+  - aqua
+  - cli
+  - developer-tools
+  - go
+  - golang
+  - hermetic
+  - tool-manager
+  - toolchain
+  - version-manager
