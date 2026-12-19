@@ -1,0 +1,681 @@
+// Package cli is hermetic's command line: it reads what was typed and the
+// environment, puts the other packages together, and is the only one that prints.
+//
+//	hermetic lock                      resolve the manifest into the lock
+//	hermetic update [<tool>[@<v>]…]    take later versions, and lock them
+//	hermetic outdated                  what update would take
+//	hermetic install                   fetch what the lock names for this host
+//	hermetic exec [--explain] -- …     run a command in the sealed environment
+//	hermetic list                      the project's tools, and what each gives up
+//	hermetic show <tool>               everything about one tool
+//	hermetic which <name>              the file a name runs
+//	hermetic path <tool>               the directory a tool is unpacked in
+//	hermetic root                      where hermetic keeps its files
+//	hermetic version
+package cli
+
+import (
+	"context"
+	"crypto/x509"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"slices"
+	"strings"
+	"time"
+
+	filesystem "go.farcloser.world/filesystem"
+	"go.farcloser.world/filesystem/flock"
+	xos "go.farcloser.world/xos"
+
+	"github.com/forkcloser/hermetic/internal/fetch"
+	"github.com/forkcloser/hermetic/internal/github"
+	"github.com/forkcloser/hermetic/internal/lockfile"
+	"github.com/forkcloser/hermetic/internal/platform"
+	"github.com/forkcloser/hermetic/internal/prepare"
+	"github.com/forkcloser/hermetic/internal/project"
+	"github.com/forkcloser/hermetic/internal/resolve"
+	"github.com/forkcloser/hermetic/internal/root"
+	"github.com/forkcloser/hermetic/internal/run"
+	"github.com/forkcloser/hermetic/internal/seal"
+	"github.com/forkcloser/hermetic/internal/store"
+	"github.com/forkcloser/hermetic/internal/verify"
+)
+
+// Exit statuses of hermetic itself. A command run by exec exits with its own.
+const (
+	// ExitFailure is the status of a command that failed.
+	ExitFailure = 1
+	// ExitUsage is the status of a command line hermetic does not understand.
+	ExitUsage = 2
+	// ExitStale is the status of a command stopped by a lock that is missing
+	// or was not resolved for the manifest: hermetic lock resolves it.
+	ExitStale = 10
+	// ExitUnverified is the status of a command stopped by a file that is not
+	// what was locked, or that nothing authenticates.
+	ExitUnverified = 11
+	// ExitOffline is the status of a command that needed the network while
+	// offline.
+	ExitOffline = 12
+	// ExitNetwork is the status of a command a server did not answer, or
+	// answered under less than the transport requires.
+	ExitNetwork = 13
+	// ExitUnknown is the status of a command that names what there is not: no
+	// project here, or no such tool or name in it.
+	ExitUnknown = 14
+	// ExitNotFound is the status of exec for a command the environment does not
+	// provide, as a shell's.
+	ExitNotFound = 127
+)
+
+const usage = `usage:
+  hermetic init --platforms <platform>[,<platform>]…
+                                   make this directory a project: a manifest
+                                   for those platforms, with no tool yet
+  hermetic add <owner>/<repository>[@<version>] [--name <name>] [--signer <workflow>]
+               [--ref <ref>] [--exclude <platform>=<why>]… [--opt-out <protection>=<why>]…
+                                   describe a tool from its release on GitHub,
+                                   and lock it
+  hermetic remove <tool>           take a tool out of the manifest and the lock
+  hermetic lock [--offline]        resolve the manifest into the lock
+  hermetic update [--allow-downgrade] [--no-cooldown] [--accept-signer]
+                  [<tool>[@<version>]…]
+                                   take the latest version past the cooldown,
+                                   or the one named, and lock it
+  hermetic outdated                what update would take, and changes nothing
+  hermetic verify [--no-opt-outs] [<tool>…]
+                                   resolve again from the sources, for every
+                                   platform, and hold the result to the lock;
+                                   writes nothing
+  hermetic install [--offline]     fetch what the lock names for this host
+  hermetic exec [--offline] [--explain] -- <command> [<argument>…]
+                                   run a command in the sealed environment
+  hermetic allow                   show what the manifest decides for the names it
+                                   provides, and let them be typed: each runs
+                                   sealed, as under exec, wherever in the project
+  hermetic disallow                take that back
+  hermetic list [--json]           the project's tools, and what each gives up
+  hermetic show [--json] <tool>    everything about one tool
+  hermetic which [--offline] [--json] <name>
+                                   the file a name runs
+  hermetic path [--offline] [--json] <tool>
+                                   the directory a tool is unpacked in
+  hermetic root [--json]           where hermetic keeps its files
+  hermetic store prune [--unused-for <period>] [--dry-run] [--json]
+                                   remove from the store what no project prepared
+                                   within the period (30d) runs from, and every
+                                   download
+  hermetic version
+
+a <tool> is a tool or an artifact of the manifest, by its name; add takes tools
+alone.
+
+exit status, of hermetic's own failures (exec exits with its command's):
+  1 failed   2 usage   10 not locked, or stale   11 not verified   12 offline
+  13 network   14 no such project, tool or name   127 command not found
+`
+
+var errUsage = errors.New("usage")
+
+// App is one run of the command line.
+type App struct {
+	// Args is what was typed after the program's name.
+	Args []string
+	// Environ is the caller's environment, in the form of [os.Environ].
+	Environ []string
+	// Platform gives the root's locations when Environ names no root.
+	Platform func() (root.Locations, error)
+	// Dir is the working directory.
+	Dir string
+	// Version is the version of this hermetic, which a manifest may require a
+	// minimum of.
+	Version string
+	// Executable is the path of hermetic itself, which a sealed environment
+	// provides under hermetic's name. Empty, it provides none.
+	Executable string
+	// Stdout receives what a command reports; Stderr, progress and errors.
+	Stdout, Stderr io.Writer
+	// Roots is the certificate authorities trusted, the system's when nil.
+	Roots *x509.CertPool
+	// GitHub is where GitHub's API answers, github.com's when empty; GitHubWeb,
+	// where that GitHub serves a release's files.
+	GitHub, GitHubWeb string
+	// Now is the time a release's age is counted to; the clock's when nil.
+	Now func() time.Time
+	// TrustRoot is the sigstore trust root evidence is verified against, as
+	// sigstore's trusted_root.json; the public one, kept fresh, when nil.
+	TrustRoot []byte
+	// GitHubTrustRoot is the trust root of GitHub's own sigstore, in the same
+	// form; GitHub's, kept fresh, when nil.
+	GitHubTrustRoot []byte
+}
+
+// Main runs the command line of this process, and returns the status to exit
+// with.
+func Main() int {
+	dir, err := os.Getwd()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+
+		return ExitFailure
+	}
+
+	self, err := os.Executable()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+
+		return ExitFailure
+	}
+
+	app := App{
+		Args: os.Args[1:], Environ: os.Environ(), Platform: root.Platform,
+		Dir: dir, Executable: self, Stdout: os.Stdout, Stderr: os.Stderr,
+	}
+
+	if info, read := debug.ReadBuildInfo(); read {
+		app.Version = info.Main.Version
+	}
+
+	return app.Run(context.Background())
+}
+
+// Run runs the command line and returns its exit status. An exec that succeeds
+// does not return where the system lets a process be replaced.
+func (a App) Run(ctx context.Context) int {
+	err := a.dispatch(ctx)
+
+	switch {
+	case err == nil:
+		return 0
+	case errors.Is(err, errUsage):
+		// A refusal that says what was wrong is worth more than the usage it
+		// would be lost in.
+		if said, explained := strings.CutPrefix(err.Error(), errUsage.Error()+": "); explained {
+			fmt.Fprintf(a.Stderr, "error: %s\n", said)
+		} else {
+			fmt.Fprint(a.Stderr, usage)
+		}
+
+		return ExitUsage
+	}
+
+	if status, exited := run.Exited(err); exited {
+		return status
+	}
+
+	// What launch says is read where a tool's own output was expected.
+	if len(a.Args) > 0 && a.Args[0] == "launch" {
+		fmt.Fprintf(a.Stderr, "hermetic: %v\n", err)
+
+		return status(err)
+	}
+
+	fmt.Fprintf(a.Stderr, "error: %v\n", err)
+
+	if errors.Is(err, project.ErrNone) {
+		fmt.Fprintln(a.Stderr, "to make this directory a project: hermetic init --platforms <platform>[,<platform>]…")
+	}
+
+	if errors.Is(err, fetch.ErrLimited) && !slices.ContainsFunc(a.Environ, func(set string) bool {
+		token, found := strings.CutPrefix(set, root.GitHubTokenVariable+"=")
+
+		return found && token != ""
+	}) {
+		fmt.Fprintf(a.Stderr, "GitHub allows more to a caller it knows: set %s to a token of yours\n",
+			root.GitHubTokenVariable)
+	}
+
+	return status(err)
+}
+
+// status is the exit status of a failure of hermetic's own: one per thing a
+// caller acts on. The network comes before verification: evidence that could
+// not be fetched is a failure to retry, not a verdict.
+func status(err error) int {
+	among := func(targets ...error) bool {
+		return slices.ContainsFunc(targets, func(target error) bool { return errors.Is(err, target) })
+	}
+
+	switch {
+	case among(run.ErrNotFound):
+		return ExitNotFound
+	case among(lockfile.ErrStale, project.ErrNotLocked):
+		return ExitStale
+	case among(fetch.ErrOffline):
+		return ExitOffline
+	case among(fetch.ErrTransport, fetch.ErrStatus):
+		return ExitNetwork
+	case among(resolve.ErrUnverified, verify.ErrEvidence, verify.ErrIdentity, verify.ErrTrust,
+		store.ErrMismatch, store.ErrCorrupt, prepare.ErrTree, ErrOptOuts):
+		return ExitUnverified
+	case among(ErrUnknown, project.ErrNone):
+		return ExitUnknown
+	default:
+		return ExitFailure
+	}
+}
+
+func (a App) dispatch(ctx context.Context) error {
+	if len(a.Args) == 0 {
+		return errUsage
+	}
+
+	command, arguments := a.Args[0], a.Args[1:]
+
+	switch command {
+	case "version":
+		return a.version(arguments)
+	case "init":
+		return a.start(arguments)
+	case "lock":
+		return a.lock(ctx, arguments)
+	case "add":
+		return a.add(ctx, arguments)
+	case "remove":
+		return a.remove(ctx, arguments)
+	case "update":
+		return a.update(ctx, arguments)
+	case "outdated":
+		return a.outdated(ctx, arguments)
+	case "allow":
+		return a.allow(arguments)
+	case "disallow":
+		return a.disallow(arguments)
+	case "launch":
+		return a.launch(ctx, arguments)
+	case "verify":
+		return a.verify(ctx, arguments)
+	case "install":
+		return a.install(ctx, arguments)
+	case "exec":
+		return a.exec(ctx, arguments)
+	case "list":
+		return a.list(arguments)
+	case "show":
+		return a.show(arguments)
+	case "which":
+		return a.which(ctx, arguments)
+	case "path":
+		return a.path(ctx, arguments)
+	case "root":
+		return a.root(arguments)
+	case "store":
+		return a.storeCommand(arguments)
+	default:
+		return errUsage
+	}
+}
+
+// flags parses a command's arguments, and returns those that are not flags.
+func flags(command string, arguments []string, define func(*flag.FlagSet)) ([]string, error) {
+	set := flag.NewFlagSet(command, flag.ContinueOnError)
+	set.SetOutput(io.Discard)
+
+	if define != nil {
+		define(set)
+	}
+
+	if err := set.Parse(arguments); err != nil {
+		return nil, errUsage
+	}
+
+	return set.Args(), nil
+}
+
+func (a App) version(arguments []string) error {
+	if rest, err := flags("version", arguments, nil); err != nil || len(rest) != 0 {
+		return errUsage
+	}
+
+	version := a.Version
+	if version == "" {
+		version = "unknown"
+	}
+
+	fmt.Fprintln(a.Stdout, version)
+
+	return nil
+}
+
+// session is what every command that touches a project works with.
+type session struct {
+	settings root.Settings
+	project  project.Project
+	store    *store.Store
+	fetch    *fetch.Client
+	// github is where GitHub's API answers.
+	github string
+}
+
+// locate reads hermetic's settings and finds the project, and touches nothing.
+func (a App) locate() (root.Settings, project.Project, error) {
+	settings, err := root.Read(a.Environ, a.Platform)
+	if err != nil {
+		return root.Settings{}, project.Project{}, err
+	}
+
+	found, err := project.Find(a.Dir, settings.Project)
+	if err != nil {
+		return root.Settings{}, project.Project{}, err
+	}
+
+	if err := found.Manifest.CheckHermetic(a.Version); err != nil {
+		return root.Settings{}, project.Project{}, err
+	}
+
+	return settings, found, nil
+}
+
+// open is the project with the root's store; offline is what the command line
+// asked, besides what the environment says.
+func (a App) open(offline bool) (session, error) {
+	settings, found, err := a.locate()
+	if err != nil {
+		return session{}, err
+	}
+
+	settings.Offline = settings.Offline || offline
+
+	reached, err := a.reach(settings)
+	if err != nil {
+		return session{}, err
+	}
+
+	reached.project = found
+
+	return reached, nil
+}
+
+// reach is a session with no project: the root's store and the network as the
+// settings allow it.
+func (a App) reach(settings root.Settings) (session, error) {
+	held, err := store.Open(store.Places{
+		Trees: settings.Root.Store(), Blobs: settings.Root.Downloads(), Verified: settings.Root.Verified(),
+	}, store.Limits{})
+	if err != nil {
+		return session{}, err
+	}
+
+	api := a.GitHub
+	if api == "" {
+		api = github.API
+	}
+
+	credentials := map[string]string{}
+
+	// The token goes to the API's host, and to no host an answer of the API
+	// names.
+	if parsed, parseErr := url.Parse(api); parseErr == nil && settings.GitHubToken != "" {
+		credentials[parsed.Host] = settings.GitHubToken
+	}
+
+	client, err := fetch.New(fetch.Options{Offline: settings.Offline, Roots: a.Roots, Credentials: credentials})
+	if err != nil {
+		return session{}, err
+	}
+
+	return session{settings: settings, store: held, fetch: client, github: api}, nil
+}
+
+// resolver is what writes a lock: the store, the network, and a verifier whose
+// trust root is kept in the root and refreshed unless offline.
+func (a App) resolver(opened session) resolve.Resolver {
+	trust := verify.Trust{Root: a.TrustRoot, GitHub: a.GitHubTrustRoot, Dir: opened.settings.Root.Trust()}
+
+	if !opened.settings.Offline {
+		trust.Get = func(ctx context.Context, address string, limit int64) ([]byte, error) {
+			return opened.fetch.Read(ctx, address, fetch.Hybrid, limit)
+		}
+	}
+
+	return resolve.Resolver{
+		Store: opened.store, Fetch: opened.fetch, Report: a.report, Now: a.Now,
+		GitHub: github.Client{Fetch: opened.fetch, API: opened.github, Web: a.GitHubWeb},
+		Verify: &verify.Verifier{Trust: trust},
+	}
+}
+
+// offlineFlag defines the flag every command that may reach the network takes.
+func offlineFlag(set *flag.FlagSet, offline *bool) {
+	set.BoolVar(offline, "offline", false, "make any network access an error")
+}
+
+func (a App) report(line string) {
+	fmt.Fprintln(a.Stderr, line)
+}
+
+func (a App) lock(ctx context.Context, arguments []string) error {
+	offline := false
+
+	rest, err := flags("lock", arguments, func(set *flag.FlagSet) { offlineFlag(set, &offline) })
+	if err != nil || len(rest) != 0 {
+		return errUsage
+	}
+
+	opened, err := a.open(offline)
+	if err != nil {
+		return err
+	}
+
+	// One writer of the lock at a time: a second waits, then finds what the first
+	// resolved and fetches nothing again.
+	done, err := writing(opened.settings.Root.Writing(opened.project.Repository, opened.project.Dir))
+	if err != nil {
+		return err
+	}
+
+	defer done()
+
+	// Each manifest of the project has its own lock, resolved for itself: what
+	// the project includes first, then its own.
+	for _, unit := range opened.project.Units {
+		within, _ := opened.project.In(unit.Include)
+
+		lock, err := a.resolver(opened).Lock(ctx, unit.Manifest, previousLock(within), resolve.Allowed{})
+		if err != nil {
+			return within.Named(err)
+		}
+
+		if err = replace(within.LockPath(), lock.Render()); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// writing waits for the lock on the file at path, creating it, and returns what
+// gives the lock back.
+func writing(path string) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(path), stateDirectoryMode); err != nil {
+		return nil, fmt.Errorf("lock the project: %w", err)
+	}
+
+	// #nosec G304 -- a path under hermetic's root, of hermetic's own making.
+	file, err := xos.OpenFile(path, os.O_RDONLY|os.O_CREATE, stateFileMode)
+	if err == nil {
+		err = file.Close()
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("lock the project: %w", err)
+	}
+
+	held, err := flock.Exclusive(path)
+	if err != nil {
+		return nil, fmt.Errorf("lock the project: %w", err)
+	}
+
+	return func() {
+		_ = held.Unlock()
+	}, nil
+}
+
+// previousLock is the lock the project has, for what it still resolves; an absent
+// or unreadable one resolves nothing, and locking writes it anew.
+func previousLock(of project.Project) lockfile.Lock {
+	content, err := xos.ReadFile(of.LockPath())
+	if err != nil {
+		return lockfile.Lock{}
+	}
+
+	previous, err := lockfile.Parse(content)
+	if err != nil {
+		return lockfile.Lock{}
+	}
+
+	return previous
+}
+
+// replace writes a file whole: a reader sees the old content or the new, never a
+// part of either.
+func replace(path string, content []byte) error {
+	if err := filesystem.WriteFile(path, content, lockMode); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+
+	return nil
+}
+
+const (
+	// The lock is a file of the project, read like any of its sources; what is
+	// in the root is its principal's alone.
+	lockMode           = 0o644
+	stateFileMode      = 0o600
+	stateDirectoryMode = 0o700
+)
+
+// tools makes the project ready for this host: the store holds every tool of
+// it.
+func (a App) tools(ctx context.Context, opened session) error {
+	lock, err := opened.project.Lock()
+	if err != nil {
+		return err
+	}
+
+	host, err := platform.Host()
+	if err != nil {
+		return err
+	}
+
+	_, err = a.preparer(opened).Tools(ctx, opened.project, lock, host)
+
+	return err
+}
+
+func (a App) preparer(opened session) prepare.Preparer {
+	return prepare.Preparer{
+		Root: opened.settings.Root, Store: opened.store, Fetch: opened.fetch,
+		Report: a.report, Self: a.Executable, Launcher: a.shipped(),
+	}
+}
+
+// environment is the project's tools directory for a command about to run: the
+// store holds what the project's variables refer to, and a tool nothing names
+// yet is fetched when its name is first called.
+func (a App) environment(ctx context.Context, opened session) (string, error) {
+	lock, err := opened.project.Lock()
+	if err != nil {
+		return "", err
+	}
+
+	host, err := platform.Host()
+	if err != nil {
+		return "", err
+	}
+
+	return a.preparer(opened).Environment(ctx, opened.project, lock, host, opened.project.Manifest.Referred())
+}
+
+// places is where each package the project's variables refer to is, in a
+// project made ready for this host.
+func places(opened session) (map[string]string, error) {
+	referred := opened.project.Manifest.Referred()
+	if len(referred) == 0 {
+		return map[string]string{}, nil
+	}
+
+	lock, err := opened.project.Lock()
+	if err != nil {
+		return nil, err
+	}
+
+	host, err := platform.Host()
+	if err != nil {
+		return nil, err
+	}
+
+	places := make(map[string]string, len(referred))
+
+	for _, name := range referred {
+		if places[name], err = place(opened.store, lock, host, name); err != nil {
+			return nil, err
+		}
+	}
+
+	return places, nil
+}
+
+func (a App) install(ctx context.Context, arguments []string) error {
+	offline := false
+
+	rest, err := flags("install", arguments, func(set *flag.FlagSet) { offlineFlag(set, &offline) })
+	if err != nil || len(rest) != 0 {
+		return errUsage
+	}
+
+	opened, err := a.open(offline)
+	if err != nil {
+		return err
+	}
+
+	return a.tools(ctx, opened)
+}
+
+func (a App) exec(ctx context.Context, arguments []string) error {
+	explain, offline := false, false
+
+	command, err := flags("exec", arguments, func(set *flag.FlagSet) {
+		offlineFlag(set, &offline)
+		set.BoolVar(&explain, "explain", false, "list each variable and the layer that let it in")
+	})
+	if err != nil || (len(command) == 0 && !explain) {
+		return errUsage
+	}
+
+	opened, err := a.open(offline)
+	if err != nil {
+		return err
+	}
+
+	rules, err := a.rules(ctx, opened)
+	if err != nil {
+		return err
+	}
+
+	sealed := seal.Environment(rules, a.Environ, runtime.GOOS)
+
+	if explain {
+		for _, variable := range sealed {
+			// What the caller passes may be a secret, and this output is kept in
+			// logs.
+			if variable.Layer.FromCaller() {
+				fmt.Fprintf(a.Stdout, "%s (value not shown)\t%s\n", variable.Name, variable.Layer)
+
+				continue
+			}
+
+			fmt.Fprintf(a.Stdout, "%s=%s\t%s\n", variable.Name, variable.Value, variable.Layer)
+		}
+
+		return nil
+	}
+
+	return run.Command(command, seal.Strings(sealed))
+}

@@ -1,0 +1,297 @@
+// Package root reads hermetic's own variables and names every path hermetic reads
+// and writes for a principal.
+//
+// A principal that names a root has everything under that one directory: a
+// second principal is one variable, and a sandbox is one rule. One that names
+// none has it where its operating system puts an application's configuration,
+// data, state and cache.
+//
+// Nothing else in hermetic reads a HERMETIC_ variable or builds one of these
+// paths.
+package root
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/forkcloser/hermetic/internal/index"
+)
+
+// The variables hermetic reads. Any other name starting with [Prefix] is refused.
+const (
+	// Prefix starts the name of every variable that is hermetic's.
+	Prefix = "HERMETIC_"
+	// HomeVariable names the root.
+	HomeVariable = Prefix + "HOME"
+	// ProjectVariable names the project of a process outright, whatever its
+	// working directory.
+	ProjectVariable = Prefix + "PROJECT"
+	// OfflineVariable, set to "1", turns any network access into an error.
+	OfflineVariable = Prefix + "OFFLINE"
+	// GitHubTokenVariable holds the token hermetic presents to GitHub. It is
+	// hermetic's own: the ambient GITHUB_TOKEN is another program's.
+	GitHubTokenVariable = Prefix + "GITHUB_TOKEN"
+)
+
+var (
+	// ErrUnknownVariable is the error for a HERMETIC_ variable hermetic does not
+	// read: a misspelt name must fail, not be ignored.
+	ErrUnknownVariable = errors.New("not a variable hermetic reads")
+	// ErrValue is the error for a variable hermetic reads whose value it cannot
+	// use.
+	ErrValue = errors.New("unusable value")
+)
+
+// Settings is what the environment says to hermetic.
+type Settings struct {
+	// Root is the directory named by [HomeVariable], or the platform's
+	// locations when it is not set.
+	Root Root
+	// Project is the directory named by [ProjectVariable], or empty.
+	Project string
+	// Offline is whether [OfflineVariable] is set.
+	Offline bool
+	// GitHubToken is the value of [GitHubTokenVariable], or empty.
+	GitHubToken string
+}
+
+// Locations is the directories a root is made of when no single one is named.
+type Locations struct {
+	// Config holds what the principal wrote: host configuration, policy, the
+	// global manifest.
+	Config string
+	// Data holds what hermetic installed: the store's trees, the links.
+	Data string
+	// Cache holds what hermetic can fetch again: the files it downloaded.
+	Cache string
+	// State holds what hermetic recorded on this machine: what it verified, what
+	// was allowed, what it prepared for each project.
+	State string
+}
+
+// Read takes hermetic's settings from an environment, in the form of
+// [os.Environ]. It fails on a HERMETIC_ variable it does not know, on a value it
+// cannot use, and on a root where an earlier hermetic kept its files ([ErrLegacy]). platform is asked for the root's
+// locations only when the
+// environment names no root, which is an error when platform is nil; [Platform]
+// is the one of this process.
+func Read(environ []string, platform func() (Locations, error)) (Settings, error) {
+	var (
+		settings Settings
+		home     string
+		named    bool
+	)
+
+	for _, entry := range environ {
+		name, value, _ := strings.Cut(entry, "=")
+		if !strings.HasPrefix(name, Prefix) {
+			continue
+		}
+
+		switch name {
+		case HomeVariable:
+			home, named = value, true
+		case ProjectVariable:
+			if !filepath.IsAbs(value) {
+				return Settings{}, fmt.Errorf("%w: %s=%q is not an absolute path", ErrValue, name, value)
+			}
+
+			settings.Project = filepath.Clean(value)
+		case OfflineVariable:
+			switch value {
+			case "1":
+				settings.Offline = true
+			case "0", "":
+			default:
+				return Settings{}, fmt.Errorf("%w: %s=%q is neither 1 nor 0", ErrValue, name, value)
+			}
+		case GitHubTokenVariable:
+			settings.GitHubToken = value
+		default:
+			return Settings{}, fmt.Errorf("%w: %s (hermetic reads %s)", ErrUnknownVariable, name, known())
+		}
+	}
+
+	if !named {
+		found, err := under(platform)
+		if err != nil {
+			return Settings{}, err
+		}
+
+		settings.Root = found
+
+		return settings, found.refuseLegacy()
+	}
+
+	if !filepath.IsAbs(home) {
+		return Settings{}, fmt.Errorf(
+			"%w: %s=%q is not an absolute path; it names hermetic's root",
+			ErrValue,
+			HomeVariable,
+			home,
+		)
+	}
+
+	home = filepath.Clean(home)
+	settings.Root = Root{home: home, config: home, data: home, state: home, cache: home}
+
+	return settings, settings.Root.refuseLegacy()
+}
+
+// under is the root at the locations platform gives.
+func under(platform func() (Locations, error)) (Root, error) {
+	if platform == nil {
+		return Root{}, fmt.Errorf("%w: %s is not set; it names hermetic's root", ErrValue, HomeVariable)
+	}
+
+	found, err := platform()
+	if err != nil {
+		return Root{}, fmt.Errorf("%s is not set, and this system gives no place for hermetic: %w", HomeVariable, err)
+	}
+
+	for _, dir := range []string{found.Config, found.Data, found.State, found.Cache} {
+		if !filepath.IsAbs(dir) {
+			return Root{}, fmt.Errorf(
+				"%w: %q, a place this system gives hermetic, is not an absolute path",
+				ErrValue,
+				dir,
+			)
+		}
+	}
+
+	return Root{
+		config: filepath.Clean(found.Config),
+		data:   filepath.Clean(found.Data),
+		state:  filepath.Clean(found.State),
+		cache:  filepath.Clean(found.Cache),
+	}, nil
+}
+
+func known() string {
+	names := []string{HomeVariable, ProjectVariable, OfflineVariable, GitHubTokenVariable}
+	slices.Sort(names)
+
+	return strings.Join(names, ", ")
+}
+
+// Root is everything hermetic reads or writes for one principal. The zero value is
+// no root; [Read] makes one.
+type Root struct {
+	// home is the one directory, when one was named.
+	home                       string
+	config, data, state, cache string
+}
+
+// Home is the one directory that holds the whole root, and whether there is one:
+// there is none when the root is at the platform's locations.
+func (r Root) Home() (string, bool) {
+	return r.home, r.home != ""
+}
+
+// Config is where the principal's own files are: host configuration, policy, the
+// global manifest.
+func (r Root) Config() string {
+	return r.config
+}
+
+// Data is where what hermetic installed is: the store's trees, the links.
+func (r Root) Data() string {
+	return r.data
+}
+
+// State is where what hermetic recorded on this machine is: what it verified,
+// what it prepared for each project.
+func (r Root) State() string {
+	return r.state
+}
+
+// HostConfiguration is the one file in which the principal says what holds for
+// every project.
+func (r Root) HostConfiguration() string {
+	return filepath.Join(r.config, "config.toml")
+}
+
+// Cache is where what hermetic can fetch again is: the files it downloaded.
+func (r Root) Cache() string {
+	return r.cache
+}
+
+// Store is where packages are kept unpacked, by digest. With [Root.Downloads] it
+// is the part of the root a CI cache may hold.
+func (r Root) Store() string {
+	return filepath.Join(r.data, "store")
+}
+
+// Downloads is where files are kept as they were downloaded, by digest. It is
+// [Root.Store] when the root is one directory, and a place the system may empty
+// when it is not: nothing that is installed needs it.
+func (r Root) Downloads() string {
+	return filepath.Join(r.cache, "store")
+}
+
+// Verified is where the store records which of its entries this root checked
+// itself. It is outside [Root.Store] so that restoring a cached store brings no
+// such record with it.
+func (r Root) Verified() string {
+	return filepath.Join(r.state, "verified")
+}
+
+// Trust is where the trust roots evidence is verified against are kept between
+// runs, as last refreshed.
+func (r Root) Trust() string {
+	return filepath.Join(r.state, "trust")
+}
+
+// Checkout is the directory holding what hermetic prepared for one working tree:
+// repository is the directory its approval is bound to, checkout the project
+// directory. Both are named by a digest of their path, which no project chooses.
+func (r Root) Checkout(repository, checkout string) string {
+	return index.Checkout(r.state, repository, checkout)
+}
+
+// Uses is the file recording when a working tree was last prepared, and what
+// of the store it runs from. Both names are digests of paths, taken as given: a
+// pattern finds every record.
+func (r Root) Uses(repository, checkout string) string {
+	if repository == "*" && checkout == "*" {
+		return filepath.Join(r.state, "projects", "*", "checkouts", "*", "uses")
+	}
+
+	return filepath.Join(r.Checkout(repository, checkout), "uses")
+}
+
+// Writing is the file a command locks while it writes the lock of the project
+// in a working tree. It is in the root and not beside the lock, so that nothing
+// of it is ever committed.
+func (r Root) Writing(repository, checkout string) string {
+	return filepath.Join(r.Checkout(repository, checkout), "writing")
+}
+
+// Repository is the directory holding what hermetic recorded for a repository,
+// whatever the working tree: what was allowed there.
+func (r Root) Repository(repository string) string {
+	return index.Repository(r.state, repository)
+}
+
+// Approval is the file recording what was allowed in a repository.
+func (r Root) Approval(repository string) string {
+	return filepath.Join(r.Repository(repository), "approval.json")
+}
+
+// Links is the directory of the links: the one a principal puts on PATH.
+func (r Root) Links() string {
+	return filepath.Join(r.data, "bin")
+}
+
+// Launcher is where the launcher the links point at is kept.
+func (r Root) Launcher() string {
+	return filepath.Join(r.data, "libexec")
+}
+
+// LauncherRoot is the file telling the launcher which root it belongs to.
+func (r Root) LauncherRoot() string {
+	return filepath.Join(r.data, index.RootFile)
+}

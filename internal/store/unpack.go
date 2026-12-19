@@ -1,0 +1,397 @@
+package store
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"compress/bzip2"
+	"compress/gzip"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+
+	"github.com/forkcloser/go-compress/xz"
+	"github.com/forkcloser/go-compress/zstd"
+
+	"github.com/forkcloser/hermetic/internal/digest"
+)
+
+// Format is how a blob becomes a tree.
+type Format string
+
+const (
+	// FormatTarGz is a gzip-compressed tar archive.
+	FormatTarGz Format = "tar.gz"
+	// FormatTarXz is an xz-compressed tar archive.
+	FormatTarXz Format = "tar.xz"
+	// FormatTarBz2 is a bzip2-compressed tar archive.
+	FormatTarBz2 Format = "tar.bz2"
+	// FormatTarZst is a zstd-compressed tar archive.
+	FormatTarZst Format = "tar.zst"
+	// FormatZip is a zip archive.
+	FormatZip Format = "zip"
+	// FormatNone is a blob that is itself the one file of its tree, an
+	// executable.
+	FormatNone Format = "none"
+)
+
+// Known reports whether the store can unpack the format.
+func (f Format) Known() bool {
+	switch f {
+	case FormatTarGz, FormatTarXz, FormatTarBz2, FormatTarZst, FormatZip, FormatNone:
+		return true
+	default:
+		return false
+	}
+}
+
+// unpack writes what a blob holds under into, and returns the entries it wrote.
+// file names the one file of a [FormatNone] tree.
+func unpack(format Format, blob *os.File, into *os.Root, file string, limits Limits) ([]entry, error) {
+	switch format {
+	case FormatTarGz, FormatTarXz, FormatTarBz2, FormatTarZst:
+		uncompressed, err := decompress(format, blob)
+		if err != nil {
+			return nil, err
+		}
+
+		defer uncompressed.Close() //nolint:errcheck // read only: nothing to lose at close.
+
+		return unpackTar(uncompressed, into, limits)
+	case FormatZip:
+		return unpackZip(blob, into, limits)
+	case FormatNone:
+		name, err := local(file)
+		if err != nil {
+			return nil, err
+		}
+
+		written, err := writeFile(into, name, blob, true)
+		if err != nil {
+			return nil, err
+		}
+
+		return []entry{written}, nil
+	default:
+		return nil, fmt.Errorf("%w: format %q", ErrUnsupported, format)
+	}
+}
+
+// decompress reads a compressed tar archive's bytes as the tar they hold.
+func decompress(format Format, blob io.Reader) (io.ReadCloser, error) {
+	var (
+		uncompressed io.ReadCloser
+		err          = errors.ErrUnsupported
+	)
+
+	switch format {
+	case FormatTarGz:
+		uncompressed, err = gzip.NewReader(blob)
+	case FormatTarXz:
+		uncompressed, err = xz.NewReader(blob)
+	case FormatTarZst:
+		uncompressed, err = zstd.NewReader(blob)
+	case FormatTarBz2:
+		uncompressed, err = io.NopCloser(bzip2.NewReader(blob)), nil
+	case FormatZip, FormatNone:
+		// Not a compressed tar.
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("%w: not %s: %w", ErrUnsupported, format, err)
+	}
+
+	return uncompressed, nil
+}
+
+func unpackTar(uncompressed io.Reader, into *os.Root, limits Limits) ([]entry, error) {
+	var (
+		entries []entry
+		archive = tar.NewReader(bound(uncompressed, limits.TreeBytes))
+	)
+
+	for seen := 1; ; seen++ {
+		header, err := archive.Next()
+
+		switch {
+		case errors.Is(err, io.EOF):
+			return entries, nil
+		case errors.Is(err, ErrTooLarge):
+			return nil, err //nolint:wrapcheck // the limit's own error, passed through the tar reader.
+		case err != nil:
+			return nil, fmt.Errorf("%w: not tar: %w", ErrUnsupported, err)
+		case seen > limits.TreeEntries:
+			return nil, fmt.Errorf("%w: it holds more than %d entries", ErrTooLarge, limits.TreeEntries)
+		}
+
+		written, err := unpackTarEntry(header, archive, into)
+		if err != nil {
+			return nil, err
+		}
+
+		if written != nil {
+			entries = append(entries, *written)
+		}
+	}
+}
+
+// unpackZip writes what a zip archive holds. The sizes its directory declares
+// are the archive's own word: what is counted is what is read.
+func unpackZip(blob *os.File, into *os.Root, limits Limits) ([]entry, error) {
+	info, err := blob.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("read the blob: %w", err)
+	}
+
+	archive, err := zip.NewReader(blob, info.Size())
+	if err != nil {
+		return nil, fmt.Errorf("%w: not zip: %w", ErrUnsupported, err)
+	}
+
+	if len(archive.File) > limits.TreeEntries {
+		return nil, fmt.Errorf("%w: it holds more than %d entries", ErrTooLarge, limits.TreeEntries)
+	}
+
+	var (
+		entries []entry
+		left    = limits.TreeBytes
+	)
+
+	for _, each := range archive.File {
+		written, read, err := unpackZipEntry(each, into, left, limits.TreeBytes)
+		if err != nil {
+			return nil, err
+		}
+
+		left -= read
+
+		if written != nil {
+			entries = append(entries, *written)
+		}
+	}
+
+	return entries, nil
+}
+
+// unpackZipEntry writes one entry of a zip archive, reading at most left bytes of
+// it, and returns its line of the listing, or nil for a directory, and how many
+// bytes it read. limit is the archive's whole allowance, for the error.
+func unpackZipEntry(each *zip.File, into *os.Root, left, limit int64) (*entry, int64, error) {
+	name, err := local(each.Name)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	mode := each.Mode()
+
+	if mode.IsDir() {
+		return nil, 0, makeDirectories(into, name)
+	}
+
+	if !mode.IsRegular() && mode.Type() != fs.ModeSymlink {
+		return nil, 0, fmt.Errorf("%w: %q is neither a file, a directory nor a symbolic link (mode %v)",
+			ErrUnsupported, each.Name, mode)
+	}
+
+	content, err := each.Open()
+	if err != nil {
+		return nil, 0, fmt.Errorf("%w: not zip: %q: %w", ErrUnsupported, each.Name, err)
+	}
+
+	defer content.Close() //nolint:errcheck // read only: nothing to lose at close.
+
+	counted := &bounded{source: content, limit: limit, left: left}
+
+	var written entry
+
+	if mode.IsRegular() {
+		written, err = writeFile(into, name, counted, mode.Perm()&executableBits != 0)
+	} else {
+		// A link's content is its target.
+		var target []byte
+
+		target, err = io.ReadAll(counted)
+		if err == nil {
+			written, err = writeLink(into, name, string(target))
+		}
+	}
+
+	// What the archive itself got wrong, as against what failed while writing.
+	if errors.Is(err, zip.ErrChecksum) || errors.Is(err, zip.ErrFormat) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, 0, fmt.Errorf("%w: not zip: %w", ErrUnsupported, err)
+	}
+
+	if err != nil {
+		return nil, 0, err
+	}
+
+	return &written, left - counted.left, nil
+}
+
+// unpackTarEntry writes one entry of a tar archive, and returns its line of the
+// listing, or nil for an entry that has none.
+func unpackTarEntry(header *tar.Header, content io.Reader, into *os.Root) (*entry, error) {
+	if header.Typeflag == tar.TypeXGlobalHeader {
+		return nil, nil //nolint:nilnil // an entry with no line and no error: metadata for the archive as a whole.
+	}
+
+	// The archive's own top directory, as tar writes it for "-C dir .": the tree.
+	if header.Typeflag == tar.TypeDir && (header.Name == "./" || header.Name == ".") {
+		return nil, nil //nolint:nilnil // an entry with no line and no error: the tree exists already.
+	}
+
+	name, err := local(header.Name)
+	if err != nil {
+		return nil, err
+	}
+
+	switch header.Typeflag {
+	case tar.TypeDir:
+		return nil, makeDirectories(into, name)
+	case tar.TypeReg:
+		written, err := writeFile(into, name, content, header.FileInfo().Mode().Perm()&executableBits != 0)
+		if err != nil {
+			return nil, err
+		}
+
+		return &written, nil
+	case tar.TypeSymlink:
+		written, err := writeLink(into, name, header.Linkname)
+		if err != nil {
+			return nil, err
+		}
+
+		return &written, nil
+	default:
+		return nil, fmt.Errorf("%w: %q is neither a file, a directory nor a symbolic link (tar type %q)",
+			ErrUnsupported, header.Name, header.Typeflag)
+	}
+}
+
+// local is the canonical form of an archive entry's name, a path under the tree
+// that uses "/"; a name that is not one is [ErrUnsafe]. A backslash is refused: it
+// is a separator on one host and a character on another, and a tree is the same on
+// every host.
+func local(name string) (string, error) {
+	cleaned := strings.TrimSuffix(strings.TrimPrefix(name, "./"), "/")
+
+	switch {
+	case cleaned == "" || cleaned == ".":
+		return "", fmt.Errorf("%w: %q names the tree itself", ErrUnsafe, name)
+	case strings.Contains(cleaned, `\`):
+		return "", fmt.Errorf("%w: %q holds a backslash", ErrUnsafe, name)
+	case path.Clean(cleaned) != cleaned || !filepath.IsLocal(filepath.FromSlash(cleaned)):
+		return "", fmt.Errorf("%w: %q is not a path under the tree", ErrUnsafe, name)
+	default:
+		return cleaned, nil
+	}
+}
+
+// makeDirectories creates the directory at name and those above it. None of them
+// may exist as anything but a directory: writing through a symbolic link would put
+// an entry somewhere other than where its path says.
+func makeDirectories(into *os.Root, name string) error {
+	reached := ""
+
+	for part := range strings.SplitSeq(name, "/") {
+		reached = path.Join(reached, part)
+
+		info, err := into.Lstat(filepath.FromSlash(reached))
+
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			if made := into.Mkdir(filepath.FromSlash(reached), directoryMode); made != nil {
+				return fmt.Errorf("unpack %q: %w", name, made)
+			}
+		case err != nil:
+			return fmt.Errorf("unpack %q: %w", name, err)
+		case !info.IsDir():
+			return fmt.Errorf("%w: %q is under %q, which is not a directory", ErrUnsafe, name, reached)
+		}
+	}
+
+	return nil
+}
+
+// makeParents creates the directories above name.
+func makeParents(into *os.Root, name string) error {
+	if parent := path.Dir(name); parent != "." {
+		return makeDirectories(into, parent)
+	}
+
+	return nil
+}
+
+// writeFile writes a regular file at name, which must not exist yet.
+func writeFile(into *os.Root, name string, content io.Reader, executable bool) (entry, error) {
+	if err := makeParents(into, name); err != nil {
+		return entry{}, err
+	}
+
+	file, err := into.OpenFile(filepath.FromSlash(name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, writingFileMode)
+	if errors.Is(err, fs.ErrExist) {
+		return entry{}, fmt.Errorf("%w: %q appears twice", ErrUnsupported, name)
+	}
+
+	if err != nil {
+		return entry{}, fmt.Errorf("unpack %q: %w", name, err)
+	}
+
+	defer file.Close() //nolint:errcheck // closed and checked below on the path that succeeds.
+
+	hashed := digest.NewHash()
+
+	if _, err := io.Copy(io.MultiWriter(file, hashed), content); err != nil {
+		return entry{}, fmt.Errorf("unpack %q: %w", name, err)
+	}
+
+	mode := fs.FileMode(sealedFileMode)
+	if executable {
+		mode = sealedExecutableMode
+	}
+
+	if err := file.Chmod(mode); err != nil {
+		return entry{}, fmt.Errorf("unpack %q: %w", name, err)
+	}
+
+	if err := handOver(file); err != nil {
+		return entry{}, fmt.Errorf("unpack %q: %w", name, err)
+	}
+
+	if err := file.Close(); err != nil {
+		return entry{}, fmt.Errorf("unpack %q: %w", name, err)
+	}
+
+	return entry{path: name, executable: executable, content: hashed.Digest()}, nil
+}
+
+// writeLink writes a symbolic link at name, which must not exist yet. Its target is
+// kept as written, and must not lead out of the tree as it reads: absolute, or with
+// more ".." than the link is deep. The store never follows a link; whoever does
+// must stay under the tree by other means, since a target that reads as inside can
+// still leave through another link.
+func writeLink(into *os.Root, name, target string) (entry, error) {
+	if target == "" || path.IsAbs(target) || strings.Contains(target, `\`) ||
+		!filepath.IsLocal(filepath.FromSlash(path.Join(path.Dir(name), target))) {
+		return entry{}, fmt.Errorf("%w: the link %q points to %q, outside the tree", ErrUnsafe, name, target)
+	}
+
+	if err := makeParents(into, name); err != nil {
+		return entry{}, err
+	}
+
+	err := into.Symlink(target, filepath.FromSlash(name))
+	if errors.Is(err, fs.ErrExist) {
+		return entry{}, fmt.Errorf("%w: %q appears twice", ErrUnsupported, name)
+	}
+
+	if err != nil {
+		return entry{}, fmt.Errorf("unpack %q: %w", name, err)
+	}
+
+	return entry{path: name, link: true, target: target}, nil
+}

@@ -1,14 +1,13 @@
+// Command hermetic provides a project's tools, pinned by digest, and runs its
+// commands with them and nothing else.
 package main
 
-import "github.com/forkcloser/hermetic/internal/cli"
+import (
+	"os"
 
-// name is the binary's name: the one the dispatch compares argv[0] against,
-// the target of every link in the root's bin, the default root's directory.
-const name = "hermetic"
-
-// version is stamped by the release build (-X main.version).
-var version = ""
+	"github.com/forkcloser/hermetic/internal/cli"
+)
 
 func main() {
-	cli.Main(name, version)
+	os.Exit(cli.Main())
 }

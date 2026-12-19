@@ -1,0 +1,137 @@
+package cli_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"go.farcloser.world/trust/openpgp/openpgptest"
+
+	"github.com/forkcloser/hermetic/internal/cli"
+	"github.com/forkcloser/hermetic/internal/digest"
+	"github.com/forkcloser/hermetic/internal/manifest"
+)
+
+func TestLockVerifiesAnOpenPGPSignature(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	publisher, other := openpgptest.New(t), openpgptest.New(t)
+
+	file := filepath.Base(rigged.asset)
+	base := rigged.publisher.URL + "/greet/{version}/"
+	checksums := "0000  another-file\n" + digest.Of(greeting(t)).Hex() + "  " + file + "\n"
+	wrong := strings.Repeat("0", 64) + "  " + file + "\n"
+
+	for path, content := range map[string][]byte{
+		rigged.asset + ".asc":                 publisher.Sign(greeting(t)),
+		"/greet/v1.0.0/checksums.txt":         []byte(checksums),
+		"/greet/v1.0.0/checksums.txt.asc":     publisher.Sign([]byte(checksums)),
+		"/greet/v1.0.0/checksums.asc":         publisher.Clearsign(checksums),
+		"/greet/v1.0.0/wrong.asc":             publisher.Clearsign(wrong),
+		"/greet/v1.0.0/unsigned.asc":          []byte(checksums),
+		"/greet/v1.0.0/appended.asc":          append(publisher.Clearsign(wrong), []byte(checksums)...),
+		"/greet/v1.0.0/publisher.asc":         publisher.KeyBlock(),
+		"/greet/v1.0.0/other.asc":             other.KeyBlock(),
+		"/greet/v1.0.0/both.asc":              openpgptest.KeyBlock(other, publisher),
+		"/greet/v1.0.0/checksums-by-both.asc": openpgptest.Clearsign(checksums, other, publisher),
+	} {
+		rigged.publisher.Set(path, content)
+	}
+
+	pinned := func(block string, who openpgptest.Publisher) string {
+		return "key = \"" + base + block + "\"\nfingerprint = \"" + who.Fingerprint() + "\"\n"
+	}
+
+	overChecksums := "signature = \"" + base + "checksums.txt.asc\"\nchecksums = \"" + base + "checksums.txt\"\n"
+	clearsigned := "checksums = \"" + base + "checksums.asc\"\n"
+
+	for name, lines := range map[string]string{
+		"over the file":                  "signature = \"{url}.asc\"\n" + pinned("publisher.asc", publisher),
+		"over a file of checksums":       overChecksums + pinned("publisher.asc", publisher),
+		"clearsigned checksums":          clearsigned + pinned("publisher.asc", publisher),
+		"a block of several keys":        clearsigned + pinned("both.asc", publisher),
+		"a fingerprint in small letters": clearsigned + strings.ToLower(pinned("publisher.asc", publisher)),
+		"checksums two keys signed":      "checksums = \"" + base + "checksums-by-both.asc\"\n" + pinned("both.asc", publisher),
+	} {
+		rigged.authentic(manifest.EvidenceOpenPGP, lines)
+		rigged.must("lock")
+
+		lock, err := os.ReadFile(filepath.Join(rigged.project, manifest.Directory, "hermetic.lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if !strings.Contains(string(lock), "evidence = [\"openpgp\"]\n") ||
+			strings.Contains(string(lock), "provenance = true") {
+			t.Errorf("%s: the lock does not record openpgp, and no provenance:\n%s", name, lock)
+		}
+
+		want := "greet\tv1.0.0\tgives up nothing\tvouched for by openpgp\n"
+		if listed := rigged.must("list"); listed != want {
+			t.Errorf("%s: list = %q; want %q", name, listed, want)
+		}
+
+		if shown := rigged.must(
+			"show",
+			"greet",
+		); !strings.Contains(
+			shown,
+			"openpgp by the key "+publisher.Fingerprint(),
+		) {
+			t.Errorf("%s: show does not name the key:\n%s", name, shown)
+		}
+	}
+
+	for name, refused := range map[string]struct{ lines, says string }{
+		"another key pinned, and served": {
+			"signature = \"{url}.asc\"\n" + pinned("both.asc", other),
+			"no key for the signer, " + publisher.Fingerprint(),
+		},
+		"a block without the key pinned": {
+			"signature = \"{url}.asc\"\n" + pinned("other.asc", publisher),
+			"holds no key with the fingerprint pinned, " + publisher.Fingerprint(),
+		},
+		"a signature of another file": {
+			"signature = \"" + base + "checksums.txt.asc\"\n" + pinned("publisher.asc", publisher),
+			"signature does not verify",
+		},
+		"clearsigned checksums that list another digest": {
+			"checksums = \"" + base + "wrong.asc\"\n" + pinned("publisher.asc", publisher),
+			"and the file is",
+		},
+		"checksums that are not signed": {
+			"checksums = \"" + base + "unsigned.asc\"\n" + pinned("publisher.asc", publisher),
+			"openpgp",
+		},
+		// Only the text the signature covers is read.
+		"the right line after the signature": {
+			"checksums = \"" + base + "appended.asc\"\n" + pinned("publisher.asc", publisher),
+			"and the file is",
+		},
+	} {
+		rigged.authentic(manifest.EvidenceOpenPGP, refused.lines)
+
+		locked := rigged.hermetic(rigged.environ(), "lock")
+		if locked.status != cli.ExitUnverified || !strings.Contains(locked.stderr, refused.says) {
+			t.Errorf("%s: %+v; want exit %d, saying %q", name, locked, cli.ExitUnverified, refused.says)
+		}
+	}
+
+	for name, invalid := range map[string]struct{ lines, says string }{
+		"a key ID for a fingerprint": {
+			"signature = \"{url}.asc\"\nkey = \"" + base + "publisher.asc\"\nfingerprint = \"632D3A06589DA6B1\"\n",
+			"authenticity.openpgp.fingerprint",
+		},
+		"neither a signature nor checksums": {pinned("publisher.asc", publisher), "neither a signature nor checksums"},
+		"no key":                            {"signature = \"{url}.asc\"\nfingerprint = \"" + publisher.Fingerprint() + "\"\n", "authenticity.openpgp.key"},
+	} {
+		rigged.authentic(manifest.EvidenceOpenPGP, invalid.lines)
+
+		if locked := rigged.hermetic(rigged.environ(), "lock"); locked.status != cli.ExitFailure ||
+			!strings.Contains(locked.stderr, invalid.says) {
+			t.Errorf("%s: %+v; want exit %d, saying %q", name, locked, cli.ExitFailure, invalid.says)
+		}
+	}
+}

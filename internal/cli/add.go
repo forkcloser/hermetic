@@ -1,0 +1,314 @@
+package cli
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+
+	xos "go.farcloser.world/xos"
+
+	"github.com/forkcloser/hermetic/internal/github"
+	"github.com/forkcloser/hermetic/internal/manifest"
+	"github.com/forkcloser/hermetic/internal/platform"
+	"github.com/forkcloser/hermetic/internal/resolve"
+)
+
+// anywhere parses a command's arguments with its flags written before, between
+// or after the others, and returns those that are not flags.
+func anywhere(command string, arguments []string, define func(*flag.FlagSet)) ([]string, error) {
+	set := flag.NewFlagSet(command, flag.ContinueOnError)
+	set.SetOutput(io.Discard)
+	define(set)
+
+	var rest []string
+
+	for len(arguments) > 0 {
+		if err := set.Parse(arguments); err != nil {
+			return nil, errUsage
+		}
+
+		if set.NArg() == 0 {
+			break
+		}
+
+		rest, arguments = append(rest, set.Arg(0)), set.Args()[1:]
+	}
+
+	return rest, nil
+}
+
+// asked is what the command line of add says.
+type asked struct {
+	repository, version string
+	name, signer, ref   string
+	// exclude is the platforms the tool is not for, each with the reason.
+	exclude map[string]string
+	optOut  map[string]string
+}
+
+// readAdd reads the command line of add.
+func readAdd(arguments []string) (asked, error) {
+	read := asked{optOut: map[string]string{}, exclude: map[string]string{}}
+
+	var bad error
+
+	rest, err := anywhere("add", arguments, func(set *flag.FlagSet) {
+		set.StringVar(&read.name, "name", "", "the tool's name in the project")
+		set.StringVar(&read.signer, "signer", "", "a signing workflow trusted outside the repository")
+		set.Func("exclude", "a platform the tool is not for, and why: <platform>=<why>", func(value string) error {
+			target, why, _ := strings.Cut(value, "=")
+			if strings.TrimSpace(why) == "" {
+				bad = fmt.Errorf("%w: --exclude says why: --exclude %s=\"<why>\"", errUsage, target)
+			}
+
+			read.exclude[target] = why
+
+			return bad
+		})
+		set.StringVar(&read.ref, "ref", "", "the ref releases are built from, when not the release's tag")
+		set.Func("opt-out", "a protection given up, and why: <protection>=<why>", func(value string) error {
+			protection, why, _ := strings.Cut(value, "=")
+
+			switch {
+			case !slices.Contains(manifest.Protections(), protection):
+				bad = fmt.Errorf("%w: --opt-out gives up one of %s, and %q is none",
+					errUsage, strings.Join(manifest.Protections(), ", "), protection)
+			case strings.TrimSpace(why) == "":
+				bad = fmt.Errorf("%w: --opt-out %s says why: --opt-out %s=\"<why>\"", errUsage, protection, protection)
+			default:
+				read.optOut[protection] = why
+			}
+
+			return bad
+		})
+	})
+
+	switch {
+	case bad != nil:
+		return asked{}, bad
+	case err != nil || len(rest) != 1:
+		return asked{}, errUsage
+	}
+
+	read.repository, read.version, _ = strings.Cut(rest[0], "@")
+
+	if !github.Repository(read.repository) {
+		return asked{}, fmt.Errorf("%w: add takes a repository of GitHub, <owner>/<repository>, and %q is none",
+			errUsage, read.repository)
+	}
+
+	if read.name == "" {
+		_, name, _ := strings.Cut(read.repository, "/")
+		read.name = strings.ToLower(name)
+	}
+
+	return read, nil
+}
+
+// excluded is the platforms the command line says the tool is not for: each
+// one of the project's, and not all of them.
+func (a asked) excluded(project []platform.Platform) (map[platform.Platform]string, error) {
+	excluded := make(map[platform.Platform]string, len(a.exclude))
+
+	for name, why := range a.exclude {
+		target, err := platform.Parse(name)
+		if err != nil || !slices.Contains(project, target) {
+			return nil, fmt.Errorf("%w: --exclude names a platform of the project, and %q is none", errUsage, name)
+		}
+
+		excluded[target] = why
+	}
+
+	if len(excluded) > 0 && len(excluded) == len(project) {
+		return nil, fmt.Errorf("%w: --exclude leaves none of the project's platforms", errUsage)
+	}
+
+	return excluded, nil
+}
+
+func (a App) add(ctx context.Context, arguments []string) error {
+	read, err := readAdd(arguments)
+	if err != nil {
+		return err
+	}
+
+	opened, err := a.open(false)
+	if err != nil {
+		return err
+	}
+
+	done, err := writing(opened.settings.Root.Writing(opened.project.Repository, opened.project.Dir))
+	if err != nil {
+		return err
+	}
+
+	defer done()
+
+	content, err := xos.ReadFile(opened.project.ManifestPath())
+	if err != nil {
+		return fmt.Errorf("read the manifest: %w", err)
+	}
+
+	from, err := manifest.Parse(content)
+	if err != nil {
+		return fmt.Errorf("%s: %w", opened.project.ManifestPath(), err)
+	}
+
+	// Among the project's packages, an include's as much as its own.
+	if _, _, found := opened.project.Manifest.Package(read.name); found {
+		return fmt.Errorf("%w: the project already has a tool named %s; to add this one under another: --name <name>",
+			errUsage, read.name)
+	}
+
+	if _, found := from.Tools[read.name]; found {
+		return fmt.Errorf("%w: the project already has a tool named %s; to add this one under another: --name <name>",
+			errUsage, read.name)
+	}
+
+	excluded, err := read.excluded(from.Platforms)
+	if err != nil {
+		return err
+	}
+
+	resolver := a.resolver(opened)
+
+	added, err := resolver.Describe(ctx, resolve.Wanted{
+		Name:       read.name,
+		Repository: read.repository,
+		Version:    read.version,
+		Signer:     read.signer,
+		Ref:        read.ref,
+		OptOut:     read.optOut,
+		Platforms:  manifest.Tool{Excluded: excluded}.For(from.Platforms),
+		Cooldown: from.CooldownOf(
+			resolver.Origin(manifest.Tool{Source: resolver.GitHub.Download(read.repository, "", "")}),
+		),
+	})
+	if err != nil {
+		return err
+	}
+
+	added.Tool.Excluded = excluded
+
+	changed, err := manifest.Add(content, read.name, added.Tool)
+	if err != nil {
+		return err
+	}
+
+	updated, err := manifest.Parse(changed)
+	if err != nil {
+		return fmt.Errorf("%s: %w", opened.project.ManifestPath(), err)
+	}
+
+	// The cooldown was applied in choosing the version, or given up by naming
+	// one: locking does not ask again.
+	lock, err := resolver.Lock(ctx, updated, previousLock(opened.project),
+		resolve.Allowed{Young: map[string]bool{read.name: true}})
+	if err != nil {
+		return err
+	}
+
+	// The manifest first, as update does.
+	if err = replace(opened.project.ManifestPath(), changed); err != nil {
+		return err
+	}
+
+	if err = replace(opened.project.LockPath(), lock.Render()); err != nil {
+		return err
+	}
+
+	a.added(read.name, added, resolver, updated)
+
+	return nil
+}
+
+// added says what add wrote, and what its owner trusted by it.
+func (a App) added(name string, added resolve.Added, resolver resolve.Resolver, from manifest.Manifest) {
+	cooldown := from.CooldownOf(resolver.Origin(added.Tool))
+
+	fmt.Fprintf(a.Stdout, "%s %s, published %s ago\n",
+		name, added.Tool.Version, resolve.Period(resolver.Age(added.Published.Since)))
+	fmt.Fprintf(a.Stdout, "  from      %s (GitHub's repository %d, owner %d)\n",
+		added.Source.Name, added.Source.ID, added.Source.OwnerID)
+	fmt.Fprintf(a.Stdout, "  provides  %s\n", strings.Join(slices.Sorted(maps.Keys(added.Tool.Provides)), ", "))
+
+	for _, kind := range slices.Sorted(maps.Keys(added.Signers)) {
+		fmt.Fprintf(a.Stdout, "  %s  signed by %s\n", kind, added.Signers[kind])
+	}
+
+	for _, protection := range slices.Sorted(maps.Keys(added.Tool.OptOut)) {
+		fmt.Fprintf(a.Stdout, "  gives up  %s: %s\n", protection, added.Tool.OptOut[protection])
+	}
+
+	if resolver.Age(added.Published.Since) < cooldown {
+		a.report(fmt.Sprintf("%s %s is inside the cooldown of %s; taken, as named",
+			name, added.Tool.Version, resolve.Period(cooldown)))
+	}
+
+	if added.Waiting != nil {
+		a.report(waiting(name, *added.Waiting, cooldown, resolver))
+	}
+}
+
+func (a App) remove(ctx context.Context, arguments []string) error {
+	rest, err := flags("remove", arguments, nil)
+	if err != nil || len(rest) != 1 {
+		return errUsage
+	}
+
+	opened, err := a.open(false)
+	if err != nil {
+		return err
+	}
+
+	done, err := writing(opened.settings.Root.Writing(opened.project.Repository, opened.project.Dir))
+	if err != nil {
+		return err
+	}
+
+	defer done()
+
+	// It is taken out of the manifest that has it.
+	opened.project, _ = opened.project.In(opened.project.Manifest.From[rest[0]])
+
+	content, err := xos.ReadFile(opened.project.ManifestPath())
+	if err != nil {
+		return fmt.Errorf("read the manifest: %w", err)
+	}
+
+	from, err := manifest.Parse(content)
+	if err != nil {
+		return fmt.Errorf("%s: %w", opened.project.ManifestPath(), err)
+	}
+
+	if _, _, found := from.Package(rest[0]); !found {
+		return fmt.Errorf("%w: the project has no tool and no artifact named %s", ErrUnknown, rest[0])
+	}
+
+	changed, err := manifest.Remove(content, rest[0])
+	if err != nil {
+		return err
+	}
+
+	updated, err := manifest.Parse(changed)
+	if err != nil {
+		return fmt.Errorf("%s: %w", opened.project.ManifestPath(), err)
+	}
+
+	// What stays is kept as locked when the lock is current, and resolved as
+	// lock would otherwise.
+	lock, err := a.resolver(opened).Lock(ctx, updated, previousLock(opened.project), resolve.Allowed{})
+	if err != nil {
+		return err
+	}
+
+	if err = replace(opened.project.ManifestPath(), changed); err != nil {
+		return err
+	}
+
+	return replace(opened.project.LockPath(), lock.Render())
+}

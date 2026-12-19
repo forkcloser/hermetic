@@ -3,6 +3,14 @@
 # changes or takes out. `just do lint go` renders the two on every run
 # (book/linting-go.md, "one baseline, per-project carve-outs"). Seeded once;
 # the file is the project's own.
+licenses:
+  ignore:
+    # Apache-2.0, read at the versions go.mod requires: each ships a LICENSE
+    # that is the license's short notice and not its text, which go-licenses
+    # does not classify. sigstore-go brings them in.
+    - github.com/cyberphone/json-canonicalization
+    - github.com/in-toto/attestation
+    - github.com/in-toto/in-toto-golang
 golangci:
   linters:
     settings:
@@ -10,35 +18,33 @@ golangci:
         rules:
           main:
             allow:
-              # aqua, the library hermetic is built from: its controllers, its
-              # parameter struct and the helpers that derive one.
-              - github.com/aquaproj/aqua/v2/
-              # The fleet's command line.
-              - github.com/alecthomas/kong
-              # The fleet's library: the platform's directories and permissions,
-              # the logger and the exit status.
-              - github.com/mycophonic/primordium/
+              # The fleet's TOML: strict decoding of the manifest and the lock.
+              - github.com/forkcloser/go-toml
+              # The fleet's digest type.
+              - go.farcloser.world/integrity
+              # The fleet's verifiers of what a publisher signed: minisign,
+              # OpenPGP and CMS.
+              - go.farcloser.world/trust
+              # The fleet's file primitives: where an application keeps its files,
+              # file locks, a write that replaces a file whole; and os itself with
+              # files that can be renamed while open on Windows.
+              - go.farcloser.world/filesystem
+              - go.farcloser.world/xos
+              # The fleet's HTTP transports, by level of TLS: internal/fetch alone.
+              - go.farcloser.world/xhttp
+              # The fleet's xz and zstd readers: the standard library has neither.
+              - github.com/forkcloser/go-compress
+              # The reference verifier of sigstore bundles, and the TUF client
+              # its trust root is refreshed with: internal/verify alone.
+              - github.com/sigstore/sigstore-go
+              - github.com/theupdateframework/go-tuf/v2
+              # GitHub serves an attestation compressed with snappy, which the
+              # standard library does not read: internal/github alone.
+              - github.com/klauspost/compress/snappy
       wrapcheck:
         ignore-package-globs:
-          # The library's error from a run IS the command's result, reported
-          # as aqua reports it; a wrapper would prefix every message a user sees.
-          - github.com/aquaproj/aqua/v2/*
           # This module's own packages: each error they return names its
-          # context already, and the gate's refusal and a dispatch's lookup
-          # failure are what the user reads; a wrapper at every package
-          # boundary would stack prefixes onto those messages.
+          # context already and wraps the sentinel a caller acts on; a wrapper
+          # at every package boundary would stack prefixes onto the message a
+          # user reads.
           - github.com/forkcloser/hermetic/internal/*
-licenses:
-  # Replaces the baseline's list. aqua's dependency graph carries MPL-2.0
-  # (hashicorp's go-cleanhttp, go-version, golang-lru; suzuki-shunsuke's
-  # go-retryablehttp), file-level copyleft that binds a change to those files
-  # and nothing of ours, and 0BSD (mikelolasagasti/xz), a public-domain-like
-  # grant, which the checker spells BSD-0-Clause. Both ship inside
-  # hermetic as they ship inside aqua.
-  allowed:
-    - Apache-2.0
-    - BSD-2-Clause
-    - BSD-3-Clause
-    - MIT
-    - MPL-2.0
-    - BSD-0-Clause

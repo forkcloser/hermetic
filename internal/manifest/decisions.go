@@ -1,0 +1,68 @@
+package manifest
+
+import (
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/forkcloser/hermetic/internal/digest"
+)
+
+// Decisions is the digest of everything the manifest decides for whoever types
+// one of its names: each tool and artifact with where it comes from and who
+// vouches for it, the variables set and asked for, and the directories added to
+// PATH. Versions are not part of it; [Manifest.Versions] has them. Neither are
+// the platforms, the cooldown or the hermetic required, which change nothing a
+// name runs.
+//
+// It is the digest of one line per decision, sorted, each a name, a tab, the
+// value quoted as a Go string, and a newline.
+func (m Manifest) Decisions() digest.Digest {
+	var lines []string
+
+	for name, entry := range m.Tools {
+		entry.Version = ""
+		lines = append(lines, line("tools."+name, entry.Decision().String()))
+
+		// Whose a shared name is, is what the name runs.
+		if entry.Overrides != "" {
+			lines = append(lines, line("overrides."+name, entry.Overrides))
+		}
+	}
+
+	for name, entry := range m.Artifacts {
+		entry.Version = ""
+		lines = append(lines, line("artifacts."+name, entry.Decision().String()))
+	}
+
+	for name, value := range m.Env {
+		lines = append(lines, line("env."+name, value))
+	}
+
+	for _, name := range m.PassEnv {
+		lines = append(lines, line("pass-env", name))
+	}
+
+	// The order of PATH is a decision: an earlier directory wins.
+	lines = append(lines, line("path", strings.Join(m.Path, "\x00")))
+
+	slices.Sort(lines)
+
+	return digest.Of([]byte(strings.Join(lines, "")))
+}
+
+// Versions is the version of each tool and artifact, by the name [Manifest.Decisions]
+// gives it: "tools.<name>", "artifacts.<name>".
+func (m Manifest) Versions() map[string]string {
+	versions := make(map[string]string, len(m.Tools)+len(m.Artifacts))
+
+	for _, name := range slices.Sorted(maps.Keys(m.Tools)) {
+		versions["tools."+name] = m.Tools[name].Version
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(m.Artifacts)) {
+		versions["artifacts."+name] = m.Artifacts[name].Version
+	}
+
+	return versions
+}

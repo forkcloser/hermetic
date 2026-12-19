@@ -1,0 +1,515 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+
+	filesystem "go.farcloser.world/filesystem"
+	xos "go.farcloser.world/xos"
+
+	"github.com/forkcloser/hermetic/internal/approval"
+	hostconfig "github.com/forkcloser/hermetic/internal/host"
+	"github.com/forkcloser/hermetic/internal/index"
+	"github.com/forkcloser/hermetic/internal/locate"
+	"github.com/forkcloser/hermetic/internal/lockfile"
+	"github.com/forkcloser/hermetic/internal/manifest"
+	"github.com/forkcloser/hermetic/internal/project"
+	"github.com/forkcloser/hermetic/internal/root"
+	"github.com/forkcloser/hermetic/internal/run"
+	"github.com/forkcloser/hermetic/internal/seal"
+)
+
+// ErrLinks is the error for names that were allowed and could not be linked.
+var ErrLinks = errors.New("allowed, and not every name could be linked")
+
+const (
+	launcherName = "hermetic-launch"
+	// windowsExe is what the name of a program's file ends with on Windows.
+	windowsExe     = ".exe"
+	executableMode = 0o700
+	recordMode     = 0o600
+)
+
+// names is every name the manifest's tools are run by, sorted.
+func names(from manifest.Manifest) []string {
+	var provided []string
+
+	for _, entry := range from.Tools {
+		provided = append(provided, slices.Collect(maps.Keys(entry.Provides))...)
+	}
+
+	slices.Sort(provided)
+
+	return slices.Compact(provided)
+}
+
+// decided is what a manifest decides for whoever types one of its names, as the
+// lines allow shows before it records anything.
+func decided(from manifest.Manifest) []string {
+	lines := slices.Concat(described("tool", from.Tools), described("artifact", from.Artifacts))
+
+	for _, name := range slices.Sorted(maps.Keys(from.Env)) {
+		lines = append(lines, fmt.Sprintf("sets %s=%s", name, from.Env[name]))
+	}
+
+	for _, name := range from.PassEnv {
+		lines = append(lines, "passes the caller's "+name)
+	}
+
+	for _, dir := range from.Path {
+		lines = append(lines, "adds to PATH "+dir)
+	}
+
+	return lines
+}
+
+// described is each package of a kind: where it is from, what it runs as, what
+// it gives up, and whom its evidence must be from.
+func described(kind string, entries map[string]manifest.Tool) []string {
+	var lines []string
+
+	for _, name := range slices.Sorted(maps.Keys(entries)) {
+		entry := entries[name]
+		said := summarise(name, entry, lockfile.Tool{}, nil)
+
+		lines = append(lines, fmt.Sprintf("%s %s %s", kind, name, entry.Version), "    from "+entry.Source)
+
+		if provided := slices.Sorted(maps.Keys(entry.Provides)); len(provided) > 0 {
+			lines = append(lines, "    runs as "+strings.Join(provided, ", "))
+		}
+
+		for _, each := range said.GivesUp {
+			lines = append(lines, fmt.Sprintf("    gives up %s: %s", each.Protection, each.Reason))
+		}
+
+		for _, each := range said.Trusts {
+			lines = append(lines, "    "+each.line())
+		}
+
+		if len(said.Trusts) == 0 {
+			lines = append(lines, "    vouched for by its digest alone")
+		}
+	}
+
+	return lines
+}
+
+// allow records that the project's manifest may decide what its names run when
+// typed, and links those names.
+func (a App) allow(arguments []string) error {
+	if rest, err := flags("allow", arguments, nil); err != nil || len(rest) != 0 {
+		return errUsage
+	}
+
+	settings, found, err := a.locate()
+	if err != nil {
+		return err
+	}
+
+	for _, line := range decided(found.Manifest) {
+		fmt.Fprintln(a.Stdout, line)
+	}
+
+	record, err := approval.Of(found.Manifest).Encode()
+	if err != nil {
+		return err
+	}
+
+	if err := write(settings.Root.Approval(found.Repository), record, recordMode); err != nil {
+		return err
+	}
+
+	fmt.Fprintf(a.Stdout, "allowed: %s, for every working tree of %s\n", found.Dir, found.Repository)
+
+	failed := a.link(settings.Root, names(found.Manifest))
+	if len(failed) == 0 {
+		a.onPath(settings.Root.Links())
+
+		return nil
+	}
+
+	// The approval stands: what could not be linked is said, each by name.
+	for _, each := range failed {
+		fmt.Fprintf(a.Stderr, "error: %v\n", each)
+	}
+
+	return fmt.Errorf("%w: %d of them; hermetic exec runs them all the same", ErrLinks, len(failed))
+}
+
+// onPath says where the links are when the caller's PATH does not hold them.
+func (a App) onPath(links string) {
+	for _, entry := range a.Environ {
+		if value, isPath := strings.CutPrefix(entry, "PATH="); isPath &&
+			slices.Contains(filepath.SplitList(value), links) {
+			return
+		}
+	}
+
+	fmt.Fprintf(a.Stderr, "the names are linked in %s, which is not on PATH\n", links)
+}
+
+// link installs the launcher in the root and links each name to it, and returns
+// what failed.
+func (a App) link(kept root.Root, provided []string) []error {
+	launcher, err := a.launcher(kept)
+	if err != nil {
+		return []error{err}
+	}
+
+	if err := os.MkdirAll(kept.Links(), stateDirectoryMode); err != nil {
+		return []error{fmt.Errorf("make the links directory: %w", err)}
+	}
+
+	var failed []error
+
+	for _, name := range provided {
+		if err := linkName(launcher, filepath.Join(kept.Links(), name)); err != nil {
+			failed = append(failed, fmt.Errorf("link %s: %w", name, err))
+		}
+	}
+
+	return failed
+}
+
+// launcher puts the launcher that ships beside this hermetic into the root, with
+// the file that tells it which root that is, and returns where it is.
+func (a App) launcher(kept root.Root) (string, error) {
+	if a.Executable == "" {
+		return "", fmt.Errorf("install the launcher: %w: this hermetic does not know its own file", os.ErrNotExist)
+	}
+
+	self, err := filepath.EvalSymlinks(a.Executable)
+	if err != nil {
+		return "", fmt.Errorf("install the launcher: %w", err)
+	}
+
+	file := launcherName
+	if runtime.GOOS == "windows" {
+		file += windowsExe
+	}
+
+	shipped := filepath.Join(filepath.Dir(self), file)
+
+	content, err := xos.ReadFile(shipped) // #nosec G304 -- the launcher installed beside this executable.
+	if err != nil {
+		return "", fmt.Errorf("install the launcher, which ships beside hermetic: %w", err)
+	}
+
+	installed := filepath.Join(kept.Launcher(), file)
+
+	if err = write(installed, content, executableMode); err != nil {
+		return "", err
+	}
+
+	home, _ := kept.Home()
+
+	pointer, err := index.Root{Home: home, State: kept.State(), Links: kept.Links(), Hermetic: self}.Encode()
+	if err != nil {
+		return "", err
+	}
+
+	return installed, write(kept.LauncherRoot(), pointer, recordMode)
+}
+
+// write replaces a file of the root, making its directory.
+func write(path string, content []byte, mode os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), stateDirectoryMode); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+
+	if err := filesystem.WriteFile(path, content, mode); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+
+	return nil
+}
+
+// disallow forgets that the project was allowed: its names stand aside again.
+func (a App) disallow(arguments []string) error {
+	if rest, err := flags("disallow", arguments, nil); err != nil || len(rest) != 0 {
+		return errUsage
+	}
+
+	settings, found, err := a.locate()
+	if err != nil {
+		return err
+	}
+
+	// The links stay: another project may provide the same names, and a link
+	// whose project is not allowed runs what comes next on PATH.
+	if err := os.Remove(settings.Root.Approval(found.Repository)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("forget the approval: %w", err)
+	}
+
+	fmt.Fprintf(a.Stdout, "no longer allowed: %s\n", found.Repository)
+
+	return nil
+}
+
+// rules is what decides the project's sealed environment on this host, once the
+// project is ready for it.
+func (a App) rules(ctx context.Context, opened session) (seal.Rules, error) {
+	configured, err := hostconfig.Read(opened.settings.Root.HostConfiguration())
+	if err != nil {
+		return seal.Rules{}, err
+	}
+
+	tools, err := a.environment(ctx, opened)
+	if err != nil {
+		return seal.Rules{}, err
+	}
+
+	referred, err := places(opened)
+	if err != nil {
+		return seal.Rules{}, err
+	}
+
+	// With no one directory to name, a command that calls hermetic finds the
+	// root as this process did: by the platform's own variables, which pass.
+	home, _ := opened.settings.Root.Home()
+
+	return seal.Rules{
+		Tools:   tools,
+		Path:    opened.project.Manifest.Paths(opened.project.Dir),
+		Host:    configured.PassEnv,
+		Pass:    opened.project.Manifest.PassEnv,
+		Set:     opened.project.Manifest.Environment(opened.project.Dir, referred),
+		Home:    home,
+		Project: opened.project.Dir,
+		Offline: opened.settings.Offline,
+	}, nil
+}
+
+// launch is what a launcher asks when it has nothing current to replay: run a
+// name as the project of this directory provides it, when the project is allowed
+// to, and as the next command of that name otherwise. It leaves the launcher
+// what it needs to answer the next call itself.
+func (a App) launch(ctx context.Context, arguments []string) error {
+	if len(arguments) >= 4 && arguments[0] == "--in" && arguments[3] == "--" {
+		return a.fetched(ctx, arguments[1], append([]string{arguments[2]}, arguments[4:]...))
+	}
+
+	if len(arguments) < 2 || arguments[1] != "--" {
+		return errUsage
+	}
+
+	name, command := arguments[0], append([]string{arguments[0]}, arguments[2:]...)
+
+	settings, err := root.Read(a.Environ, a.Platform)
+	if err != nil {
+		return err
+	}
+
+	// What the files looked like before any was read: an entry computed from
+	// them is stale as soon as one changes, even while this runs.
+	inputs, err := a.inputs(settings)
+	if errors.Is(err, locate.ErrNone) && settings.Project == "" {
+		return a.next(settings.Root, command)
+	}
+
+	if err != nil {
+		return err
+	}
+
+	opened, err := a.open(false)
+	if err != nil {
+		return err
+	}
+
+	where, err := index.Path(settings.Root.State(), opened.project.Repository, opened.project.Dir, name)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrUnknown, err)
+	}
+
+	provided := names(opened.project.Manifest)
+	refused := allowed(settings.Root, opened.project)
+
+	if refused == nil && slices.Contains(provided, name) {
+		return a.sealed(ctx, opened, command, inputs, filepath.Dir(where), provided)
+	}
+
+	if refused != nil && slices.Contains(provided, name) {
+		a.tell(opened, refused)
+	}
+
+	if err := record(where, index.Entry{Inputs: inputs, Through: true}); err != nil {
+		return err
+	}
+
+	return a.next(settings.Root, command)
+}
+
+// fetched is what a launcher asks from inside a tools directory, for a name
+// whose tool the store does not hold: fetch the tool, as the directory records
+// it, and run the command in the caller's environment, which is sealed
+// already. No project is read: the directory says all there is to know.
+func (a App) fetched(ctx context.Context, tools string, command []string) error {
+	settings, err := root.Read(a.Environ, a.Platform)
+	if err != nil {
+		return err
+	}
+
+	reached, err := a.reach(settings)
+	if err != nil {
+		return err
+	}
+
+	file, err := a.preparer(reached).Held(ctx, tools, command[0])
+	if err != nil {
+		return err
+	}
+
+	return run.File(file, command, a.Environ)
+}
+
+// shipped is the launcher that ships beside this hermetic, and nothing when
+// there is none.
+func (a App) shipped() string {
+	if a.Executable == "" {
+		return ""
+	}
+
+	self, err := filepath.EvalSymlinks(a.Executable)
+	if err != nil {
+		return ""
+	}
+
+	file := launcherName
+	if runtime.GOOS == "windows" {
+		file += windowsExe
+	}
+
+	shipped := filepath.Join(filepath.Dir(self), file)
+
+	if info, err := xos.Stat(shipped); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+
+	return shipped
+}
+
+// next runs a command as what follows the links on the caller's PATH, in the
+// caller's own environment: the name is nobody's here.
+func (a App) next(kept root.Root, command []string) error {
+	file, err := run.After(command[0], kept.Links(), a.Environ)
+	if err != nil {
+		return err
+	}
+
+	return run.File(file, command, a.Environ)
+}
+
+// sealed runs a command the project provides in its sealed environment, having
+// written, for each name the project provides, what a launcher replays.
+func (a App) sealed(
+	ctx context.Context,
+	opened session,
+	command []string,
+	inputs []index.Input,
+	entries string,
+	provided []string,
+) error {
+	rules, err := a.rules(ctx, opened)
+	if err != nil {
+		return err
+	}
+
+	environ := seal.Strings(seal.Environment(rules, a.Environ, runtime.GOOS))
+
+	// Whether a run is offline is its caller's word, each time.
+	rules.Offline = false
+
+	for _, each := range provided {
+		if err := record(filepath.Join(entries, each), index.Entry{Inputs: inputs, Rules: rules}); err != nil {
+			return err
+		}
+	}
+
+	return run.Command(command, environ)
+}
+
+// inputs is the files that decide what a name runs in the project of this
+// process, as they look now.
+func (a App) inputs(settings root.Settings) ([]index.Input, error) {
+	dir := settings.Project
+
+	if dir == "" {
+		found, err := locate.Nearest(a.Dir)
+		if err != nil {
+			return nil, err
+		}
+
+		dir = found
+	}
+
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", project.ErrNone, err)
+	}
+
+	repository, err := locate.Repository(dir)
+	if err != nil {
+		return nil, err
+	}
+
+	of := project.Project{Dir: dir}
+
+	return []index.Input{
+		index.Look(of.ManifestPath()),
+		index.Look(of.LockPath()),
+		index.Look(settings.Root.Approval(repository)),
+		index.Look(settings.Root.HostConfiguration()),
+	}, nil
+}
+
+// allowed is nil when the project's manifest is within what was allowed for its
+// repository.
+func allowed(kept root.Root, asked project.Project) error {
+	record, present, err := approval.Read(kept.Approval(asked.Repository))
+	if err != nil {
+		return err
+	}
+
+	if !present {
+		return fmt.Errorf("%w: nobody allowed it yet", approval.ErrNotAllowed)
+	}
+
+	return record.Covers(asked.Manifest)
+}
+
+// tell says that a project's names stand aside, once for each state of what it
+// decides: every name typed there comes through here until it is allowed.
+func (a App) tell(opened session, refused error) {
+	told := filepath.Join(opened.settings.Root.Repository(opened.project.Repository), "told")
+	state := opened.project.Manifest.Decisions().String() + "\n" + refused.Error() + "\n"
+
+	if before, err := xos.ReadFile(told); err == nil && string(before) == state { // #nosec G304 -- hermetic's own note.
+		return
+	}
+
+	fmt.Fprintf(
+		a.Stderr,
+		"hermetic: %s: %v, so its names run what comes next on PATH; to see what it decides and allow it: hermetic allow\n",
+		opened.project.Dir,
+		refused,
+	)
+
+	// Said again next time when the note cannot be kept: no worse.
+	_ = write(told, []byte(state), recordMode)
+}
+
+func record(path string, entry index.Entry) error {
+	content, err := entry.Encode()
+	if err != nil {
+		return err
+	}
+
+	return write(path, content, recordMode)
+}

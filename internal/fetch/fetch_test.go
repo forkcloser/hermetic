@@ -1,0 +1,353 @@
+package fetch_test
+
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/forkcloser/hermetic/internal/fetch"
+	"github.com/forkcloser/hermetic/internal/manifest"
+)
+
+// server is an HTTPS server under test, and what each client offered it.
+type server struct {
+	*httptest.Server
+
+	mutex   sync.Mutex
+	offered [][]tls.CurveID
+}
+
+// serve starts a server whose TLS is what configure makes of it.
+func serve(t *testing.T, handler http.HandlerFunc, configure func(*tls.Config)) *server {
+	t.Helper()
+
+	started := &server{Server: httptest.NewUnstartedServer(handler)}
+	// The handshakes these tests have refused are the server's to log.
+	started.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)
+	started.TLS = &tls.Config{
+		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			started.mutex.Lock()
+			defer started.mutex.Unlock()
+
+			started.offered = append(started.offered, hello.SupportedCurves)
+
+			return nil, nil //nolint:nilnil // nil, nil is "use the server's own configuration".
+		},
+	}
+
+	if configure != nil {
+		configure(started.TLS)
+	}
+
+	started.StartTLS()
+	t.Cleanup(started.Close)
+
+	return started
+}
+
+func (s *server) roots() *x509.CertPool {
+	roots := x509.NewCertPool()
+	roots.AddCert(s.Certificate())
+
+	return roots
+}
+
+func (s *server) lastOffer() []tls.CurveID {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+
+	return s.offered[len(s.offered)-1]
+}
+
+func content(writer http.ResponseWriter, _ *http.Request) {
+	_, _ = io.WriteString(writer, "the content")
+}
+
+// get reads what the client gets from address.
+func get(t *testing.T, client *fetch.Client, address string, exchange fetch.Level) (string, error) {
+	t.Helper()
+
+	body, err := client.Get(t.Context(), address, exchange)
+	if err != nil {
+		return "", err
+	}
+
+	defer body.Close() //nolint:errcheck // read only: nothing to lose at close.
+
+	read, err := io.ReadAll(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return string(read), nil
+}
+
+// The exchanges each level offers, beyond those of the level before it.
+func hybrids() []tls.CurveID {
+	return []tls.CurveID{tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024}
+}
+
+func longCurves() []tls.CurveID { return []tls.CurveID{tls.CurveP384, tls.CurveP521} }
+
+func TestGetOffersWhatItsLevelAccepts(t *testing.T) {
+	t.Parallel()
+
+	served := serve(t, content, nil)
+	client := newFetch(t, fetch.Options{Roots: served.roots()})
+
+	offered := func(level fetch.Level) []tls.CurveID {
+		t.Helper()
+
+		if read, err := get(t, client, served.URL, level); read != "the content" || err != nil {
+			t.Fatalf("Get at the level %s = %q, %v", level, read, err)
+		}
+
+		return slices.Sorted(slices.Values(served.lastOffer()))
+	}
+
+	if offer := offered(fetch.Hybrid); !slices.Equal(offer, slices.Sorted(slices.Values(hybrids()))) {
+		t.Errorf("the client offered %v, want the hybrids alone", offer)
+	}
+
+	want := slices.Sorted(slices.Values(append(hybrids(), longCurves()...)))
+	if offer := offered(fetch.Classical); !slices.Equal(offer, want) {
+		t.Errorf("at the classical level the client offered %v, want the hybrids and the long curves alone", offer)
+	}
+
+	if offer := offered(fetch.Legacy); !slices.Contains(offer, tls.X25519) || !slices.Contains(offer, tls.CurveP256) {
+		t.Errorf("at the legacy level the client offered %v, without the curves of 256 bits", offer)
+	}
+}
+
+func TestGetRefusesAHostBelowItsLevel(t *testing.T) {
+	t.Parallel()
+
+	for name, host := range map[string]struct {
+		configure func(*tls.Config)
+		// reached is the strictest level that reaches the host.
+		reached fetch.Level
+	}{
+		"a hybrid":           {func(config *tls.Config) { config.CurvePreferences = hybrids()[:1] }, fetch.Hybrid},
+		"a long curve alone": {func(config *tls.Config) { config.CurvePreferences = longCurves()[:1] }, fetch.Classical},
+		"curves of 256 bits": {
+			func(config *tls.Config) { config.CurvePreferences = []tls.CurveID{tls.X25519, tls.CurveP256} },
+			fetch.Legacy,
+		},
+		"TLS 1.2": {func(config *tls.Config) { config.MaxVersion = tls.VersionTLS12 }, fetch.Legacy},
+	} {
+		served := serve(t, content, host.configure)
+		client := newFetch(t, fetch.Options{Roots: served.roots()})
+
+		for _, level := range []fetch.Level{fetch.Hybrid, fetch.Classical, fetch.Legacy} {
+			read, err := get(t, client, served.URL, level)
+
+			switch {
+			case level >= host.reached && (read != "the content" || err != nil):
+				t.Errorf("a host with %s, at the level %s: %q, %v", name, level, read, err)
+			case level < host.reached && !errors.Is(err, fetch.ErrTransport):
+				t.Errorf("a host with %s, at the level %s: %q, %v; want ErrTransport", name, level, read, err)
+			case level < host.reached && !strings.Contains(err.Error(), "opt-out.tls-legacy"):
+				t.Errorf("a host with %s, at the level %s: the error names no way out: %v", name, level, err)
+			}
+		}
+	}
+}
+
+func TestLevelOf(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		givenUp []string
+		want    fetch.Level
+	}{
+		"nothing":            {nil, fetch.Hybrid},
+		"something else":     {[]string{manifest.OptOutAuthenticity}, fetch.Hybrid},
+		"the hybrid":         {[]string{manifest.OptOutTLSClassical}, fetch.Classical},
+		"TLS 1.3 as well":    {[]string{manifest.OptOutTLSLegacy}, fetch.Legacy},
+		"both, were it read": {[]string{manifest.OptOutTLSClassical, manifest.OptOutTLSLegacy}, fetch.Legacy},
+	} {
+		givenUp := map[string]string{}
+		for _, protection := range tc.givenUp {
+			givenUp[protection] = "a reason"
+		}
+
+		if got := fetch.LevelOf(givenUp); got != tc.want {
+			t.Errorf("%s: %s, want %s", name, got, tc.want)
+		}
+	}
+}
+
+func TestGetRefuses(t *testing.T) {
+	t.Parallel()
+
+	plain := httptest.NewServer(http.HandlerFunc(content))
+	t.Cleanup(plain.Close)
+
+	served := serve(t, func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/to-http":
+			http.Redirect(writer, request, plain.URL, http.StatusFound)
+		case "/to-https":
+			http.Redirect(writer, request, "/content", http.StatusFound)
+		case "/content":
+			content(writer, request)
+		case "/spent":
+			writer.Header().Set("X-Ratelimit-Remaining", "0")
+			writer.Header().Set("X-Ratelimit-Reset", "1797120000")
+			writer.WriteHeader(http.StatusForbidden)
+		case "/slow-down":
+			writer.Header().Set("Retry-After", "30")
+			writer.WriteHeader(http.StatusTooManyRequests)
+		case "/forbidden":
+			writer.Header().Set("X-Ratelimit-Remaining", "12")
+			writer.WriteHeader(http.StatusForbidden)
+		default:
+			http.NotFound(writer, request)
+		}
+	}, nil)
+
+	client := newFetch(t, fetch.Options{Roots: served.roots()})
+
+	for path, limited := range map[string]bool{"/spent": true, "/slow-down": true, "/forbidden": false} {
+		_, err := get(t, client, served.URL+path, fetch.Hybrid)
+		if !errors.Is(err, fetch.ErrStatus) || errors.Is(err, fetch.ErrLimited) != limited {
+			t.Errorf("%s: Get = %v; a limit reached: want %t", path, err, limited)
+		}
+	}
+
+	_, spent := get(t, client, served.URL+"/spent", fetch.Hybrid)
+	if spent == nil || !strings.Contains(spent.Error(), "2026-12-13T00:00:00Z") ||
+		!strings.Contains(spent.Error(), "no credential") {
+		t.Errorf("a limit reached: Get = %v; want when the host answers again, and that it was told nothing", spent)
+	}
+
+	if read, err := get(t, client, served.URL+"/to-https", fetch.Hybrid); read != "the content" || err != nil {
+		t.Errorf("a redirect to https: Get = %q, %v", read, err)
+	}
+
+	for title, test := range map[string]struct {
+		client  *fetch.Client
+		address string
+		want    error
+	}{
+		"a URL over http":           {client, plain.URL, fetch.ErrTransport},
+		"not a URL":                 {client, "://nowhere", fetch.ErrTransport},
+		"a file":                    {client, "file:///etc/passwd", fetch.ErrTransport},
+		"a redirect to http":        {client, served.URL + "/to-http", fetch.ErrTransport},
+		"nothing there":             {client, served.URL + "/missing", fetch.ErrStatus},
+		"offline":                   {newFetch(t, fetch.Options{Offline: true, Roots: served.roots()}), served.URL + "/content", fetch.ErrOffline},
+		"a certificate not trusted": {newFetch(t, fetch.Options{}), served.URL + "/content", nil},
+	} {
+		read, err := get(t, test.client, test.address, fetch.Hybrid)
+		if err == nil || (test.want != nil && !errors.Is(err, test.want)) {
+			t.Errorf("%s: Get = %q, %v; want %v", title, read, err, test.want)
+		}
+	}
+}
+
+func TestACredentialGoesToItsHostAlone(t *testing.T) {
+	t.Parallel()
+
+	var mutex sync.Mutex
+
+	presented := map[string]string{}
+
+	record := func(name string) http.HandlerFunc {
+		return func(writer http.ResponseWriter, request *http.Request) {
+			mutex.Lock()
+			presented[name] = request.Header.Get("Authorization")
+			mutex.Unlock()
+
+			content(writer, request)
+		}
+	}
+
+	other := serve(t, record("other"), nil)
+
+	forge := serve(t, func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/elsewhere" {
+			http.Redirect(writer, request, other.URL+"/", http.StatusFound)
+
+			return
+		}
+
+		record("forge")(writer, request)
+	}, nil)
+
+	roots := forge.roots()
+	roots.AddCert(other.Certificate())
+
+	client := newFetch(t, fetch.Options{
+		Roots:       roots,
+		Credentials: map[string]string{strings.TrimPrefix(forge.URL, "https://"): "a-secret"},
+	})
+
+	for _, address := range []string{forge.URL + "/", other.URL + "/"} {
+		if _, err := get(t, client, address, fetch.Hybrid); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if presented["forge"] != "Bearer a-secret" || presented["other"] != "" {
+		t.Errorf("presented: %q", presented)
+	}
+
+	// Where the forge sends the client is not the forge.
+	if _, err := get(t, client, forge.URL+"/elsewhere", fetch.Hybrid); err != nil {
+		t.Fatal(err)
+	}
+
+	if presented["other"] != "" {
+		t.Errorf("a redirect carried the credential to another host: %q", presented["other"])
+	}
+}
+
+func TestReadHoldsContentToALength(t *testing.T) {
+	t.Parallel()
+
+	served := serve(t, func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/absent" {
+			http.NotFound(writer, request)
+
+			return
+		}
+
+		content(writer, request)
+	}, nil)
+	client := newFetch(t, fetch.Options{Roots: served.roots()})
+
+	read, err := client.Read(t.Context(), served.URL+"/", fetch.Hybrid, int64(len("the content")))
+	if err != nil || string(read) != "the content" {
+		t.Fatalf("got %q, %v", read, err)
+	}
+
+	if _, err = client.Read(t.Context(), served.URL+"/", fetch.Hybrid, 3); !errors.Is(err, fetch.ErrTooLong) {
+		t.Errorf("got %v, want content too long", err)
+	}
+
+	_, err = client.Read(t.Context(), served.URL+"/absent", fetch.Hybrid, 100)
+	if !errors.Is(err, fs.ErrNotExist) || !errors.Is(err, fetch.ErrStatus) {
+		t.Errorf("got %v, want a status that says the server does not have it", err)
+	}
+}
+
+// newFetch is a client, or the end of the test.
+func newFetch(t *testing.T, options fetch.Options) *fetch.Client {
+	t.Helper()
+
+	client, err := fetch.New(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return client
+}

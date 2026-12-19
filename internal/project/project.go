@@ -1,0 +1,331 @@
+// Package project finds the project a directory belongs to, and reads its files.
+//
+// A directory's project is the nearest manifest above it, within its repository:
+// the search stops at the repository's boundary, a ".git" file or directory, so a
+// worktree or a clone nested in another repository is its own project and inherits
+// nothing. A process that names its project outright has that one, wherever it is.
+package project
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+
+	xos "go.farcloser.world/xos"
+
+	"github.com/forkcloser/hermetic/internal/locate"
+	"github.com/forkcloser/hermetic/internal/lockfile"
+	"github.com/forkcloser/hermetic/internal/manifest"
+	"github.com/forkcloser/hermetic/internal/platform"
+)
+
+var (
+	// ErrNone is the error for a directory that belongs to no project.
+	ErrNone = locate.ErrNone
+	// ErrNotLocked is the error for a project that has no lock yet.
+	ErrNotLocked = errors.New("the project is not locked")
+)
+
+// Project is a project on disk.
+type Project struct {
+	// Dir is the project's directory, the one holding ".hermetic", as a physical
+	// path.
+	Dir string
+	// Repository is the directory the project's approval and state are bound to:
+	// its repository's git directory, which worktrees share, or Dir outside any
+	// repository. A physical path.
+	Repository string
+	// Manifest is the project's effective manifest: its own, with the packages
+	// of every manifest it includes.
+	Manifest manifest.Manifest
+	// Units is the manifests the project is made of, each with its own lock
+	// beside it: those it includes, the deepest first, then its own, last.
+	Units []Unit
+	// unit is the one of Units a command writes; the project's own when nil.
+	unit *Unit
+}
+
+// Unit is one manifest of a project, and where its lock is.
+type Unit struct {
+	// Include is the unit's path as an include names it; empty for the
+	// project's own manifest.
+	Include string
+	// ManifestPath and LockPath are where its two files are.
+	ManifestPath, LockPath string
+	// Manifest is the unit's own manifest, as its file has it: what its lock
+	// is resolved for, on the platforms it names.
+	Manifest manifest.Manifest
+}
+
+// Find returns the project of the directory start, or the one named when named is
+// not empty.
+func Find(start, named string) (Project, error) {
+	dir := named
+
+	if dir == "" {
+		found, err := locate.Nearest(start)
+		if err != nil {
+			return Project{}, err
+		}
+
+		dir = found
+	}
+
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return Project{}, fmt.Errorf("%w: %w", ErrNone, err)
+	}
+
+	if _, err = os.Lstat(manifestPath(dir)); errors.Is(err, fs.ErrNotExist) {
+		return Project{}, fmt.Errorf("%w: %s has no %s", ErrNone, dir, filepath.Join(manifest.Directory, manifest.File))
+	}
+
+	found, read := Project{Dir: dir}, loading{dir: dir}
+
+	own := Unit{ManifestPath: manifestPath(dir), LockPath: filepath.Join(dir, manifest.Directory, lockfile.File)}
+	if found.Manifest, err = read.read(&own, nil); err != nil {
+		return Project{}, err
+	}
+
+	found.Units = slices.Concat(read.units, []Unit{own})
+
+	if found.Repository, err = locate.Repository(dir); err != nil {
+		return Project{}, err
+	}
+
+	return found, nil
+}
+
+// In is the project as a command that writes one of its manifests sees it: the
+// unit an include names, or the project's own for the empty path. Its manifest
+// and lock paths are that unit's.
+func (p Project) In(include string) (Project, bool) {
+	for index := range p.Units {
+		if p.Units[index].Include == include {
+			p.unit = &p.Units[index]
+
+			return p, true
+		}
+	}
+
+	return p, false
+}
+
+// Named is an error of a command that was writing one of the project's includes,
+// with the include's path before it; the project's own manifest needs no name.
+func (p Project) Named(err error) error {
+	if err == nil || p.unit == nil || p.unit.Include == "" {
+		return err
+	}
+
+	return fmt.Errorf("%s: %w", p.unit.Include, err)
+}
+
+// Lock reads the locks of the project's units, checks that each was resolved for
+// its manifest, and returns what they hold of the project's packages, for the
+// project's platforms: a project with a stale lock is not usable until it is
+// locked again.
+func (p Project) Lock() (lockfile.Lock, error) {
+	return p.locks(true)
+}
+
+// LockAsWritten is [Project.Lock] whatever manifests the locks were resolved
+// for. A project whose own manifest has no lock is [ErrNotLocked].
+func (p Project) LockAsWritten() (lockfile.Lock, error) {
+	return p.locks(false)
+}
+
+// lock reads the unit's lock. One that is not there is [ErrNotLocked].
+func (u Unit) lock() (lockfile.Lock, error) {
+	content, err := xos.ReadFile(u.LockPath) // #nosec G304 -- the lock beside a manifest of the project.
+	if errors.Is(err, fs.ErrNotExist) {
+		return lockfile.Lock{}, fmt.Errorf("%w: %s is missing; to make it: hermetic lock", ErrNotLocked, u.LockPath)
+	}
+
+	if err != nil {
+		return lockfile.Lock{}, fmt.Errorf("read the lock: %w", err)
+	}
+
+	lock, err := lockfile.Parse(content)
+	if err != nil {
+		return lockfile.Lock{}, fmt.Errorf("%s: %w", u.LockPath, err)
+	}
+
+	return lock, nil
+}
+
+// LockPath is where the lock a command writes is, or will be: the project's
+// own, unless the project is seen as one of its units ([Project.In]).
+func (p Project) LockPath() string {
+	return p.written().LockPath
+}
+
+// ManifestPath is where the manifest a command writes is.
+func (p Project) ManifestPath() string {
+	return p.written().ManifestPath
+}
+
+// written is the unit a command writes.
+func (p Project) written() Unit {
+	if p.unit != nil {
+		return *p.unit
+	}
+
+	units := p.units()
+
+	return units[len(units)-1]
+}
+
+// units is the project's units: for a project made from a manifest alone, with
+// no file read, its own.
+func (p Project) units() []Unit {
+	if len(p.Units) > 0 {
+		return p.Units
+	}
+
+	return []Unit{{
+		ManifestPath: manifestPath(p.Dir), LockPath: filepath.Join(p.Dir, manifest.Directory, lockfile.File),
+		Manifest: p.Manifest,
+	}}
+}
+
+func (p Project) locks(checked bool) (lockfile.Lock, error) {
+	merged := lockfile.Lock{Tools: map[string]lockfile.Tool{}, Artifacts: map[string]lockfile.Artifact{}}
+
+	for _, unit := range p.units() {
+		lock, err := unit.lock()
+
+		// What an include has not locked yet is not locked: the project's own
+		// lock is the one whose absence is the project's.
+		if !checked && unit.Include != "" && errors.Is(err, ErrNotLocked) {
+			continue
+		}
+
+		if err != nil {
+			return lockfile.Lock{}, err
+		}
+
+		if checked {
+			if err = lock.Check(unit.Manifest); err != nil {
+				return lockfile.Lock{}, fmt.Errorf("%s: %w", unit.LockPath, err)
+			}
+		}
+
+		p.take(&merged, unit, lock)
+	}
+
+	return merged, nil
+}
+
+// take adds to a lock what a unit's lock holds of the packages the project takes
+// from that unit, each tool for the project's platforms.
+func (p Project) take(merged *lockfile.Lock, unit Unit, lock lockfile.Lock) {
+	for name, locked := range lock.Tools {
+		entry, taken := p.Manifest.Tools[name]
+		if !taken || p.Manifest.From[name] != unit.Include {
+			continue
+		}
+
+		wanted := entry.For(p.Manifest.Platforms)
+		kept := locked
+		kept.Assets = make(map[platform.Platform]lockfile.Asset, len(wanted))
+
+		for _, target := range wanted {
+			if asset, resolved := locked.Assets[target]; resolved {
+				kept.Assets[target] = asset
+			}
+		}
+
+		merged.Tools[name] = kept
+	}
+
+	for name, locked := range lock.Artifacts {
+		if _, taken := p.Manifest.Artifacts[name]; taken && p.Manifest.From[name] == unit.Include {
+			merged.Artifacts[name] = locked
+		}
+	}
+}
+
+// loading is a project's manifests being read: its directory, and the units
+// read so far.
+type loading struct {
+	dir   string
+	units []Unit
+}
+
+// read reads a unit's manifest and those it includes, which it adds to the
+// units read, and returns the unit's effective manifest. Within is the
+// includes being read, the unit's among them: one that includes itself, however
+// far down, is refused.
+func (l *loading) read(unit *Unit, within []string) (manifest.Manifest, error) {
+	content, err := xos.ReadFile(unit.ManifestPath) // #nosec G304 -- a manifest of the project asked for.
+	if err != nil {
+		return manifest.Manifest{}, fmt.Errorf("read the manifest: %w", err)
+	}
+
+	if unit.Manifest, err = manifest.Parse(content); err != nil {
+		return manifest.Manifest{}, fmt.Errorf("%s: %w", unit.ManifestPath, err)
+	}
+
+	included := make([]manifest.Included, 0, len(unit.Manifest.Includes))
+
+	for _, each := range unit.Manifest.Includes {
+		if slices.Contains(within, each.Path) || each.Path == unit.Include {
+			return manifest.Manifest{}, fmt.Errorf("%w: %s: include %q includes itself",
+				manifest.ErrInvalid, unit.ManifestPath, each.Path)
+		}
+
+		where, outside := l.inside(each.Path)
+		if outside != nil {
+			return manifest.Manifest{}, fmt.Errorf("%s: %w", unit.ManifestPath, outside)
+		}
+
+		// Two manifests may include the same one: it is one unit, read once
+		// more for whoever includes it.
+		inner := Unit{
+			Include: each.Path, ManifestPath: where,
+			LockPath: filepath.Join(l.dir, filepath.FromSlash(manifest.LockBeside(each.Path))),
+		}
+
+		effective, unread := l.read(&inner, append(within, unit.Include))
+		if unread != nil {
+			return manifest.Manifest{}, unread
+		}
+
+		if !slices.ContainsFunc(l.units, func(known Unit) bool { return known.Include == inner.Include }) {
+			l.units = append(l.units, inner)
+		}
+
+		included = append(included, manifest.Included{Path: each.Path, Manifest: effective})
+	}
+
+	effective, err := unit.Manifest.Merge(included)
+	if err != nil {
+		return manifest.Manifest{}, fmt.Errorf("%s: %w", unit.ManifestPath, err)
+	}
+
+	return effective, nil
+}
+
+// inside is where an include is, which is a file of the project: a link that
+// leads out of the project's directory is refused, as a path that does would
+// be.
+func (l *loading) inside(include string) (string, error) {
+	where, err := filepath.EvalSymlinks(filepath.Join(l.dir, filepath.FromSlash(include)))
+	if err != nil {
+		return "", fmt.Errorf("%w: include %q: %w", manifest.ErrInvalid, include, err)
+	}
+
+	if rel, err := filepath.Rel(l.dir, where); err != nil || !filepath.IsLocal(rel) {
+		return "", fmt.Errorf("%w: include %q is not a file of the project", manifest.ErrInvalid, include)
+	}
+
+	return where, nil
+}
+
+func manifestPath(dir string) string {
+	return filepath.Join(dir, manifest.Directory, manifest.File)
+}
