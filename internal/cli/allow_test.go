@@ -186,6 +186,59 @@ func TestATypedNameRunsSealedOnceTheProjectIsAllowed(t *testing.T) {
 	}
 }
 
+func TestANameIsLinkedBeforeTheProjectIsAllowed(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+
+	links := filepath.Join(rigged.home, "bin")
+	typed := filepath.Join(links, "greet"+tooltest.Exe())
+
+	elsewhere := t.TempDir()
+	if err := os.WriteFile(
+		filepath.Join(elsewhere, "greet"+tooltest.Exe()),
+		tooltest.Program(t, "#!/bin/sh\necho elsewhere\n"),
+		0o755,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	path := "PATH=" + links + string(os.PathListSeparator) + elsewhere + basePath()
+	caller := rigged.environ(path)
+	asked := append([]string{asHermetic + "=1"}, caller...)
+
+	if _, err := os.Lstat(typed); err == nil {
+		t.Fatal("the name is linked before any command worked on the project")
+	}
+
+	// A command that works on the project links its names: nobody allowed
+	// anything yet.
+	rigged.must("lock")
+
+	if _, err := os.Lstat(typed); err != nil {
+		t.Fatalf("lock did not link the name: %v", err)
+	}
+
+	// The link grants nothing: the name is what comes next, and hermetic says
+	// why, where before it had no part in the call.
+	stood := run(t, rigged.project, asked, typed)
+	if stood.status != 0 || stood.stdout != "elsewhere\n" || !strings.Contains(stood.stderr, "nobody allowed it yet") {
+		t.Errorf("the name, linked and not allowed: %+v", stood)
+	}
+
+	rigged.must("allow")
+
+	if sealed := run(
+		t,
+		rigged.project,
+		asked,
+		typed,
+	); sealed.status != 0 ||
+		!strings.HasPrefix(sealed.stdout, "MODE=plain") {
+		t.Errorf("the name, once allowed: %+v", sealed)
+	}
+}
+
 func TestAllowKeepsTheApprovalWhenItCannotLink(t *testing.T) {
 	t.Parallel()
 
