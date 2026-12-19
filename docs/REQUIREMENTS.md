@@ -279,7 +279,10 @@ already implies, asked before any typed name resolves to the project.
   the user's environment with the manifest's `env` on top.
 - **R6** A project's names resolve through links only once allowed. `allow` shows and
   approves what the manifest decides: names with source and identity, variables,
-  `PATH` additions, locations.
+  `PATH` additions, locations. The links themselves are made by any command
+  that works on the project (`add`, `lock`, `update`, `install`, `allow`): a link
+  decides nothing, and a name linked before it is first typed is one a shell does
+  not remember somewhere else.
 - **R7** An approval is bound to the repository's git directory, which its worktrees
   share, and to what the manifest decides. A newer version from the same source and
   identity needs nothing; anything else asks again. Outside a repository it is bound

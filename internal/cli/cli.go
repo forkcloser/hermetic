@@ -277,13 +277,13 @@ func (a App) dispatch(ctx context.Context) error {
 	case "init":
 		return a.start(arguments)
 	case "lock":
-		return a.lock(ctx, arguments)
+		return a.linking(a.lock(ctx, arguments))
 	case "add":
-		return a.add(ctx, arguments)
+		return a.linking(a.add(ctx, arguments))
 	case "remove":
 		return a.remove(ctx, arguments)
 	case "update":
-		return a.update(ctx, arguments)
+		return a.linking(a.update(ctx, arguments))
 	case "outdated":
 		return a.outdated(ctx, arguments)
 	case "allow":
@@ -295,7 +295,7 @@ func (a App) dispatch(ctx context.Context) error {
 	case "verify":
 		return a.verify(ctx, arguments)
 	case "install":
-		return a.install(ctx, arguments)
+		return a.linking(a.install(ctx, arguments))
 	case "exec":
 		return a.exec(ctx, arguments)
 	case "list":
@@ -313,6 +313,23 @@ func (a App) dispatch(ctx context.Context) error {
 	default:
 		return errUsage
 	}
+}
+
+// linking links the names of the project a command that succeeded worked on,
+// as allow does, so that a name exists before it is first typed: a shell
+// remembers where it found a name, and one found elsewhere first stays there.
+// A link decides nothing: what it runs is the launcher's to settle at each call,
+// by the project and its approval. What cannot be linked is allow's to say.
+func (a App) linking(err error) error {
+	if err != nil {
+		return err
+	}
+
+	if settings, found, located := a.locate(); located == nil {
+		_ = a.link(settings.Root, names(found.Manifest))
+	}
+
+	return nil
 }
 
 // flags parses a command's arguments, and returns those that are not flags.

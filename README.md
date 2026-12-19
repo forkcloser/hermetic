@@ -249,6 +249,11 @@ What is there, and holds:
   addition, or an earlier version, is not covered: the names then run what comes
   next on `PATH`, and hermetic says so once. So do they outside any project, and
   after `hermetic disallow`. `exec` needs no approval.
+- A name is linked as soon as a command works on its project (`add`, `lock`,
+  `update`, `install`), before anyone allows it: a link decides nothing, and a
+  shell remembers where it first found a name. One typed before its link existed
+  stays the host's in that shell until `hash -r`
+  (https://github.com/forkcloser/hermetic/issues/128).
 - The environment of a command is built, not inherited, from five layers: what a
   process needs on its system; what the host configuration passes
   (`config.toml` in the root: `pass-env`); what a job of GitHub Actions is, when
