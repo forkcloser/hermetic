@@ -3,14 +3,14 @@ module github.com/forkcloser/hermetic
 go 1.27.3
 
 require (
-	github.com/forkcloser/go-compress v0.3.1-0.20261202005629-10943fd37b7c
+	github.com/forkcloser/go-compress v0.3.1-0.20261219211730-d0711ce25585
 	github.com/forkcloser/go-toml v0.0.0-20261220021803-7883bd444b7c
-	github.com/klauspost/compress v1.20.5
+	github.com/klauspost/compress v1.21.0
 	go.farcloser.world/filesystem v0.0.0-20261220203248-2ace80c5b8cd
-	go.farcloser.world/integrity v0.0.0-20261219192951-b9ec8530db14
-	go.farcloser.world/trust v0.0.0-20261219204317-2639096e8ed7
-	go.farcloser.world/xhttp v0.0.0-20261220203217-fe314a21817a
-	go.farcloser.world/xos v1.0.0-rc.1.0.20261219170438-0560fdd486de
+	go.farcloser.world/integrity v0.0.0-20261219210635-67dd246f26cf
+	go.farcloser.world/trust v0.0.0-20261220204620-1899feaa7be0
+	go.farcloser.world/xhttp v0.0.0-20261220212243-b6c0d4dc5306
+	go.farcloser.world/xos v1.0.0-rc.1.0.20261219211101-e1e11aa9e593
 )
 
 require (
@@ -21,7 +21,7 @@ require (
 	github.com/cyberphone/json-canonicalization v0.0.0-20241213102144-19d51d7fe467 // indirect
 	github.com/digitorus/pkcs7 v0.0.0-20260821105541-05f79448fa77 // indirect
 	github.com/digitorus/timestamp v0.0.0-20231217203849-220c5c2851b7 // indirect
-	github.com/forkcloser/go-xz/v2 v2.0.0-rc.4 // indirect
+	github.com/forkcloser/go-xz/v2 v2.0.0-rc.4.0.20261212200438-1704bd62df2c // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-openapi/analysis v1.0.2 // indirect
@@ -52,7 +52,7 @@ require (
 	github.com/oklog/ulid/v2 v2.1.2 // indirect
 	github.com/opencontainers/go-digest v1.0.0 // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
-	github.com/pierrec/lz4/v4 v4.1.34 // indirect
+	github.com/pierrec/lz4/v4 v4.1.35 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 // indirect
 	github.com/secure-systems-lab/go-securesystemslib v0.11.1 // indirect
