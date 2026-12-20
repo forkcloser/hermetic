@@ -23,6 +23,7 @@ import (
 	"time"
 
 	xhttp "go.farcloser.world/xhttp"
+	"go.farcloser.world/xhttp/retry"
 )
 
 var (
@@ -213,8 +214,8 @@ func limit(response *http.Response) (until string, limited bool) {
 		return "it answers again at " + time.Unix(seconds, 0).UTC().Format(time.RFC3339), true
 	}
 
-	if seconds, err := strconv.Atoi(response.Header.Get("Retry-After")); err == nil {
-		return fmt.Sprintf("it answers again in %d seconds", seconds), true
+	if wait, asked := retry.After(response.Header); asked {
+		return fmt.Sprintf("it answers again in %d seconds", int64(wait.Round(time.Second)/time.Second)), true
 	}
 
 	return "it does not say until when", true
