@@ -95,12 +95,10 @@ github.com/felixge/httpsnoop v1.1.0 h1:3YtUj32ZZkqZtt3sZZsClsymw/QDuVfpNhoA31zeO
 github.com/felixge/httpsnoop v1.1.0/go.mod h1:Zqxgdd+1Rkcz8euOqdr7lqgCRJztwr5hp9vDSi5UZCE=
 github.com/forkcloser/go-compress v0.3.1-0.20261202005629-10943fd37b7c h1:Kqn0dLhyIZdi0ooqx9+LXIgIsTshnrJ1deOXXyhCvEU=
 github.com/forkcloser/go-compress v0.3.1-0.20261202005629-10943fd37b7c/go.mod h1:Jnb4DU8Bj5j00q5u92YHPNuUkv7WirXzx3dDAnpVcKA=
-github.com/forkcloser/go-toml v0.0.0-20261123021535-13b3dce63361 h1:4kcAubFQz8PZP8jxQg5R7hJCbDrNmOMeabxxp/h8+OE=
-github.com/forkcloser/go-toml v0.0.0-20261123021535-13b3dce63361/go.mod h1:sa1BN+U+202b4cNXR6OeF0CplQSmzCT26puBS7QIfYI=
+github.com/forkcloser/go-toml v0.0.0-20261220021803-7883bd444b7c h1:kX99SvUbLxttHjPrpbKFDdv8/yJe6aR6OsEjhpEsBHY=
+github.com/forkcloser/go-toml v0.0.0-20261220021803-7883bd444b7c/go.mod h1:oIDa+GvjYEaSrGl3qH9CP4FzQbrcG0fBJSG3NPS/Tf0=
 github.com/forkcloser/go-xz/v2 v2.0.0-rc.4 h1:aGv+GhxsparoKI7Mv+EqSP8KSTWe27eUIDHqGv/R9sg=
 github.com/forkcloser/go-xz/v2 v2.0.0-rc.4/go.mod h1:hgh7Ki7qJNz3uTlFn7nFtxZLJGRSokv5Gnm4a+dXhjk=
-github.com/forkcloser/xos v0.1.2 h1:7TTH/bJ8hRIBIJPZp5WgIY//bgJFlyd+dpsgSEjnwOM=
-github.com/forkcloser/xos v0.1.2/go.mod h1:BxyGnZr+xW0m+0ph1xQ0qwHYs30hiXeUP7foOlKvxP0=
 github.com/go-chi/chi/v5 v5.5.0 h1:xdKQ1dJmVJsmgahrXSKhUx8NyVPzpwdlyrrQFpMPJgg=
 github.com/go-chi/chi/v5 v5.5.0/go.mod h1:d1IG7GtKPSjPyBP365PH8sAGVHk3qfB/IhjFNRH1wWM=
 github.com/go-jose/go-jose/v4 v4.1.9 h1:pKfeQkig1NmgK4hJrZYXLEYURXfoJB61Larw0uIW4gY=
