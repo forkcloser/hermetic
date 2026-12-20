@@ -105,7 +105,7 @@ func (r rig) put(t *testing.T, content string) digest.Digest {
 
 	name := digest.Of([]byte(content))
 
-	if _, err := r.PutBlob(strings.NewReader(content), name, int64(len(content))); err != nil {
+	if _, err := r.PutBlob(t.Context(), strings.NewReader(content), name, int64(len(content))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -241,7 +241,7 @@ func TestPutBlob(t *testing.T) {
 		t.Fatalf("before PutBlob: held %v, %v", found, err)
 	}
 
-	path, err := held.PutBlob(strings.NewReader(content), name, int64(len(content)))
+	path, err := held.PutBlob(t.Context(), strings.NewReader(content), name, int64(len(content)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +258,7 @@ func TestPutBlob(t *testing.T) {
 		t.Errorf("Blob = %q, %v, %v; want %q", found, isHeld, heldErr, path)
 	}
 
-	again, err := held.PutBlob(strings.NewReader("never read"), name, 0)
+	again, err := held.PutBlob(t.Context(), strings.NewReader("never read"), name, 0)
 	if again != path || err != nil {
 		t.Errorf("a second PutBlob = %q, %v; want the blob already held", again, err)
 	}
@@ -289,7 +289,7 @@ func TestPutBlobRefusesWhatWasNotAnnounced(t *testing.T) {
 
 			held := open(t)
 
-			if _, err := held.PutBlob(
+			if _, err := held.PutBlob(t.Context(),
 				strings.NewReader(test.content),
 				name,
 				test.size,
@@ -324,7 +324,7 @@ func TestPutBlobFromSeveralWritersAtOnce(t *testing.T) {
 
 	for range cap(failures) {
 		writers.Go(func() {
-			if _, err := held.PutBlob(strings.NewReader(content), name, int64(len(content))); err != nil {
+			if _, err := held.PutBlob(t.Context(), strings.NewReader(content), name, int64(len(content))); err != nil {
 				failures <- err
 			}
 		})
@@ -361,11 +361,11 @@ func TestNoDigestNamesNoEntry(t *testing.T) {
 		t.Errorf("the tree with no digest: held %v, %v", found, err)
 	}
 
-	if _, err := held.PutBlob(strings.NewReader("content"), none, 7); !errors.Is(err, store.ErrMismatch) {
+	if _, err := held.PutBlob(t.Context(), strings.NewReader("content"), none, 7); !errors.Is(err, store.ErrMismatch) {
 		t.Errorf("content stored under no digest: %v, want ErrMismatch", err)
 	}
 
-	if _, err := held.Unpack(none, store.FormatTarGz, ""); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := held.Unpack(t.Context(), none, store.FormatTarGz, ""); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("no digest unpacked: %v, want fs.ErrNotExist", err)
 	}
 
@@ -415,7 +415,7 @@ func TestOpenLeavesWhatALiveWriterHolds(t *testing.T) {
 	stored := make(chan error, 1)
 
 	go func() {
-		_, err := held.PutBlob(source, name, int64(len(content)))
+		_, err := held.PutBlob(t.Context(), source, name, int64(len(content)))
 		stored <- err
 	}()
 
@@ -450,13 +450,13 @@ func TestReserve(t *testing.T) {
 	held := open(t)
 	wanted := digest.Of([]byte("an entry two callers want"))
 
-	release, err := held.Reserve(wanted)
+	release, err := held.Reserve(t.Context(), wanted)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	// Another entry is nobody's business.
-	other, err := held.Reserve(digest.Of([]byte("another entry")))
+	other, err := held.Reserve(t.Context(), digest.Of([]byte("another entry")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -466,7 +466,7 @@ func TestReserve(t *testing.T) {
 	second := make(chan error, 1)
 
 	go func() {
-		again, err := reopen(t, held.dir, held.verified).Reserve(wanted)
+		again, err := reopen(t, held.dir, held.verified).Reserve(t.Context(), wanted)
 		if err == nil {
 			again()
 		}
@@ -517,7 +517,7 @@ func TestUnpack(t *testing.T) {
 
 	held := open(t)
 
-	name, err := held.Unpack(held.put(t, targz(t, tool()...)), store.FormatTarGz, "")
+	name, err := held.Unpack(t.Context(), held.put(t, targz(t, tool()...)), store.FormatTarGz, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -578,7 +578,7 @@ func TestATreeOutlivesItsBlob(t *testing.T) {
 
 	blob := rig{Store: first}.put(t, targz(t, tool()...))
 
-	name, err := first.Unpack(blob, store.FormatTarGz, "")
+	name, err := first.Unpack(t.Context(), blob, store.FormatTarGz, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -624,7 +624,7 @@ func TestEveryFormatOfOneContentIsOneTree(t *testing.T) {
 
 	held := open(t)
 
-	want, err := held.Unpack(held.put(t, targz(t, tool()...)), store.FormatTarGz, "")
+	want, err := held.Unpack(t.Context(), held.put(t, targz(t, tool()...)), store.FormatTarGz, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -645,7 +645,7 @@ func TestEveryFormatOfOneContentIsOneTree(t *testing.T) {
 			t.Errorf("%s is not known", format)
 		}
 
-		got, err := held.Unpack(held.put(t, archive), format, "")
+		got, err := held.Unpack(t.Context(), held.put(t, archive), format, "")
 		if err != nil || got != want {
 			t.Errorf("%s: Unpack = %s, %v; want the tree of the same content as tar.gz, %s", format, got, err, want)
 		}
@@ -658,7 +658,15 @@ func TestEveryFormatOfOneContentIsOneTree(t *testing.T) {
 				continue
 			}
 
-			if name, err := held.Unpack(held.put(t, archive), other, ""); !errors.Is(err, store.ErrUnsupported) {
+			if name, err := held.Unpack(
+				t.Context(),
+				held.put(t, archive),
+				other,
+				"",
+			); !errors.Is(
+				err,
+				store.ErrUnsupported,
+			) {
 				t.Errorf("%s read as %s: Unpack = %s, %v; want ErrUnsupported", format, other, name, err)
 			}
 		}
@@ -702,7 +710,7 @@ func TestUnpackRefusesAZip(t *testing.T) {
 
 			held := openWithin(t, test.limits)
 
-			name, err := held.Unpack(held.put(t, zipped(t, test.items...)), store.FormatZip, "")
+			name, err := held.Unpack(t.Context(), held.put(t, zipped(t, test.items...)), store.FormatZip, "")
 			if !errors.Is(err, test.want) {
 				t.Fatalf("Unpack = %s, %v; want %v", name, err, test.want)
 			}
@@ -721,7 +729,7 @@ func TestUnpackRefusesAZip(t *testing.T) {
 		item{name: "a", body: strings.Repeat("\x00", 1<<16)},
 		item{name: "b", body: strings.Repeat("\x00", 1<<16)},
 	)
-	if name, err := held.Unpack(held.put(t, exact), store.FormatZip, ""); err != nil {
+	if name, err := held.Unpack(t.Context(), held.put(t, exact), store.FormatZip, ""); err != nil {
 		t.Errorf("a zip of exactly the bytes allowed: Unpack = %s, %v", name, err)
 	}
 }
@@ -734,7 +742,7 @@ func TestATreesDigestIsItsListings(t *testing.T) {
 
 	held := open(t)
 
-	name, err := held.Unpack(held.put(t, targz(t, tool()...)), store.FormatTarGz, "")
+	name, err := held.Unpack(t.Context(), held.put(t, targz(t, tool()...)), store.FormatTarGz, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -756,7 +764,7 @@ func TestATreesDigestIsOfWhatItHolds(t *testing.T) {
 	digestOf := func(items ...item) digest.Digest {
 		t.Helper()
 
-		name, err := held.Unpack(held.put(t, targz(t, items...)), store.FormatTarGz, "")
+		name, err := held.Unpack(t.Context(), held.put(t, targz(t, items...)), store.FormatTarGz, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -831,7 +839,7 @@ func TestUnpackRefuses(t *testing.T) {
 
 			held := open(t)
 
-			if name, err := held.Unpack(
+			if name, err := held.Unpack(t.Context(),
 				held.put(t, targz(t, test.items...)),
 				store.FormatTarGz,
 				"",
@@ -882,7 +890,7 @@ func TestUnpackHoldsAnArchiveToTheLimits(t *testing.T) {
 
 			held := openWithin(t, test.limits)
 
-			name, err := held.Unpack(held.put(t, archive), store.FormatTarGz, "")
+			name, err := held.Unpack(t.Context(), held.put(t, archive), store.FormatTarGz, "")
 			if !errors.Is(err, test.want) {
 				t.Fatalf("Unpack = %s, %v; want %v", name, err, test.want)
 			}
@@ -909,7 +917,15 @@ func TestUnpackRefusesAnArchiveThatUnpacksWithoutEnd(t *testing.T) {
 
 	held := openWithin(t, store.Limits{TreeBytes: 1 << 16})
 
-	if name, err := held.Unpack(held.put(t, bomb), store.FormatTarGz, ""); !errors.Is(err, store.ErrTooLarge) {
+	if name, err := held.Unpack(
+		t.Context(),
+		held.put(t, bomb),
+		store.FormatTarGz,
+		"",
+	); !errors.Is(
+		err,
+		store.ErrTooLarge,
+	) {
 		t.Fatalf("Unpack = %s, %v; want ErrTooLarge", name, err)
 	}
 
@@ -945,7 +961,7 @@ func TestUnpackRefusesWhatIsNotAnArchive(t *testing.T) {
 		"a file with no name":    {held.put(t, "plain bytes"), store.FormatNone, ""},
 		"a file named elsewhere": {held.put(t, "plain bytes"), store.FormatNone, "../tool"},
 	} {
-		if name, err := held.Unpack(
+		if name, err := held.Unpack(t.Context(),
 			test.blob,
 			test.format,
 			test.file,
@@ -955,7 +971,7 @@ func TestUnpackRefusesWhatIsNotAnArchive(t *testing.T) {
 		}
 	}
 
-	if name, err := held.Unpack(
+	if name, err := held.Unpack(t.Context(),
 		digest.Of([]byte("never stored")),
 		store.FormatTarGz,
 		"",
@@ -976,7 +992,7 @@ func TestUnpackAFileThatIsTheTool(t *testing.T) {
 
 	held := open(t)
 
-	name, err := held.Unpack(held.put(t, "the executable itself"), store.FormatNone, "tool-linux-amd64")
+	name, err := held.Unpack(t.Context(), held.put(t, "the executable itself"), store.FormatNone, "tool-linux-amd64")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1049,7 +1065,7 @@ func TestARestoredTreeIsCheckedBeforeUse(t *testing.T) {
 
 			held := open(t)
 
-			name, err := held.Unpack(held.put(t, targz(t, tool()...)), store.FormatTarGz, "")
+			name, err := held.Unpack(t.Context(), held.put(t, targz(t, tool()...)), store.FormatTarGz, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1122,7 +1138,7 @@ func TestAddBlob(t *testing.T) {
 	held := open(t)
 	content := "bytes nobody announced"
 
-	name, size, err := held.AddBlob(strings.NewReader(content))
+	name, size, err := held.AddBlob(t.Context(), strings.NewReader(content))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1135,7 +1151,7 @@ func TestAddBlob(t *testing.T) {
 		t.Errorf("after AddBlob: held %v, %v", found, err)
 	}
 
-	if again, _, err := held.AddBlob(strings.NewReader(content)); again != name || err != nil {
+	if again, _, err := held.AddBlob(t.Context(), strings.NewReader(content)); again != name || err != nil {
 		t.Errorf("a second AddBlob = %s, %v", again, err)
 	}
 
@@ -1154,7 +1170,7 @@ func TestExecutable(t *testing.T) {
 		item{name: "tool/self", kind: tar.TypeSymlink, target: "."},
 	)
 
-	name, err := held.Unpack(held.put(t, targz(t, items...)), store.FormatTarGz, "")
+	name, err := held.Unpack(t.Context(), held.put(t, targz(t, items...)), store.FormatTarGz, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1214,7 +1230,7 @@ func TestExecutablesAreTheFilesMarkedSo(t *testing.T) {
 
 	held := open(t)
 
-	name, err := held.Unpack(held.put(t, targz(t, tool()...)), store.FormatTarGz, "")
+	name, err := held.Unpack(t.Context(), held.put(t, targz(t, tool()...)), store.FormatTarGz, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1238,7 +1254,7 @@ func TestPrune(t *testing.T) {
 	kept := held.put(t, "kept")
 	loose := held.put(t, "nobody's")
 
-	tree, err := held.Unpack(archive, store.FormatTarGz, "")
+	tree, err := held.Unpack(t.Context(), archive, store.FormatTarGz, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1248,7 +1264,7 @@ func TestPrune(t *testing.T) {
 
 	// What was committed since the moment given is spared: its writer may not
 	// have said yet what it is for.
-	if spared, failed := held.Prune(
+	if spared, failed := held.Prune(t.Context(),
 		keep,
 		time.Now().Add(-time.Hour),
 		false,
@@ -1257,7 +1273,7 @@ func TestPrune(t *testing.T) {
 		t.Errorf("Prune of entries just committed = %+v, %v; want nothing removed", spared, failed)
 	}
 
-	would, err := held.Prune(keep, later, true)
+	would, err := held.Prune(t.Context(), keep, later, true)
 	if err != nil || would.Trees != 1 || would.Blobs != 2 || would.Bytes == 0 {
 		t.Errorf("Prune, dry = %+v, %v; want a tree and two blobs", would, err)
 	}
@@ -1266,7 +1282,7 @@ func TestPrune(t *testing.T) {
 		t.Errorf("a dry pruning removed the tree: %v, %v", found, failed)
 	}
 
-	removed, err := held.Prune(keep, later, false)
+	removed, err := held.Prune(t.Context(), keep, later, false)
 	if err != nil || removed != would {
 		t.Errorf("Prune = %+v, %v; want %+v", removed, err, would)
 	}
@@ -1290,7 +1306,7 @@ func TestPrune(t *testing.T) {
 	}
 
 	// What was removed is made again as if it had never been.
-	again, err := held.Unpack(held.put(t, targz(t, tool()...)), store.FormatTarGz, "")
+	again, err := held.Unpack(t.Context(), held.put(t, targz(t, tool()...)), store.FormatTarGz, "")
 	if err != nil || again != tree {
 		t.Errorf("Unpack after pruning = %v, %v; want %v", again, err, tree)
 	}

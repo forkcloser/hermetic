@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -27,7 +28,7 @@ const projectDirectoryMode = 0o755
 // start makes a directory a project: a manifest that names the platforms the
 // project is used on, and no tool. The directory is the working directory, or
 // the one the environment names as the project.
-func (a App) start(arguments []string) error {
+func (a App) start(ctx context.Context, arguments []string) error {
 	listed, profile := "", systemDefault
 
 	rest, err := flags("init", arguments, func(set *flag.FlagSet) {
@@ -58,7 +59,7 @@ func (a App) start(arguments []string) error {
 		return err
 	}
 
-	done, err := writing(settings.Root.Writing(repository, dir))
+	done, err := writing(ctx, settings.Root.Writing(repository, dir))
 	if err != nil {
 		return err
 	}

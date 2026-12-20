@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"time"
@@ -29,7 +30,7 @@ type pruneReport struct {
 }
 
 // storeCommand is the commands on the store itself, which need no project.
-func (a App) storeCommand(arguments []string) error {
+func (a App) storeCommand(ctx context.Context, arguments []string) error {
 	if len(arguments) == 0 || arguments[0] != "prune" {
 		return errUsage
 	}
@@ -72,7 +73,7 @@ func (a App) storeCommand(arguments []string) error {
 
 	// What was committed a moment ago may be a project's that has not finished
 	// being prepared.
-	removed, err := held.Prune(used, now.Add(-min(period, settling)), dry)
+	removed, err := held.Prune(ctx, used, now.Add(-min(period, settling)), dry)
 	if err != nil {
 		return err
 	}

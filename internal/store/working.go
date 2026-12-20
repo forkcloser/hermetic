@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -36,8 +37,10 @@ func lockFile(path string) error {
 }
 
 // working takes the lock of the writers of a kind, and returns what gives it back.
-func (s *Store) working(kind string) (func(), error) {
-	lock, err := flock.Shared(s.writers(kind))
+// The one holder that keeps a writer out is a sweep, and the wait ends with the
+// context.
+func (s *Store) working(ctx context.Context, kind string) (func(), error) {
+	lock, err := flock.Shared(ctx, s.writers(kind))
 	if err != nil {
 		return nil, fmt.Errorf("lock the store: %w", err)
 	}
@@ -77,9 +80,10 @@ func (s *Store) sweep(kind string) error {
 // holds it until the function it returns is called. It is how two processes that
 // want the same missing entry avoid both making it: the second waits, and finds it
 // held. Nothing requires it: a writer that reserved nothing still commits a
-// correct entry.
-func (s *Store) Reserve(name digest.Digest) (func(), error) {
-	done, err := s.working(trees)
+// correct entry. A wait ends with the context: the holder may be fetching and
+// unpacking the entry, for as long as that takes.
+func (s *Store) Reserve(ctx context.Context, name digest.Digest) (func(), error) {
+	done, err := s.working(ctx, trees)
 	if err != nil {
 		return nil, err
 	}
@@ -92,7 +96,7 @@ func (s *Store) Reserve(name digest.Digest) (func(), error) {
 		return nil, fmt.Errorf("reserve %s: %w", name, made)
 	}
 
-	lock, err := flock.Exclusive(path)
+	lock, err := flock.Exclusive(ctx, path)
 	if err != nil {
 		done()
 

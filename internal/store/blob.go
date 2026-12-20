@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"io/fs"
@@ -57,12 +58,12 @@ func (s *Store) Blob(name digest.Digest) (string, bool, error) {
 // and returns the blob's path. Content that is not what was announced is
 // [ErrMismatch], and leaves nothing in the store. At most size bytes and one are
 // read.
-func (s *Store) PutBlob(content io.Reader, name digest.Digest, size int64) (string, error) {
+func (s *Store) PutBlob(ctx context.Context, content io.Reader, name digest.Digest, size int64) (string, error) {
 	if path, held, err := s.Blob(name); err != nil || held {
 		return path, err
 	}
 
-	stored, err := s.write(io.LimitReader(content, size+1), func(received written) error {
+	stored, err := s.write(ctx, io.LimitReader(content, size+1), func(received written) error {
 		switch {
 		case received.size > size:
 			return fmt.Errorf("%w: %s is longer than the %d bytes announced", ErrMismatch, name, size)
@@ -80,8 +81,8 @@ func (s *Store) PutBlob(content io.Reader, name digest.Digest, size int64) (stri
 
 // AddBlob stores content nobody announced, and returns its digest and its size:
 // what it is, is what it will be held to from then on.
-func (s *Store) AddBlob(content io.Reader) (digest.Digest, int64, error) {
-	stored, err := s.write(content, func(written) error { return nil })
+func (s *Store) AddBlob(ctx context.Context, content io.Reader) (digest.Digest, int64, error) {
+	stored, err := s.write(ctx, content, func(written) error { return nil })
 
 	return stored.name, stored.size, err
 }
@@ -96,8 +97,8 @@ type written struct {
 
 // write stores content as the blob its digest names, once accept has seen what
 // was received. A failure leaves nothing in the store.
-func (s *Store) write(content io.Reader, accept func(written) error) (written, error) {
-	done, err := s.working(blobs)
+func (s *Store) write(ctx context.Context, content io.Reader, accept func(written) error) (written, error) {
+	done, err := s.working(ctx, blobs)
 	if err != nil {
 		return written{}, err
 	}

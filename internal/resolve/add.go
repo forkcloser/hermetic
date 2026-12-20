@@ -353,7 +353,7 @@ func (r Resolver) programs(
 		return digest.Digest{}, nil, err
 	}
 
-	blob, _, err := r.Store.AddBlob(content)
+	blob, _, err := r.Store.AddBlob(ctx, content)
 
 	if closed := content.Close(); err == nil && closed != nil && !errors.Is(closed, io.EOF) {
 		err = closed
@@ -363,7 +363,7 @@ func (r Resolver) programs(
 		return digest.Digest{}, nil, err
 	}
 
-	tree, err := r.Store.Unpack(blob, store.Format(described.Unpack), file)
+	tree, err := r.Store.Unpack(ctx, blob, store.Format(described.Unpack), file)
 	if err != nil {
 		return digest.Digest{}, nil, err
 	}

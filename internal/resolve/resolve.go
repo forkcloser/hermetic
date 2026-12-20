@@ -321,7 +321,7 @@ func (r Resolver) asset(
 		return lockfile.Asset{}, false, err
 	}
 
-	blob, size, err := r.Store.AddBlob(content)
+	blob, size, err := r.Store.AddBlob(ctx, content)
 
 	if closed := content.Close(); err == nil && closed != nil && !errors.Is(closed, io.EOF) {
 		err = fmt.Errorf("get %s: %w", address, closed)
@@ -336,7 +336,7 @@ func (r Resolver) asset(
 		return lockfile.Asset{}, false, err
 	}
 
-	tree, err := r.Store.Unpack(blob, format, file)
+	tree, err := r.Store.Unpack(ctx, blob, format, file)
 	if err != nil {
 		return lockfile.Asset{}, false, err
 	}

@@ -105,7 +105,7 @@ func (r Resolver) held(ctx context.Context, address string, exchange fetch.Level
 		return digest.Digest{}, err
 	}
 
-	blob, _, err := r.Store.AddBlob(content)
+	blob, _, err := r.Store.AddBlob(ctx, content)
 
 	if closed := content.Close(); err == nil && closed != nil && !errors.Is(closed, io.EOF) {
 		err = fmt.Errorf("get %s: %w", address, closed)

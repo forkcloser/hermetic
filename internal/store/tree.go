@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io/fs"
 	"os"
@@ -94,7 +95,7 @@ func (s *Store) Runnable(name digest.Digest, file, system string) (string, error
 // same blob and format always give the same one. file names the one file of a
 // [FormatNone] tree, and is ignored otherwise. An archive that cannot be a tree is
 // [ErrUnsupported], [ErrUnsafe] or [ErrTooLarge], and leaves nothing in the store.
-func (s *Store) Unpack(blob digest.Digest, format Format, file string) (digest.Digest, error) {
+func (s *Store) Unpack(ctx context.Context, blob digest.Digest, format Format, file string) (digest.Digest, error) {
 	source, held, err := s.Blob(blob)
 	if err != nil {
 		return digest.Digest{}, err
@@ -104,7 +105,7 @@ func (s *Store) Unpack(blob digest.Digest, format Format, file string) (digest.D
 		return digest.Digest{}, fmt.Errorf("unpack %s: %w", blob, fs.ErrNotExist)
 	}
 
-	done, err := s.working(trees)
+	done, err := s.working(ctx, trees)
 	if err != nil {
 		return digest.Digest{}, err
 	}
