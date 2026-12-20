@@ -19,7 +19,7 @@ golangci:
           main:
             allow:
               # The fleet's TOML: strict decoding of the manifest and the lock.
-              - github.com/forkcloser/go-toml
+              - go.farcloser.world/toml
               # The fleet's digest type.
               - go.farcloser.world/integrity
               # The fleet's verifiers of what a publisher signed: minisign,

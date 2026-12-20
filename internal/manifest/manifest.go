@@ -48,7 +48,7 @@ import (
 	"strings"
 	"time"
 
-	toml "github.com/forkcloser/go-toml"
+	toml "go.farcloser.world/toml"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/locate"
