@@ -2,14 +2,12 @@ package verify
 
 import (
 	"context"
-	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 
-	"github.com/sigstore/sigstore-go/pkg/bundle"
-	"github.com/sigstore/sigstore-go/pkg/root"
-	"github.com/sigstore/sigstore-go/pkg/verify"
+	"go.farcloser.world/trust/sigstore"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 )
@@ -67,53 +65,42 @@ func (r Release) Of(repository string, repositoryID, ownerID int64, tag string) 
 //
 // Nothing of it is in a public log: GitHub's sigstore keeps none.
 func (v *Verifier) Released(ctx context.Context, content []byte, file digest.Digest) (Release, error) {
-	material, err := v.gitHub.get(func() (root.TrustedMaterial, error) { return v.Trust.gitHub(ctx) })
+	gitHubs, err := v.gitHub.get(func() (sigstore.Authority, error) { return v.Trust.gitHub(ctx) })
 	if err != nil {
 		return Release{}, err
 	}
 
-	var read bundle.Bundle
-
-	if err = read.UnmarshalJSON(content); err != nil {
-		return Release{}, fmt.Errorf("%w: not a sigstore bundle: %w", ErrEvidence, err)
-	}
-
-	raw, err := hex.DecodeString(file.Hex())
-	if err != nil {
-		return Release{}, fmt.Errorf("%w: %w", ErrEvidence, err)
-	}
-
-	verifier, err := verify.NewVerifier(material, verify.WithSignedTimestamps(1))
-	if err != nil {
-		return Release{}, fmt.Errorf("%w: %w", ErrTrust, err)
-	}
-
-	result, err := verifier.Verify(
-		&read,
-		verify.NewPolicy(verify.WithArtifactDigest(file.Algorithm(), raw), verify.WithoutIdentitiesUnsafe()),
-	)
-	if err != nil {
-		return Release{}, fmt.Errorf("%w: %w", ErrEvidence, err)
-	}
-
-	switch {
-	case result.Signature == nil || result.Signature.Certificate == nil:
-		return Release{}, fmt.Errorf("%w: it is signed with a key, and no certificate names its holder", ErrIdentity)
-	case result.Signature.Certificate.SubjectAlternativeName != releaser:
+	stated, err := signed(gitHubs, content, file, func(signer sigstore.Signer) error {
 		// GitHub's authority also signs for the workflows of private
 		// repositories: its word for a release is this name's alone.
-		return Release{}, fmt.Errorf("%w: it is signed by %q, and GitHub states a release as %q",
-			ErrIdentity, result.Signature.Certificate.SubjectAlternativeName, releaser)
-	case result.Statement == nil || !strings.HasPrefix(result.Statement.GetPredicateType(), releasePredicate):
+		if signer.Subject != releaser {
+			return fmt.Errorf("%w: it is signed by %q, and GitHub states a release as %q",
+				ErrIdentity, signer.Subject, releaser)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return Release{}, err
+	}
+
+	if !strings.HasPrefix(stated.Type, releasePredicate) {
 		return Release{}, fmt.Errorf("%w: it does not state a release", ErrEvidence)
 	}
 
-	stated := result.Statement.GetPredicate().GetFields()
+	var release struct {
+		Repository   string `json:"repository"`
+		RepositoryID string `json:"repositoryId"`
+		OwnerID      string `json:"ownerId"`
+		Tag          string `json:"tag"`
+	}
+
+	if err = json.Unmarshal(stated.Predicate, &release); err != nil {
+		return Release{}, fmt.Errorf("%w: what it states of the release is not read: %w", ErrEvidence, err)
+	}
 
 	return Release{
-		Repository:   stated["repository"].GetStringValue(),
-		RepositoryID: stated["repositoryId"].GetStringValue(),
-		OwnerID:      stated["ownerId"].GetStringValue(),
-		Tag:          stated["tag"].GetStringValue(),
+		Repository: release.Repository, RepositoryID: release.RepositoryID,
+		OwnerID: release.OwnerID, Tag: release.Tag,
 	}, nil
 }

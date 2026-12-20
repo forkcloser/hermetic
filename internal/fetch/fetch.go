@@ -151,6 +151,13 @@ func client(options Options, level xhttp.TLSLevel, credentials []xhttp.Credentia
 	return made
 }
 
+// HTTP is the client whose every connection is at level, for what reads a host
+// itself: it follows the same rules, and presents the same credentials to the
+// same hosts.
+func (c *Client) HTTP(level Level) *http.Client {
+	return c.levels[level]
+}
+
 // Get requests what is at address, an https URL, and returns its content, which
 // the caller closes. The connection, and any a redirect leads to, is at level.
 func (c *Client) Get(ctx context.Context, address string, level Level) (io.ReadCloser, error) {

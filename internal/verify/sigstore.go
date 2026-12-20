@@ -2,15 +2,13 @@ package verify
 
 import (
 	"context"
-	"encoding/hex"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
-	"sync"
 
-	"github.com/sigstore/sigstore-go/pkg/bundle"
-	"github.com/sigstore/sigstore-go/pkg/root"
-	"github.com/sigstore/sigstore-go/pkg/verify"
+	integrity "go.farcloser.world/integrity/digest"
+	"go.farcloser.world/trust/sigstore"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 )
@@ -40,19 +38,6 @@ type Verifier struct {
 	Trust Trust
 
 	public, gitHub loaded
-}
-
-// loaded is a trust root, had once for all the evidence a Verifier verifies.
-type loaded struct {
-	once     sync.Once
-	material root.TrustedMaterial
-	failed   error
-}
-
-func (l *loaded) get(load func() (root.TrustedMaterial, error)) (root.TrustedMaterial, error) {
-	l.once.Do(func() { l.material, l.failed = load() })
-
-	return l.material, l.failed
 }
 
 // Holder is what the certificate of a signature that holds says of who signed.
@@ -108,23 +93,16 @@ func (h Holder) Accounts(source Source, trusted string) error {
 // valid, and that the certificate is the identity's. A bundle that signs a
 // statement must make it about that file.
 func (v *Verifier) Bundle(ctx context.Context, content []byte, file digest.Digest, who Identity) (Statement, error) {
-	found, statement, err := v.held(ctx, content, file)
-	if err != nil {
-		return Statement{}, err
-	}
+	_, statement, err := v.held(ctx, content, file, who.check)
 
-	if err := who.check(found); err != nil {
-		return Statement{}, err
-	}
-
-	return statement, nil
+	return statement, err
 }
 
 // Signed verifies a sigstore bundle as [Verifier.Bundle] does, but for the
 // identity: it returns who signed. It is for whoever has yet to decide whom to
 // trust, and establishes nothing about the file until they have.
 func (v *Verifier) Signed(ctx context.Context, content []byte, file digest.Digest) (Holder, error) {
-	found, statement, err := v.held(ctx, content, file)
+	found, statement, err := v.held(ctx, content, file, func(certificate) error { return nil })
 	if err != nil {
 		return Holder{}, err
 	}
@@ -138,63 +116,55 @@ func (v *Verifier) Signed(ctx context.Context, content []byte, file digest.Diges
 	}, nil
 }
 
-// held verifies everything of a bundle but whose it is, and returns what its
-// certificate says.
-func (v *Verifier) held(ctx context.Context, content []byte, file digest.Digest) (certificate, Statement, error) {
-	material, err := v.public.get(func() (root.TrustedMaterial, error) { return v.Trust.public(ctx) })
+// held verifies a bundle under the public sigstore, whose it is being for
+// judge to say, field by field, so that a refusal names what the certificate
+// says and what was named. It returns what the certificate says.
+func (v *Verifier) held(
+	ctx context.Context, content []byte, file digest.Digest, judge func(certificate) error,
+) (certificate, Statement, error) {
+	public, err := v.public.get(func() (sigstore.Authority, error) { return v.Trust.public(ctx) })
 	if err != nil {
 		return certificate{}, Statement{}, err
 	}
 
-	var read bundle.Bundle
+	var found certificate
 
-	if err = read.UnmarshalJSON(content); err != nil {
-		return certificate{}, Statement{}, fmt.Errorf("%w: not a sigstore bundle: %w", ErrEvidence, err)
-	}
+	stated, err := signed(public, content, file, func(signer sigstore.Signer) error {
+		found = certificate{
+			Issuer: signer.Issuer, Subject: signer.Subject,
+			Signer: signer.BuildSignerURI, Runner: signer.RunnerEnvironment,
+			Repository: signer.SourceRepositoryURI, Ref: signer.SourceRepositoryRef,
+			RepositoryID: signer.SourceRepositoryIdentifier, OwnerID: signer.SourceRepositoryOwnerIdentifier,
+		}
 
-	raw, err := hex.DecodeString(file.Hex())
+		return judge(found)
+	})
 	if err != nil {
-		return certificate{}, Statement{}, fmt.Errorf("%w: %w", ErrEvidence, err)
+		return certificate{}, Statement{}, err
 	}
 
-	verifier, err := verify.NewVerifier(
-		material,
-		verify.WithSignedCertificateTimestamps(1),
-		verify.WithTransparencyLog(1),
-		verify.WithObserverTimestamps(1),
-	)
+	return found, Statement{Predicate: stated.Type}, nil
+}
+
+// signed asks a sigstore whether a bundle is a publisher's over a file. What
+// the publisher refuses is the publisher's error; anything else that does not
+// hold is [ErrEvidence].
+func signed(
+	under sigstore.Authority, content []byte, file digest.Digest, publisher func(sigstore.Signer) error,
+) (sigstore.Statement, error) {
+	named, err := integrity.Parse(file.String())
 	if err != nil {
-		return certificate{}, Statement{}, fmt.Errorf("%w: %w", ErrTrust, err)
+		return sigstore.Statement{}, fmt.Errorf("%w: %w", ErrEvidence, err)
 	}
 
-	// The identity is checked by the caller, field by field, so that a refusal
-	// names what the certificate says and what was named.
-	result, err := verifier.Verify(
-		&read,
-		verify.NewPolicy(verify.WithArtifactDigest(file.Algorithm(), raw), verify.WithoutIdentitiesUnsafe()),
-	)
-	if err != nil {
-		return certificate{}, Statement{}, fmt.Errorf("%w: %w", ErrEvidence, err)
+	stated, err := under.Signed(named, content, publisher)
+
+	switch {
+	case err == nil:
+		return stated, nil
+	case errors.Is(err, ErrIdentity):
+		return sigstore.Statement{}, err //nolint:wrapcheck // the publisher's own error, which says what differs.
+	default:
+		return sigstore.Statement{}, fmt.Errorf("%w: %w", ErrEvidence, err)
 	}
-
-	if result.Signature == nil || result.Signature.Certificate == nil {
-		return certificate{}, Statement{}, fmt.Errorf(
-			"%w: it is signed with a key, and no certificate names its holder", ErrIdentity,
-		)
-	}
-
-	holder := result.Signature.Certificate
-
-	found := certificate{
-		Issuer: holder.Issuer, Subject: holder.SubjectAlternativeName,
-		Signer: holder.BuildSignerURI, Runner: holder.RunnerEnvironment,
-		Repository: holder.SourceRepositoryURI, Ref: holder.SourceRepositoryRef,
-		RepositoryID: holder.SourceRepositoryIdentifier, OwnerID: holder.SourceRepositoryOwnerIdentifier,
-	}
-
-	if result.Statement == nil {
-		return found, Statement{}, nil
-	}
-
-	return found, Statement{Predicate: result.Statement.GetPredicateType()}, nil
 }

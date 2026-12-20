@@ -446,12 +446,12 @@ func (a App) reach(settings root.Settings) (session, error) {
 // resolver is what writes a lock: the store, the network, and a verifier whose
 // trust root is kept in the root and refreshed unless offline.
 func (a App) resolver(opened session) resolve.Resolver {
-	trust := verify.Trust{Root: a.TrustRoot, GitHub: a.GitHubTrustRoot, Dir: opened.settings.Root.Trust()}
+	trust := verify.Trust{
+		Root: a.TrustRoot, GitHub: a.GitHubTrustRoot, Dir: opened.settings.Root.Trust(), Now: a.Now,
+	}
 
 	if !opened.settings.Offline {
-		trust.Get = func(ctx context.Context, address string, limit int64) ([]byte, error) {
-			return opened.fetch.Read(ctx, address, fetch.Hybrid, limit)
-		}
+		trust.Client = opened.fetch.HTTP(fetch.Hybrid)
 	}
 
 	return resolve.Resolver{
