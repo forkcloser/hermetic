@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -312,6 +313,19 @@ type listReport struct {
 	Schema    int       `json:"schema"`
 	Tools     []summary `json:"tools"`
 	Artifacts []summary `json:"artifacts"`
+	// Host is the programs of this host the project runs by name.
+	Host []hostProgram `json:"host"`
+}
+
+// hostProgram is a program of the host a project runs by name: nothing of it is
+// fetched, locked or verified.
+type hostProgram struct {
+	Name string `json:"name"`
+	File string `json:"file"`
+}
+
+func (h hostProgram) line() string {
+	return strings.Join([]string{h.Name, h.File, "the host's", "vouched for by nothing"}, "\t")
 }
 
 func (a App) list(arguments []string) error {
@@ -332,7 +346,7 @@ func (a App) list(arguments []string) error {
 		return err
 	}
 
-	report := listReport{Schema: reportSchema, Tools: []summary{}, Artifacts: []summary{}}
+	report := listReport{Schema: reportSchema, Tools: []summary{}, Artifacts: []summary{}, Host: []hostProgram{}}
 
 	var lines []string
 
@@ -348,6 +362,14 @@ func (a App) list(arguments []string) error {
 			from(found.Manifest.From[name])
 		report.Artifacts = append(report.Artifacts, said)
 		lines = append(lines, said.line()+"\tartifact")
+	}
+
+	programs := found.Manifest.System[runtime.GOOS]
+
+	for _, name := range slices.Sorted(maps.Keys(programs)) {
+		said := hostProgram{Name: name, File: programs[name]}
+		report.Host = append(report.Host, said)
+		lines = append(lines, said.line())
 	}
 
 	return a.write(asJSON, report, lines...)

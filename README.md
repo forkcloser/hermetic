@@ -32,7 +32,8 @@ hermetic update [<tool>[@<v>]…]    take the latest version past the cooldown, 
 hermetic outdated                  what update would take, and changes nothing
 hermetic install                   fetch what the lock names for this host
 hermetic exec [--explain] -- …     run a command in the sealed environment
-hermetic list                      the project's tools: what each gives up, what vouches for it
+hermetic list                      the project's tools: what each gives up, what vouches for it;
+                                   and the host's programs it runs by name
 hermetic show <tool>               everything the manifest and the lock say of one
 hermetic which <name>              the file a name runs
 hermetic path <tool>               the directory a tool is unpacked in
