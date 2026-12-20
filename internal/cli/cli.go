@@ -275,7 +275,7 @@ func (a App) dispatch(ctx context.Context) error {
 	case "version":
 		return a.version(arguments)
 	case "init":
-		return a.start(arguments)
+		return a.start(ctx, arguments)
 	case "lock":
 		return a.linking(a.lock(ctx, arguments))
 	case "add":
@@ -309,7 +309,7 @@ func (a App) dispatch(ctx context.Context) error {
 	case "root":
 		return a.root(arguments)
 	case "store":
-		return a.storeCommand(arguments)
+		return a.storeCommand(ctx, arguments)
 	default:
 		return errUsage
 	}
@@ -485,7 +485,7 @@ func (a App) lock(ctx context.Context, arguments []string) error {
 
 	// One writer of the lock at a time: a second waits, then finds what the first
 	// resolved and fetches nothing again.
-	done, err := writing(opened.settings.Root.Writing(opened.project.Repository, opened.project.Dir))
+	done, err := writing(ctx, opened.settings.Root.Writing(opened.project.Repository, opened.project.Dir))
 	if err != nil {
 		return err
 	}
@@ -512,7 +512,7 @@ func (a App) lock(ctx context.Context, arguments []string) error {
 
 // writing waits for the lock on the file at path, creating it, and returns what
 // gives the lock back.
-func writing(path string) (func(), error) {
+func writing(ctx context.Context, path string) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(path), stateDirectoryMode); err != nil {
 		return nil, fmt.Errorf("lock the project: %w", err)
 	}
@@ -527,7 +527,7 @@ func writing(path string) (func(), error) {
 		return nil, fmt.Errorf("lock the project: %w", err)
 	}
 
-	held, err := flock.Exclusive(path)
+	held, err := flock.Exclusive(ctx, path)
 	if err != nil {
 		return nil, fmt.Errorf("lock the project: %w", err)
 	}

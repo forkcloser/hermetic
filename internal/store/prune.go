@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -28,11 +29,11 @@ type Pruned struct {
 // may not have said yet what it is for. An entry leaves the store by one rename,
 // so that none is ever half there, and what a pruning that died leaves is what
 // any dead writer leaves.
-func (s *Store) Prune(keep map[digest.Digest]bool, before time.Time, dry bool) (Pruned, error) {
+func (s *Store) Prune(ctx context.Context, keep map[digest.Digest]bool, before time.Time, dry bool) (Pruned, error) {
 	var removed Pruned
 
 	for _, kind := range []string{trees, blobs} {
-		done, err := s.working(kind)
+		done, err := s.working(ctx, kind)
 		if err != nil {
 			return Pruned{}, err
 		}

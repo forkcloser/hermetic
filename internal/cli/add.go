@@ -141,7 +141,7 @@ func (a App) add(ctx context.Context, arguments []string) error {
 		return err
 	}
 
-	done, err := writing(opened.settings.Root.Writing(opened.project.Repository, opened.project.Dir))
+	done, err := writing(ctx, opened.settings.Root.Writing(opened.project.Repository, opened.project.Dir))
 	if err != nil {
 		return err
 	}
@@ -265,7 +265,7 @@ func (a App) remove(ctx context.Context, arguments []string) error {
 		return err
 	}
 
-	done, err := writing(opened.settings.Root.Writing(opened.project.Repository, opened.project.Dir))
+	done, err := writing(ctx, opened.settings.Root.Writing(opened.project.Repository, opened.project.Dir))
 	if err != nil {
 		return err
 	}

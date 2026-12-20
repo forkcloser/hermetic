@@ -8,10 +8,10 @@ require (
 	github.com/klauspost/compress v1.20.5
 	github.com/sigstore/sigstore-go v1.4.1
 	github.com/theupdateframework/go-tuf/v2 v2.4.2
-	go.farcloser.world/filesystem v0.0.0-20261218044212-c77139fb41e1
+	go.farcloser.world/filesystem v0.0.0-20261220203248-2ace80c5b8cd
 	go.farcloser.world/integrity v0.0.0-20261219192951-b9ec8530db14
 	go.farcloser.world/trust v0.0.0-20261219192110-6f89d2607edb
-	go.farcloser.world/xhttp v0.0.0-20261218041929-46c6df851399
+	go.farcloser.world/xhttp v0.0.0-20261220203217-fe314a21817a
 	go.farcloser.world/xos v1.0.0-rc.1.0.20261218041943-1ef59e0080c0
 )
 

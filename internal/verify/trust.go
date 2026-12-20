@@ -82,7 +82,7 @@ func (t Trust) material(ctx context.Context, given []byte, from authority) (root
 	}
 
 	// Two hermetic at once would write the same files of Dir.
-	done, err := t.lock()
+	done, err := t.lock(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +109,7 @@ func (t Trust) material(ctx context.Context, given []byte, from authority) (root
 	return trusted, nil
 }
 
-func (t Trust) lock() (func(), error) {
+func (t Trust) lock(ctx context.Context) (func(), error) {
 	path := filepath.Join(t.Dir, trustLock)
 
 	err := os.MkdirAll(t.Dir, trustDirectoryMode)
@@ -126,7 +126,7 @@ func (t Trust) lock() (func(), error) {
 		return nil, fmt.Errorf("%w: %w", ErrTrust, err)
 	}
 
-	held, err := flock.Exclusive(path)
+	held, err := flock.Exclusive(ctx, path)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrTrust, err)
 	}

@@ -399,7 +399,7 @@ func (p Preparer) hold(
 	}
 
 	// Another process may be making this very tree: wait for it, then look again.
-	release, refused := p.Store.Reserve(asset.Tree)
+	release, refused := p.Store.Reserve(ctx, asset.Tree)
 	if refused != nil {
 		return refused
 	}
@@ -425,7 +425,7 @@ func (p Preparer) hold(
 		return err
 	}
 
-	unpacked, err := p.Store.Unpack(asset.Digest, asset.Unpack, file)
+	unpacked, err := p.Store.Unpack(ctx, asset.Digest, asset.Unpack, file)
 	if err != nil {
 		return fmt.Errorf("%s %s (%s): %w", name, version, target, err)
 	}
@@ -446,7 +446,7 @@ func (p Preparer) fetch(ctx context.Context, level fetch.Level, asset lockfile.A
 		return err
 	}
 
-	_, err = p.Store.PutBlob(content, asset.Digest, asset.Size)
+	_, err = p.Store.PutBlob(ctx, content, asset.Digest, asset.Size)
 
 	if closed := content.Close(); err == nil && closed != nil && !errors.Is(closed, io.EOF) {
 		return fmt.Errorf("get %s: %w", asset.URL, closed)

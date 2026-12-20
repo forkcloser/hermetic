@@ -104,7 +104,7 @@ func (a App) update(ctx context.Context, arguments []string) error {
 		return err
 	}
 
-	done, err := writing(opened.settings.Root.Writing(opened.project.Repository, opened.project.Dir))
+	done, err := writing(ctx, opened.settings.Root.Writing(opened.project.Repository, opened.project.Dir))
 	if err != nil {
 		return err
 	}
