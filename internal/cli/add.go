@@ -48,6 +48,14 @@ type asked struct {
 	// exclude is the platforms the tool is not for, each with the reason.
 	exclude map[string]string
 	optOut  map[string]string
+	// address is the https URL of the file, when add is given one and no
+	// repository; artifact, that it is a file the project never runs, and
+	// extract that it is unpacked.
+	address           string
+	artifact, extract bool
+	// evidence is what the owner says the publisher of a file at an address
+	// offers, its addresses as given.
+	evidence manifest.Authenticity
 }
 
 // readAdd reads the command line of add.
@@ -70,6 +78,7 @@ func readAdd(arguments []string) (asked, error) {
 			return bad
 		})
 		set.StringVar(&read.ref, "ref", "", "the ref releases are built from, when not the release's tag")
+		addressed(set, &read)
 		set.Func("opt-out", "a protection given up, and why: <protection>=<why>", func(value string) error {
 			protection, why, _ := strings.Cut(value, "=")
 
@@ -94,11 +103,25 @@ func readAdd(arguments []string) (asked, error) {
 		return asked{}, errUsage
 	}
 
+	if strings.HasPrefix(rest[0], "https://") {
+		read.address = rest[0]
+
+		return read.checkedAt()
+	}
+
+	if read.artifact || read.extract || read.version != "" ||
+		len(manifest.Tool{Authenticity: read.evidence}.Evidence()) > 0 {
+		return asked{}, fmt.Errorf("%w: --artifact, --extract, --version and the flags that name evidence are for"+
+			" a file at an https address; a repository's version is written <owner>/<repository>@<version>", errUsage)
+	}
+
 	read.repository, read.version, _ = strings.Cut(rest[0], "@")
 
 	if !github.Repository(read.repository) {
-		return asked{}, fmt.Errorf("%w: add takes a repository of GitHub, <owner>/<repository>, and %q is none",
-			errUsage, read.repository)
+		return asked{}, fmt.Errorf(
+			"%w: add takes a repository of GitHub, <owner>/<repository>, or the https address of a file, and %q"+
+				" is neither", errUsage, read.repository,
+		)
 	}
 
 	if read.name == "" {
@@ -107,6 +130,71 @@ func readAdd(arguments []string) (asked, error) {
 	}
 
 	return read, nil
+}
+
+// addressed defines the flags of add for a file at an address.
+func addressed(set *flag.FlagSet, read *asked) {
+	minisign, openPGP := &manifest.Minisign{}, &manifest.OpenPGP{}
+
+	set.BoolVar(&read.artifact, "artifact", false, "a file the project uses and never runs")
+	set.BoolVar(&read.extract, "extract", false, "unpack the artifact")
+	set.StringVar(&read.version, "version", "", "the version the address is of")
+
+	named := func(into *string, evidence func()) func(string) error {
+		return func(value string) error {
+			*into = value
+
+			evidence()
+
+			return nil
+		}
+	}
+	minisigned := func() { read.evidence.Minisign = minisign }
+	signed := func() { read.evidence.OpenPGP = openPGP }
+
+	set.Func("minisign-signature", "where a minisign signature of the file is",
+		named(&minisign.Signature, minisigned))
+	set.Func("minisign-checksums", "a file of checksums the minisign signature signs",
+		named(&minisign.Checksums, minisigned))
+	set.Func("minisign-key", "the publisher's minisign public key", named(&minisign.Key, minisigned))
+	set.Func("openpgp-signature", "where a detached OpenPGP signature is", named(&openPGP.Signature, signed))
+	set.Func("openpgp-checksums", "a file of checksums, signed or clearsigned",
+		named(&openPGP.Checksums, signed))
+	set.Func("openpgp-key", "where the publisher's OpenPGP key block is", named(&openPGP.Key, signed))
+	set.Func("fingerprint", "the fingerprint of the OpenPGP key", named(&openPGP.Fingerprint, signed))
+}
+
+// checkedAt checks the command line of add for a file at an address.
+func (a asked) checkedAt() (asked, error) {
+	refuse := func(format string, args ...any) (asked, error) {
+		return asked{}, fmt.Errorf("%w: %s", errUsage, fmt.Sprintf(format, args...))
+	}
+
+	_, givenUp := a.optOut[manifest.OptOutAuthenticity]
+
+	switch {
+	case strings.ContainsAny(a.address, "?#{} "):
+		return refuse("the address of a file is its path alone, with no query, and %q is not", a.address)
+	case a.signer != "" || a.ref != "":
+		return refuse("--signer and --ref are for a repository of GitHub")
+	case a.version != "" && !strings.Contains(a.address, a.version):
+		return refuse("--version is written in the address, and %s is not in %s", a.version, a.address)
+	case a.artifact && a.name == "":
+		return refuse("an artifact is named: --name <name>")
+	case a.artifact && len(a.exclude) > 0:
+		return refuse("an artifact is the same file on every platform: --exclude is for a tool")
+	case !a.artifact && a.extract:
+		return refuse("--extract is for an artifact: a tool's file is unpacked as its name says")
+	case !a.artifact && a.version == "":
+		return refuse("a tool has a version, written in its address: --version <version>")
+	case len(manifest.Tool{Authenticity: a.evidence}.Evidence()) == 0 && !givenUp:
+		return refuse("nothing says who published %s: name its evidence (--minisign-signature or"+
+			" --minisign-checksums with --minisign-key; --openpgp-signature or --openpgp-checksums with"+
+			" --openpgp-key and --fingerprint), or give it up: --opt-out %s=\"<why>\"",
+			a.address, manifest.OptOutAuthenticity)
+	}
+
+	return a, nil
 }
 
 // excluded is the platforms the command line says the tool is not for: each
@@ -134,6 +222,10 @@ func (a App) add(ctx context.Context, arguments []string) error {
 	read, err := readAdd(arguments)
 	if err != nil {
 		return err
+	}
+
+	if read.address != "" {
+		return a.addAt(ctx, read)
 	}
 
 	opened, err := a.open(false)
@@ -311,4 +403,154 @@ func (a App) remove(ctx context.Context, arguments []string) error {
 	}
 
 	return replace(opened.project.LockPath(), lock.Render())
+}
+
+// addAt adds a tool, or an artifact, from the address of its file: a publisher
+// that lists nothing, so that what vouches for the file is its owner's to name.
+func (a App) addAt(ctx context.Context, read asked) error {
+	opened, err := a.open(false)
+	if err != nil {
+		return err
+	}
+
+	done, err := writing(ctx, opened.settings.Root.Writing(opened.project.Repository, opened.project.Dir))
+	if err != nil {
+		return err
+	}
+
+	defer done()
+
+	content, err := xos.ReadFile(opened.project.ManifestPath())
+	if err != nil {
+		return fmt.Errorf("read the manifest: %w", err)
+	}
+
+	from, err := manifest.Parse(content)
+	if err != nil {
+		return fmt.Errorf("%s: %w", opened.project.ManifestPath(), err)
+	}
+
+	resolver := a.resolver(opened)
+
+	entry, err := read.entryAt(ctx, resolver, from)
+	if err != nil {
+		return err
+	}
+
+	// A tool no name was given holds one program, which names it.
+	if read.name == "" {
+		read.name = slices.Sorted(maps.Keys(entry.Provides))[0]
+	}
+
+	// Among the project's packages, an include's as much as its own.
+	if _, _, found := opened.project.Manifest.Package(read.name); found {
+		return fmt.Errorf(
+			"%w: the project already has a tool or an artifact named %s; to add this one under another:"+
+				" --name <name>", errUsage, read.name,
+		)
+	}
+
+	var changed []byte
+
+	if read.artifact {
+		changed, err = manifest.AddArtifact(content, read.name, entry, read.extract)
+	} else {
+		changed, err = manifest.Add(content, read.name, entry)
+	}
+
+	if err != nil {
+		return err
+	}
+
+	updated, err := manifest.Parse(changed)
+	if err != nil {
+		return fmt.Errorf("%s: %w", opened.project.ManifestPath(), err)
+	}
+
+	// Naming the version is taking it: nothing says when it was published.
+	lock, err := resolver.Lock(ctx, updated, previousLock(opened.project),
+		resolve.Allowed{Young: map[string]bool{read.name: true}})
+	if err != nil {
+		return err
+	}
+
+	// The manifest first, as update does.
+	if err = replace(opened.project.ManifestPath(), changed); err != nil {
+		return err
+	}
+
+	if err = replace(opened.project.LockPath(), lock.Render()); err != nil {
+		return err
+	}
+
+	a.addedAt(read, updated)
+
+	return nil
+}
+
+// entryAt is the entry of what the command line asks for at an address. A tool
+// no name was given is named after the one program it holds.
+func (a asked) entryAt(ctx context.Context, resolver resolve.Resolver, from manifest.Manifest) (manifest.Tool, error) {
+	evidence := resolve.EvidenceAt(a.evidence, a.address, a.version)
+
+	if a.artifact {
+		source := a.address
+		if a.version != "" {
+			source = strings.ReplaceAll(source, a.version, "{version}")
+		}
+
+		return manifest.Tool{Source: source, Version: a.version, OptOut: a.optOut, Authenticity: evidence}, nil
+	}
+
+	excluded, err := a.excluded(from.Platforms)
+	if err != nil {
+		return manifest.Tool{}, err
+	}
+
+	entry, err := resolver.DescribeAt(ctx, resolve.At{
+		Address: a.address, Name: a.name, Version: a.version, OptOut: a.optOut,
+		Platforms: manifest.Tool{Excluded: excluded}.For(from.Platforms),
+	})
+	if err != nil {
+		return manifest.Tool{}, err
+	}
+
+	entry.Excluded, entry.Authenticity = excluded, evidence
+
+	if a.name == "" {
+		programs := slices.Sorted(maps.Keys(entry.Provides))
+		if len(programs) != 1 || len(entry.Platform) > 0 {
+			return manifest.Tool{}, fmt.Errorf(
+				"%w: %s holds no one program to name the tool after (%s); name it: --name <name>",
+				errUsage, a.address, strings.Join(programs, ", "),
+			)
+		}
+	}
+
+	return entry, nil
+}
+
+// addedAt says what add wrote for a file at an address.
+func (a App) addedAt(read asked, from manifest.Manifest) {
+	entry, _, _ := from.Package(read.name)
+
+	fmt.Fprintln(a.Stdout, strings.TrimSpace(read.name+" "+entry.Version))
+	fmt.Fprintf(a.Stdout, "  from      %s\n", entry.Source)
+
+	switch {
+	case !read.artifact:
+		fmt.Fprintf(a.Stdout, "  provides  %s\n", strings.Join(slices.Sorted(maps.Keys(entry.Provides)), ", "))
+	case read.extract:
+		fmt.Fprintln(a.Stdout, "  artifact  extracted, and never run")
+	default:
+		fmt.Fprintln(a.Stdout, "  artifact  kept as the file it is, and never run")
+	}
+
+	for _, kind := range entry.Evidence() {
+		fmt.Fprintf(a.Stdout, "  %s  verified, by the key named\n", kind)
+	}
+
+	for _, protection := range slices.Sorted(maps.Keys(entry.OptOut)) {
+		fmt.Fprintf(a.Stdout, "  gives up  %s: %s\n", protection, entry.OptOut[protection])
+	}
 }

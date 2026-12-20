@@ -4,6 +4,8 @@ import (
 	"errors"
 	"maps"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/forkcloser/hermetic/internal/describe"
@@ -163,5 +165,50 @@ func TestRecogniseRefusesAPlatformWithNoFile(t *testing.T) {
 		platforms(t, "linux/amd64", "darwin/arm64"))
 	if !errors.Is(err, describe.ErrUnrecognised) {
 		t.Errorf("Recognise = %v, want ErrUnrecognised", err)
+	}
+}
+
+func TestBesideNamesTheFileOfAnotherPlatform(t *testing.T) {
+	t.Parallel()
+
+	target := func(name string) platform.Platform {
+		parsed, err := platform.Parse(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return parsed
+	}
+
+	// The same platform is the name given, and nothing else.
+	same, ok := describe.Beside("fmt_1.4.2_Linux_x86_64.tar.gz", "1.4.2", target("linux/amd64"))
+	if !ok || len(same) != 1 || same[0] != "fmt_1.4.2_Linux_x86_64.tar.gz" {
+		t.Errorf("the same platform: %v, %v", same, ok)
+	}
+
+	// Another system keeps the architecture as this publisher writes it, and
+	// is spelt each way publishers do, capitalised as this one does.
+	darwin, ok := describe.Beside("fmt_1.4.2_Linux_aarch64.tar.gz", "1.4.2", target("darwin/arm64"))
+	if !ok || len(darwin) == 0 || !slices.Contains(darwin, "fmt_1.4.2_Darwin_aarch64.tar.gz") ||
+		!slices.Contains(darwin, "fmt_1.4.2_macOS_aarch64.tar.gz") ||
+		!strings.HasSuffix(darwin[0], "_aarch64.tar.gz") {
+		t.Errorf("darwin/arm64: %v, %v", darwin, ok)
+	}
+
+	// Windows may zip what the others tar, and a bare program ends in .exe.
+	windows, _ := describe.Beside("fmt_1.4.2_linux_arm64.tar.gz", "1.4.2", target("windows/arm64"))
+	if !slices.Contains(windows, "fmt_1.4.2_windows_arm64.zip") ||
+		!slices.Contains(windows, "fmt_1.4.2_windows_arm64.tar.gz") {
+		t.Errorf("windows/arm64: %v", windows)
+	}
+
+	bare, _ := describe.Beside("fmt-linux-amd64", "1.4.2", target("windows/amd64"))
+	if !slices.Contains(bare, "fmt-windows-amd64.exe") {
+		t.Errorf("a bare program on windows: %v", bare)
+	}
+
+	// A name that says no platform has no other.
+	if names, ok := describe.Beside("fmt-1.4.2.tar.gz", "1.4.2", target("linux/amd64")); ok {
+		t.Errorf("a name with no platform: %v", names)
 	}
 }

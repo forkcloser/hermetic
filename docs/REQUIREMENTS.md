@@ -498,7 +498,8 @@ hermetic init --platforms <list> [--system default|none] [--include <path>]…
 hermetic add [--global] <source> | <registry>:<alias>[@<version>] [--from <registry>] [--name <name>]
              [--signer <identity>] [--ref <ref>]
              [--opt-out <protection>=<why>]… [--missing <record>=<why>]… [--exclude <platform>=<why>]…
-hermetic add --artifact <name> <source> […]
+hermetic add <address> --version <version> [--name <name>] [evidence] […]
+hermetic add <address> --artifact --name <name> [--extract] [--version <version>] [evidence] […]
 hermetic update [<name>[@<version>]…] [--accept-signer] [--allow-downgrade] [--no-cooldown]
 hermetic remove <name>
 hermetic lock [<name>…] [--changed <base>]

@@ -26,6 +26,10 @@ and runs its tools sealed. Windows is built and linted for, and was not run.
 hermetic init --platforms <list> [--system default|none]
                                    make this directory a project, for those platforms
 hermetic add <owner>/<repo>[@<v>]  describe a tool from its release on GitHub, and lock it
+hermetic add <https address> --version <v>
+                                   describe a tool from the file of one platform, and lock it
+hermetic add <https address> --artifact --name <name>
+                                   a file the project uses and never runs, and lock it
 hermetic remove <tool>             take a tool out of the manifest and the lock
 hermetic lock                      resolve the manifest into the lock, verifying
 hermetic update [<tool>[@<v>]…]    take the latest version past the cooldown, or the one named
@@ -193,6 +197,20 @@ What is there, and holds:
   the program itself is run by the tool's name. The entry is written after what the
   manifest holds, every byte of which stays; `remove` takes an entry out with
   its sections and leaves the rest.
+- **`add` takes the address of a file, for a publisher that lists nothing**:
+  `hermetic add https://… --version <v>` describes a tool from the file of one
+  platform. The files of the project's other platforms are looked for beside
+  it, under the names publishers give a system and an architecture, and one
+  that is not found is refused until `--exclude`. With `--artifact --name
+  <name>` the file is an artifact, kept as it is or, with `--extract`, unpacked,
+  and never run. Nothing says who published such a file but its owner: the
+  evidence is named (`--minisign-signature` or `--minisign-checksums` with
+  `--minisign-key`; `--openpgp-signature` or `--openpgp-checksums` with
+  `--openpgp-key` and `--fingerprint`) or given up (`--opt-out
+  authenticity="<why>"`), and the file is held to it before anything is
+  written. Naming the version takes it: nothing says when it was published, so
+  the cooldown is not asked. Sigstore and CMS evidence for such a file is
+  written in the manifest by hand.
 - **A manifest includes others of the same project**, each with its own lock
   beside it: `[[include]]` with `path = ".limen/hermetic.toml"`, whose lock is
   `.limen/hermetic.lock`. The project has every package of what it includes,
