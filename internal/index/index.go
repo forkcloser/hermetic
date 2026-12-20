@@ -63,6 +63,10 @@ type Entry struct {
 	// allowed, or the project does not provide it. The name then stands for
 	// whatever comes next on PATH.
 	Through bool `json:"through,omitempty"`
+	// Says is what a name that stands aside says on standard error each time
+	// it does, and empty for one that says nothing: a project not allowed
+	// says so, a name the project does not provide does not.
+	Says string `json:"says,omitempty"`
 	// Rules is the sealed environment the name runs in. Whether hermetic runs
 	// offline is not among them: the caller's environment says it at each run.
 	Rules seal.Rules `json:"rules"`

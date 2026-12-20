@@ -66,6 +66,10 @@ func launch(argv, environ []string) int {
 
 		return status(run.Command(command, seal.Strings(seal.Environment(rules, environ, runtime.GOOS))))
 	case through:
+		if entry.Says != "" {
+			fmt.Fprintln(os.Stderr, entry.Says)
+		}
+
 		next, err := run.After(name, root.Links, environ)
 		if err != nil {
 			return status(err)

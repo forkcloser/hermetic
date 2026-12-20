@@ -247,7 +247,7 @@ What is there, and holds:
 - An approval covers every working tree of the repository, and a later version of
   what was allowed. A changed source, signer, opt-out, variable or `PATH`
   addition, or an earlier version, is not covered: the names then run what comes
-  next on `PATH`, and hermetic says so once. So do they outside any project, and
+  next on `PATH`, and hermetic says so at each call. So do they outside any project, and
   after `hermetic disallow`. `exec` needs no approval.
 - A name is linked as soon as a command works on its project (`add`, `lock`,
   `update`, `install`), before anyone allows it: a link decides nothing, and a

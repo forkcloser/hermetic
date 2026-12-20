@@ -288,7 +288,7 @@ already implies, asked before any typed name resolves to the project.
   identity needs nothing; anything else asks again. Outside a repository it is bound
   to the project's directory.
 - **R8** Until allowed, a project's links fall through as if it declared nothing,
-  saying so once on standard error; or fail, with `fallthrough = "never"`.
+  saying so on standard error at each call; or fail, with `fallthrough = "never"`.
 - **R9** `exec` needs no approval.
 - **R10** A launcher's warm call opens no connection, parses no manifest and reads a
   bounded number of small files. Under `exec`, a tool with no environment of its own

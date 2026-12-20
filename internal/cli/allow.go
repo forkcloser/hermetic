@@ -343,11 +343,21 @@ func (a App) launch(ctx context.Context, arguments []string) error {
 		return a.sealed(ctx, opened, command, inputs, filepath.Dir(where), provided)
 	}
 
+	// Said at each call, by hermetic now and by the launcher from then on: a
+	// name that ran something else without a word would pass for the project's.
+	says := ""
+
 	if refused != nil && slices.Contains(provided, name) {
-		a.tell(opened, refused)
+		says = fmt.Sprintf(
+			"hermetic: %s: %v, so its names run what comes next on PATH; to see what it decides and allow it: hermetic allow",
+			opened.project.Dir,
+			refused,
+		)
+
+		fmt.Fprintln(a.Stderr, says)
 	}
 
-	if err := record(where, index.Entry{Inputs: inputs, Through: true}); err != nil {
+	if err := record(where, index.Entry{Inputs: inputs, Through: true, Says: says}); err != nil {
 		return err
 	}
 
@@ -490,27 +500,6 @@ func allowed(kept root.Root, asked project.Project) error {
 	}
 
 	return record.Covers(asked.Manifest)
-}
-
-// tell says that a project's names stand aside, once for each state of what it
-// decides: every name typed there comes through here until it is allowed.
-func (a App) tell(opened session, refused error) {
-	told := filepath.Join(opened.settings.Root.Repository(opened.project.Repository), "told")
-	state := opened.project.Manifest.Decisions().String() + "\n" + refused.Error() + "\n"
-
-	if before, err := xos.ReadFile(told); err == nil && string(before) == state { // #nosec G304 -- hermetic's own note.
-		return
-	}
-
-	fmt.Fprintf(
-		a.Stderr,
-		"hermetic: %s: %v, so its names run what comes next on PATH; to see what it decides and allow it: hermetic allow\n",
-		opened.project.Dir,
-		refused,
-	)
-
-	// Said again next time when the note cannot be kept: no worse.
-	_ = write(told, []byte(state), recordMode)
 }
 
 func record(path string, entry index.Entry) error {

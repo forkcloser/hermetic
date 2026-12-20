@@ -155,9 +155,11 @@ func TestATypedNameRunsSealedOnceTheProjectIsAllowed(t *testing.T) {
 		t.Errorf("the name, after the manifest changed: %+v", changed)
 	}
 
-	// Said once; and the launcher stands aside by itself from then on.
-	if again := run(t, within, caller, typed); again != (outcome{0, "elsewhere\n", ""}) {
-		t.Errorf("the name, typed again after the manifest changed: %+v", again)
+	// The launcher stands aside by itself from then on, and says the same at
+	// each call: with nothing to make this binary be hermetic, a call that
+	// reached it would run the tests instead.
+	if again := run(t, within, caller, typed); again != (outcome{0, "elsewhere\n", changed.stderr}) {
+		t.Errorf("the name, typed again after the manifest changed: %+v; want it said again: %q", again, changed.stderr)
 	}
 
 	if again := run(t, rigged.project, asked, hermetic, "allow"); again.status != 0 {
@@ -224,6 +226,10 @@ func TestANameIsLinkedBeforeTheProjectIsAllowed(t *testing.T) {
 	stood := run(t, rigged.project, asked, typed)
 	if stood.status != 0 || stood.stdout != "elsewhere\n" || !strings.Contains(stood.stderr, "nobody allowed it yet") {
 		t.Errorf("the name, linked and not allowed: %+v", stood)
+	}
+
+	if again := run(t, rigged.project, caller, typed); again != stood {
+		t.Errorf("the name, typed again: %+v; want the same said again: %+v", again, stood)
 	}
 
 	rigged.must("allow")
