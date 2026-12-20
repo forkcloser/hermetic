@@ -2,8 +2,8 @@
 // publisher offers and the identity a manifest names.
 //
 // It is given bytes and returns what holds. It reads nothing of the environment,
-// and opens no connection: the trust root it keeps is refreshed through the
-// function it is given.
+// and makes no client of its own: the trust root it keeps is refreshed through
+// the one it is given.
 package verify
 
 import (

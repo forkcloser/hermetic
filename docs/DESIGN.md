@@ -382,11 +382,12 @@ an approved name excepted (R7).
 
 ## Verification
 
-- **D17. sigstore bundles through `sigstore-go`.** Keyless signatures and GitHub
-  artifact and release attestations are bundles; `sigstore-go` is the reference
-  verifier and what `gh attestation verify` uses. Identity policies are built from
-  the manifest's source and signer, each matched against its own certificate field.
-  It is imported by `verify` alone.
+- **D17. sigstore bundles through `go.farcloser.world/trust/sigstore`.** Keyless
+  signatures and GitHub artifact and release attestations are bundles. The
+  package holds a bundle to a sigstore's trusted root and to the proof asked of a
+  signature (logged and dated, or dated by a timestamp authority); who signed is
+  hermetic's to judge, from the manifest's source and signer, each matched
+  against its own certificate field. It is imported by `verify` alone.
 - **D17b. GitHub's word for a release is verified under GitHub's own root.**
   For a release it holds immutable, GitHub signs a statement that lists every
   file with its digest, names the repository by its numbers and the tag, and
@@ -438,10 +439,11 @@ an approved name excepted (R7).
   the pin a file whose signer's certificate has expired no longer locks, and
   `verify` fails it.
 - **D21. Trust roots are embedded, refreshed and snapshotted.** The sigstore
-  public-good root and GitHub's ship in the binary and are refreshed over TUF only
-  by commands that write the lock or verify from sources, under one lock in the
-  root. The last verified snapshot is kept in `trust/` for `--offline`. `install`
-  and the launcher never touch TUF.
+  public-good root and GitHub's ship in the binary and are refreshed over TUF
+  (`go.farcloser.world/trust/tuf`) only by commands that write the lock or verify
+  from sources. What each repository last published is kept in a directory of
+  its own under `trust/`, for `--offline`. `install` and the launcher never touch
+  TUF.
 - **D22. Host requirements are read from the binaries.** ELF: the interpreter and
   the highest versioned glibc symbol, or static. Mach-O: the minimum OS load
   command. PE: the subsystem version. Recorded per platform in the lock at `lock`
@@ -518,7 +520,7 @@ an approved name excepted (R7).
 | Digests | `go.farcloser.world/integrity` `digest`, held to SHA-256 by `internal/digest` | nothing; the tree digest is the store's |
 | HTTP | `go.farcloser.world/xhttp`: its transports and TLS levels (D23), over the standard library's client | nothing |
 | minisign, OpenPGP, CMS | `go.farcloser.world/trust` | nothing |
-| sigstore | `sigstore-go` | nothing |
+| sigstore, TUF | `go.farcloser.world/trust` (`sigstore`, `tuf`) | nothing |
 | Errors, exit codes | the standard library's `errors`: a sentinel per class, mapped to its exit code in `internal/cli` | nothing |
 | CLI parsing | the standard library's `flag` | nothing |
 

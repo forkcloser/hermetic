@@ -3,41 +3,38 @@ package verify
 import (
 	"context"
 	_ "embed"
-	"errors"
 	"fmt"
-	"io/fs"
 	"net/http"
-	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
-	"github.com/sigstore/sigstore-go/pkg/root"
-	"github.com/sigstore/sigstore-go/pkg/tuf"
-	"github.com/theupdateframework/go-tuf/v2/metadata"
-	"go.farcloser.world/filesystem/flock"
-	xos "go.farcloser.world/xos"
+	"go.farcloser.world/trust/sigstore"
+	"go.farcloser.world/trust/tuf"
 )
 
+// The roots of trust built in: sigstore's public one, and the third version of
+// GitHub's own. Each repository leads from its root to the current one.
+var (
+	//go:embed sigstore-root.json
+	publicRoot []byte
+	//go:embed github-root.json
+	gitHubRoot []byte
+)
+
+// Where each sigstore publishes its trust root, and the file it is.
 const (
-	trustDirectoryMode = 0o700
-	trustLockMode      = 0o600
-	trustLock          = "lock"
+	publicMirror = "https://tuf-repo-cdn.sigstore.dev"
+	gitHubMirror = "https://tuf-repo.github.com"
+	trustedRoot  = "trusted_root.json"
 )
 
-// gitHubRoot is the root of trust of GitHub's own sigstore, the third version of
-// it, from which its repository leads to the current one.
-//
-//go:embed github-root.json
-var gitHubRoot []byte
-
-// gitHubMirror is where GitHub publishes the trust root of its own sigstore.
-const gitHubMirror = "https://tuf-repo.github.com"
-
-// authority is a sigstore: whose it is, the root of trust built in for it, and
-// where its trust root is published.
+// authority is a sigstore: whose it is, the root of trust built in for it,
+// where its trust root is published, and what a signature under it comes with.
 type authority struct {
 	whose, mirror string
 	root          []byte
+	needs         sigstore.Proof
 }
 
 // Trust is where the trust roots come from: the keys of the authorities that
@@ -53,112 +50,71 @@ type Trust struct {
 	// Dir keeps the trust roots between runs. Each starts from the root of
 	// trust built into hermetic.
 	Dir string
-	// Get reads what is at an https URL, up to limit bytes; what the server
-	// does not have is [fs.ErrNotExist]. Unset, nothing is refreshed, and the
-	// trust root is the one Dir holds.
-	Get func(ctx context.Context, address string, limit int64) ([]byte, error)
+	// Client reads the repositories the trust roots are published in. Unset,
+	// nothing is refreshed, and a trust root is the one Dir holds.
+	Client *http.Client
+	// Now is the time what a repository publishes is held to; the clock's when
+	// nil.
+	Now func() time.Time
 }
 
-// public is the trust root of the public sigstore, refreshed when it can be.
-func (t Trust) public(ctx context.Context) (root.TrustedMaterial, error) {
-	return t.material(ctx, t.Root, authority{whose: "sigstore's", mirror: tuf.DefaultMirror, root: tuf.DefaultRoot()})
+// public is the public sigstore, its trust root refreshed when it can be. A
+// signature under it is logged, as is its certificate, and dated.
+func (t Trust) public(ctx context.Context) (sigstore.Authority, error) {
+	return t.authority(ctx, t.Root, authority{
+		whose: "sigstore's", mirror: publicMirror, root: publicRoot,
+		needs: sigstore.Proof{CertificateLogs: 1, Logs: 1, Times: 1},
+	})
 }
 
-// gitHub is the trust root of GitHub's own sigstore, refreshed when it can be.
-func (t Trust) gitHub(ctx context.Context) (root.TrustedMaterial, error) {
-	return t.material(ctx, t.GitHub, authority{whose: "GitHub's", mirror: gitHubMirror, root: gitHubRoot})
+// gitHub is GitHub's own sigstore, its trust root refreshed when it can be. It
+// keeps no log: an authority it trusts dates a signature.
+func (t Trust) gitHub(ctx context.Context) (sigstore.Authority, error) {
+	return t.authority(ctx, t.GitHub, authority{
+		whose: "GitHub's", mirror: gitHubMirror, root: gitHubRoot,
+		needs: sigstore.Proof{Timestamps: 1},
+	})
 }
 
-// material is an authority's trust root: the one given, or the one its
+// authority is a sigstore under its trust root: the one given, or the one its
 // repository publishes.
-func (t Trust) material(ctx context.Context, given []byte, from authority) (root.TrustedMaterial, error) {
-	if given != nil {
-		trusted, err := root.NewTrustedRootFromJSON(given)
+func (t Trust) authority(ctx context.Context, given []byte, from authority) (sigstore.Authority, error) {
+	if given == nil {
+		repository, err := tuf.ParseRepository(from.root, from.mirror)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrTrust, err)
+			return sigstore.Authority{}, fmt.Errorf("%w: %s: %w", ErrTrust, from.whose, err)
 		}
 
-		return trusted, nil
-	}
+		now := time.Now
+		if t.Now != nil {
+			now = t.Now
+		}
 
-	// Two hermetic at once would write the same files of Dir.
-	done, err := t.lock(ctx)
-	if err != nil {
-		return nil, err
-	}
+		// A repository's directory is its own: what one keeps, another is held to.
+		kept := tuf.Source{Dir: filepath.Join(t.Dir, filepath.Base(from.mirror)), Client: t.Client}
 
-	defer done()
-
-	options := &tuf.Options{
-		Root:              from.root,
-		CachePath:         t.Dir,
-		RepositoryBaseURL: from.mirror,
-		Fetcher:           fetcher{ctx: ctx, get: t.Get},
-		Context:           ctx,
-	}
-
-	if t.Get == nil {
-		options.ForceCache = true
-	}
-
-	trusted, err := root.FetchTrustedRootWithOptions(options)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %s, from %s: %w", ErrTrust, from.whose, from.mirror, err)
-	}
-
-	return trusted, nil
-}
-
-func (t Trust) lock(ctx context.Context) (func(), error) {
-	path := filepath.Join(t.Dir, trustLock)
-
-	err := os.MkdirAll(t.Dir, trustDirectoryMode)
-	if err == nil {
-		var file *os.File
-
-		// #nosec G304 -- a path under hermetic's root, of hermetic's own making.
-		if file, err = xos.OpenFile(path, os.O_RDONLY|os.O_CREATE, trustLockMode); err == nil {
-			err = file.Close()
+		if given, err = repository.Target(ctx, trustedRoot, kept, now()); err != nil {
+			return sigstore.Authority{}, fmt.Errorf("%w: %s, from %s: %w", ErrTrust, from.whose, from.mirror, err)
 		}
 	}
 
+	parsed, err := sigstore.ParseAuthority(given, from.needs)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrTrust, err)
+		return sigstore.Authority{}, fmt.Errorf("%w: %s: %w", ErrTrust, from.whose, err)
 	}
 
-	held, err := flock.Exclusive(ctx, path)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrTrust, err)
-	}
-
-	return func() {
-		_ = held.Unlock()
-	}, nil
+	return parsed, nil
 }
 
-// fetcher is how the TUF client reads its repository: through the one door.
-type fetcher struct {
-	//nolint:containedctx // the TUF client's interface takes none, and a call outlives no command.
-	ctx context.Context
-	get func(ctx context.Context, address string, limit int64) ([]byte, error)
+// loaded is a sigstore, had once for all the evidence a Verifier verifies.
+type loaded struct {
+	once   sync.Once
+	held   sigstore.Authority
+	failed error
 }
 
-// DownloadFile reads a file of the repository. The TUF client tells a file the
-// repository does not have, which ends a search, from a failure, by the type of
-// the error.
-func (f fetcher) DownloadFile(address string, limit int64, _ time.Duration) ([]byte, error) {
-	if f.get == nil {
-		return nil, &metadata.ErrDownload{Msg: "offline: " + address + " was needed"}
-	}
+func (l *loaded) get(load func() (sigstore.Authority, error)) (sigstore.Authority, error) {
+	l.once.Do(func() { l.held, l.failed = load() })
 
-	content, err := f.get(f.ctx, address, limit)
-
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return nil, &metadata.ErrDownloadHTTP{StatusCode: http.StatusNotFound, URL: address}
-	case err != nil:
-		return nil, &metadata.ErrDownload{Msg: err.Error()}
-	default:
-		return content, nil
-	}
+	return l.held, l.failed
 }

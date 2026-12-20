@@ -7,7 +7,7 @@ licenses:
   ignore:
     # Apache-2.0, read at the versions go.mod requires: each ships a LICENSE
     # that is the license's short notice and not its text, which go-licenses
-    # does not classify. sigstore-go brings them in.
+    # does not classify. go.farcloser.world/trust/sigstore brings them in.
     - github.com/cyberphone/json-canonicalization
     - github.com/in-toto/attestation
     - github.com/in-toto/in-toto-golang
@@ -23,7 +23,8 @@ golangci:
               # The fleet's digest type.
               - go.farcloser.world/integrity
               # The fleet's verifiers of what a publisher signed: minisign,
-              # OpenPGP and CMS.
+              # OpenPGP, CMS and sigstore, and the TUF client a sigstore's trust
+              # root is refreshed with.
               - go.farcloser.world/trust
               # The fleet's file primitives: where an application keeps its files,
               # file locks, a write that replaces a file whole; and os itself with
@@ -34,10 +35,6 @@ golangci:
               - go.farcloser.world/xhttp
               # The fleet's xz and zstd readers: the standard library has neither.
               - github.com/forkcloser/go-compress
-              # The reference verifier of sigstore bundles, and the TUF client
-              # its trust root is refreshed with: internal/verify alone.
-              - github.com/sigstore/sigstore-go
-              - github.com/theupdateframework/go-tuf/v2
               # GitHub serves an attestation compressed with snappy, which the
               # standard library does not read: internal/github alone.
               - github.com/klauspost/compress/snappy
