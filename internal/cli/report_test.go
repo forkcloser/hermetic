@@ -58,27 +58,40 @@ type trusted struct {
 	Runners      string `json:"runners"`
 }
 
+// listedHost is a program of the host, as list --json writes it.
+type listedHost struct {
+	Name string `json:"name"`
+	File string `json:"file"`
+}
+
 func TestList(t *testing.T) {
 	t.Parallel()
 
 	rigged := newRig(t)
 
 	want := "greet\tv1.0.0\tgives up authenticity\tvouched for by its digest alone"
-	if got := rigged.must("list"); got != want+"\tnot locked\n" {
+	if got := rigged.must("list"); got != want+"\tnot locked\n"+hostShellListed() {
 		t.Errorf("list before lock: %q", got)
 	}
 
 	rigged.must("lock")
 
-	if got := rigged.must("list"); got != want+"\n" {
+	if got := rigged.must("list"); got != want+"\n"+hostShellListed() {
 		t.Errorf("list: %q; want %q", got, want)
 	}
 
 	report := decode[struct {
-		Schema    int      `json:"schema"`
-		Tools     []listed `json:"tools"`
-		Artifacts []listed `json:"artifacts"`
+		Schema    int          `json:"schema"`
+		Tools     []listed     `json:"tools"`
+		Artifacts []listed     `json:"artifacts"`
+		Host      []listedHost `json:"host"`
 	}](t, rigged.must("list", "--json"))
+
+	// What the project names of this host is listed with the file it runs.
+	if len(report.Host) != 1 ||
+		!strings.HasPrefix(hostShellListed(), report.Host[0].Name+"\t"+report.Host[0].File+"\t") {
+		t.Errorf("list --json, the host's programs: %+v", report.Host)
+	}
 
 	if report.Schema != 1 || len(report.Tools) != 1 || !report.Tools[0].Locked ||
 		len(report.Tools[0].GivesUp) != 1 || report.Tools[0].GivesUp[0].Protection != "authenticity" ||
@@ -89,7 +102,8 @@ func TestList(t *testing.T) {
 	// A stale project still reports, and says which tool is at fault.
 	rigged.manifest(`version = "v1.0.1"`)
 
-	if got := rigged.must("list"); got != strings.Replace(want, "v1.0.0", "v1.0.1", 1)+"\tnot locked\n" {
+	if got := rigged.must("list"); got != strings.Replace(want, "v1.0.0", "v1.0.1", 1)+
+		"\tnot locked\n"+hostShellListed() {
 		t.Errorf("list on a stale project: %q", got)
 	}
 }

@@ -202,6 +202,15 @@ func hostShell() string {
 	return "\n[system." + runtime.GOOS + "]\nsh = \"/bin/sh\"\n"
 }
 
+// hostShellListed is the line of list for what [hostShell] names.
+func hostShellListed() string {
+	if runtime.GOOS == "windows" {
+		return "cmd\t" + os.Getenv("SystemRoot") + `\System32\cmd.exe` + "\tthe host's\tvouched for by nothing\n"
+	}
+
+	return "sh\t/bin/sh\tthe host's\tvouched for by nothing\n"
+}
+
 func (r rig) environ(extra ...string) []string {
 	return append([]string{root.HomeVariable + "=" + r.home, "HOME=" + r.home}, extra...)
 }

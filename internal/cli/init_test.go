@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -133,8 +134,14 @@ sh = "/bin/sh"
 		t.Errorf("the manifest is %q, want %q", content, want)
 	}
 
-	// The project is one now, with no tool.
-	if ran := made.run(made.dir, nil, "list"); ran != (outcome{0, "", ""}) {
+	// The project is one now, with no tool, and what it names of this host.
+	listed := ""
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+		listed = "git\t/usr/bin/git\tthe host's\tvouched for by nothing\n"
+	}
+
+	if ran := made.run(made.dir, nil, "list"); ran.status != 0 || ran.stderr != "" ||
+		!strings.Contains(ran.stdout, listed) || (listed == "") != (ran.stdout == "") {
 		t.Errorf("list in the new project: %+v", ran)
 	}
 }

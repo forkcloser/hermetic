@@ -103,7 +103,8 @@ const usage = `usage:
                                    provides, and let them be typed: each runs
                                    sealed, as under exec, wherever in the project
   hermetic disallow                take that back
-  hermetic list [--json]           the project's tools, and what each gives up
+  hermetic list [--json]           the project's tools, what each gives up, and
+                                   the host's programs it runs by name
   hermetic show [--json] <tool>    everything about one tool
   hermetic which [--offline] [--json] <name>
                                    the file a name runs
