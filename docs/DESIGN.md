@@ -172,7 +172,7 @@ synced, renamed, the directory synced.
 
 - **D8. TOML 1.1 for everything people read: manifest, lock, registry, policy, host
   configuration.** Decoding is strict: an unknown key is an error. Parsing, strict
-  decoding, canonical formatting and byte-range edits come from `forkcloser/go-toml`.
+  decoding, canonical formatting and byte-range edits come from `go.farcloser.world/toml`.
 - **D9. One JSON Schema per file format, three uses.** hermetic embeds the schema and
   validates each file against it before decoding; the schema's key order is the
   order hermetic writes in; `tomlfmt --schema` formats a hand edit to the same
@@ -514,7 +514,7 @@ an approved name excepted (R7).
 
 | Need | From | To add, and where |
 |---|---|---|
-| TOML | `forkcloser/go-toml` | nothing |
+| TOML | `go.farcloser.world/toml` | nothing |
 | Files | `go.farcloser.world/filesystem` (atomic write, `flock`, `dirs`) on `go.farcloser.world/xos`; the standard library's `os.Root` inside a tree | nothing |
 | Archives | the standard library for tar, gzip, bzip2 and zip; `forkcloser/compress` for xz and zstd | nothing: the store writes every entry itself, through a handle on the tree |
 | Digests | `go.farcloser.world/integrity` `digest`, held to SHA-256 by `internal/digest` | nothing; the tree digest is the store's |

@@ -95,8 +95,6 @@ github.com/felixge/httpsnoop v1.1.0 h1:3YtUj32ZZkqZtt3sZZsClsymw/QDuVfpNhoA31zeO
 github.com/felixge/httpsnoop v1.1.0/go.mod h1:Zqxgdd+1Rkcz8euOqdr7lqgCRJztwr5hp9vDSi5UZCE=
 github.com/forkcloser/go-compress v0.3.1-0.20261219211730-d0711ce25585 h1:ccUyP9KrTepfVfSY2PK3KbuQrgRMlu6q69GEIYe68BY=
 github.com/forkcloser/go-compress v0.3.1-0.20261219211730-d0711ce25585/go.mod h1:4Qu9VspFnubSIDN6BwtIMsK4y/Cy0jrATix1JHgEGlo=
-github.com/forkcloser/go-toml v0.0.0-20261220021803-7883bd444b7c h1:kX99SvUbLxttHjPrpbKFDdv8/yJe6aR6OsEjhpEsBHY=
-github.com/forkcloser/go-toml v0.0.0-20261220021803-7883bd444b7c/go.mod h1:oIDa+GvjYEaSrGl3qH9CP4FzQbrcG0fBJSG3NPS/Tf0=
 github.com/forkcloser/go-xos v1.0.0-rc.1 h1:zdqsF6bIjGURgef6ZSY7lJn7XrGs53cKQgXScLFu2xE=
 github.com/forkcloser/go-xos v1.0.0-rc.1/go.mod h1:Q86v1/MuDQPc30BGkLmdH96uyCqM/C6Y+VPzp+dKPnQ=
 github.com/forkcloser/go-xz/v2 v2.0.0-rc.4.0.20261212200438-1704bd62df2c h1:v2JkGI23TMfzJOPKZ6JwFv/SlCG7ByDo5pK1w6egYyA=
@@ -302,6 +300,8 @@ go.farcloser.world/filesystem v0.0.0-20261220203248-2ace80c5b8cd h1:+gh4eTgpGpYW
 go.farcloser.world/filesystem v0.0.0-20261220203248-2ace80c5b8cd/go.mod h1:Vp0aB3SmkdVXyOQlYTw4wL7lPsYlUdpjm3peXaYUPD8=
 go.farcloser.world/integrity v0.0.0-20261219210635-67dd246f26cf h1:Luegj0PwipegF6EPyNk3ac/00pkZaq1cRy9uB1w42NY=
 go.farcloser.world/integrity v0.0.0-20261219210635-67dd246f26cf/go.mod h1:uI0z0XgMsTEl9lbUcPwwaLPPWNFXcwIdEkFvgYM9gZc=
+go.farcloser.world/toml v0.0.0-20261220230241-65e1f5ef6ff3 h1:9K1oGc0P2TohTMIMQPbSovAiVuk/oeBuxyoRs6xxyHk=
+go.farcloser.world/toml v0.0.0-20261220230241-65e1f5ef6ff3/go.mod h1:ZOtyk23S9X0tlxLYNCQdW3p8rzaN5g6VyB5PXaoUWWw=
 go.farcloser.world/trust v0.0.0-20261220204620-1899feaa7be0 h1:6WgCH6nneyVQ6rpTwAVAiTt48jBwmN374FsbGMh3mD4=
 go.farcloser.world/trust v0.0.0-20261220204620-1899feaa7be0/go.mod h1:DrfESzdXPb8jL4egDp+BbU8qZRf0cST+j35yK3JdSW4=
 go.farcloser.world/xhttp v0.0.0-20261220212243-b6c0d4dc5306 h1:TsKxOIWwBCAG/mjRbjKYEpwVx3QNUlz1bWGS59jF3ak=

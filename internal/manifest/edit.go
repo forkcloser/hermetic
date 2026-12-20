@@ -3,7 +3,7 @@ package manifest
 import (
 	"fmt"
 
-	toml "github.com/forkcloser/go-toml"
+	toml "go.farcloser.world/toml"
 )
 
 // tableOf is the table of a manifest that holds a package's entry: the tools',
