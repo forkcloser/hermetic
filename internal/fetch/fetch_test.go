@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/manifest"
@@ -207,6 +208,9 @@ func TestGetRefuses(t *testing.T) {
 		case "/slow-down":
 			writer.Header().Set("Retry-After", "30")
 			writer.WriteHeader(http.StatusTooManyRequests)
+		case "/come-back":
+			writer.Header().Set("Retry-After", time.Now().Add(time.Hour).UTC().Format(http.TimeFormat))
+			writer.WriteHeader(http.StatusTooManyRequests)
 		case "/forbidden":
 			writer.Header().Set("X-Ratelimit-Remaining", "12")
 			writer.WriteHeader(http.StatusForbidden)
@@ -217,7 +221,9 @@ func TestGetRefuses(t *testing.T) {
 
 	client := newFetch(t, fetch.Options{Roots: served.roots()})
 
-	for path, limited := range map[string]bool{"/spent": true, "/slow-down": true, "/forbidden": false} {
+	for path, limited := range map[string]bool{
+		"/spent": true, "/slow-down": true, "/come-back": true, "/forbidden": false,
+	} {
 		_, err := get(t, client, served.URL+path, fetch.Hybrid)
 		if !errors.Is(err, fetch.ErrStatus) || errors.Is(err, fetch.ErrLimited) != limited {
 			t.Errorf("%s: Get = %v; a limit reached: want %t", path, err, limited)
@@ -228,6 +234,18 @@ func TestGetRefuses(t *testing.T) {
 	if spent == nil || !strings.Contains(spent.Error(), "2026-12-13T00:00:00Z") ||
 		!strings.Contains(spent.Error(), "no credential") {
 		t.Errorf("a limit reached: Get = %v; want when the host answers again, and that it was told nothing", spent)
+	}
+
+	// A wait is said whichever way the host writes it: in seconds, or as the
+	// date it ends at.
+	if _, slow := get(t, client, served.URL+"/slow-down", fetch.Hybrid); slow == nil ||
+		!strings.Contains(slow.Error(), "it answers again in 30 seconds") {
+		t.Errorf("a wait in seconds: Get = %v", slow)
+	}
+
+	if _, later := get(t, client, served.URL+"/come-back", fetch.Hybrid); later == nil ||
+		!strings.Contains(later.Error(), "it answers again in 3") || !strings.Contains(later.Error(), " seconds") {
+		t.Errorf("a wait until a date an hour away: Get = %v; want it in seconds, some 3600 of them", later)
 	}
 
 	if read, err := get(t, client, served.URL+"/to-https", fetch.Hybrid); read != "the content" || err != nil {
