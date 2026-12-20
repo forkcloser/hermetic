@@ -85,6 +85,19 @@ const usage = `usage:
                [--ref <ref>] [--exclude <platform>=<why>]… [--opt-out <protection>=<why>]…
                                    describe a tool from its release on GitHub,
                                    and lock it
+  hermetic add <https address of a file> [--artifact] [--extract] [--name <name>]
+               [--version <version>] [--exclude <platform>=<why>]…
+               [--opt-out <protection>=<why>]…
+               [--minisign-signature <address> | --minisign-checksums <address>]
+               [--minisign-key <key>]
+               [--openpgp-signature <address>] [--openpgp-checksums <address>]
+               [--openpgp-key <address>] [--fingerprint <fingerprint>]
+                                   describe a tool from the file of one of its
+                                   platforms, the others found beside it, and
+                                   lock it; with --artifact, a file the project
+                                   uses and never runs, kept as it is or
+                                   extracted. What vouches for the file is
+                                   named, or given up
   hermetic remove <tool>           take a tool out of the manifest and the lock
   hermetic lock [--offline]        resolve the manifest into the lock
   hermetic update [--allow-downgrade] [--no-cooldown] [--accept-signer]

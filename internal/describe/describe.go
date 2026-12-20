@@ -484,3 +484,101 @@ func placed(name, version, tag string, system, architecture found) string {
 		Template(name[first.end:second.start], version, tag) + secondHolder +
 		Template(name[second.end:], version, tag)
 }
+
+// Beside returns, for a file named as one platform's is, the names the file of
+// another platform may have, the likeliest first: the same name with the other
+// system and architecture, each as publishers spell it, and the extension the
+// other system's file may end with. A name that says no platform has none.
+//
+// It is for a publisher that lists nothing: each name is a guess, to be held to
+// what the publisher serves.
+func Beside(name, version string, target platform.Platform) ([]string, bool) {
+	given, ok := read(name, version, version)
+	if !ok {
+		return nil, false
+	}
+
+	if given.os == target.OS() && given.arch == target.Arch() {
+		return []string{name}, true
+	}
+
+	names := []string{}
+
+	for _, system := range spelled(systems(), target.OS(), given.os, given.system) {
+		for _, architecture := range spelled(architectures(), target.Arch(), given.arch, given.architecture) {
+			for _, ext := range endings(given.ext, target.OS()) {
+				suffix := ""
+				if target.OS() == windowsOS {
+					suffix = exe
+				}
+
+				names = append(names, strings.NewReplacer(
+					versionPlaceholder, version, tagPlaceholder, version,
+					osPlaceholder, system, archPlaceholder, architecture,
+					extPlaceholder, ext, exePlaceholder, suffix,
+				).Replace(given.template))
+			}
+		}
+	}
+
+	return names, true
+}
+
+// spelled is the ways publishers write one of ours, the one this publisher
+// wrote first when it is the same, and each as this publisher capitalises.
+func spelled(spellings []spelling, ours, givenOurs, givenTheirs string) []string {
+	var written []string
+
+	if ours == givenOurs {
+		written = append(written, givenTheirs)
+	}
+
+	capitalised := givenTheirs != strings.ToLower(givenTheirs)
+
+	for _, each := range spellings {
+		if each.ours != ours {
+			continue
+		}
+
+		if capitalised {
+			written = append(written, strings.ToUpper(each.theirs[:1])+each.theirs[1:])
+		}
+
+		written = append(written, each.theirs)
+	}
+
+	if capitalised && ours == darwinOS {
+		written = append(written, "macOS")
+	}
+
+	seen := map[string]bool{}
+
+	return slices.DeleteFunc(written, func(each string) bool {
+		again := seen[each]
+		seen[each] = true
+
+		return again
+	})
+}
+
+// endings is the extensions the file of a system may end with, given the one
+// another system's file does: the same, and a zip on Windows.
+func endings(given, system string) []string {
+	if given == "" || system != windowsOS || given == formatZip {
+		return []string{given}
+	}
+
+	return []string{formatZip, given}
+}
+
+// Unpack is how a file with a name becomes a tree, by what the name ends with:
+// kept as it is when that is no archive hermetic unpacks.
+func Unpack(name string) string {
+	for _, each := range extensions() {
+		if strings.HasSuffix(strings.ToLower(name), "."+each.theirs) {
+			return each.ours
+		}
+	}
+
+	return formatNone
+}

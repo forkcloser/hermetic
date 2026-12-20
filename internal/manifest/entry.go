@@ -15,16 +15,27 @@ import (
 var bareKey = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // Add returns a manifest with a tool's entry written after everything it
-// holds, and every byte it held as it was. A tool of that name already there, or
-// an entry that is not valid, is an error.
+// holds, and every byte it held as it was. A package of that name already
+// there, or an entry that is not valid, is an error.
 func Add(content []byte, name string, entry Tool) ([]byte, error) {
+	return appended(content, name, entry.render(tableTools+"."+key(name), nil))
+}
+
+// AddArtifact is [Add] for an artifact: a file the project uses and hermetic
+// never runs, kept as it is or, with extract, unpacked.
+func AddArtifact(content []byte, name string, entry Tool, extract bool) ([]byte, error) {
+	return appended(content, name, entry.render(tableArtifacts+"."+key(name), &extract))
+}
+
+// appended is a manifest with an entry written after everything it holds.
+func appended(content []byte, name string, entry []byte) ([]byte, error) {
 	before, err := Parse(content)
 	if err != nil {
 		return nil, err
 	}
 
-	if _, found := before.Tools[name]; found {
-		return nil, fmt.Errorf("%w: the manifest already has a tool named %s", ErrInvalid, name)
+	if _, _, found := before.Package(name); found {
+		return nil, fmt.Errorf("%w: the manifest already has a tool or an artifact named %s", ErrInvalid, name)
 	}
 
 	added := slices.Clone(content)
@@ -36,7 +47,7 @@ func Add(content []byte, name string, entry Tool) ([]byte, error) {
 		added = append(added, '\n')
 	}
 
-	added = append(added, entry.render(name)...)
+	added = append(added, entry...)
 
 	if _, err := Parse(added); err != nil {
 		return nil, err
@@ -66,17 +77,23 @@ func Remove(content []byte, name string) ([]byte, error) {
 	return removed, nil
 }
 
-// render is the entry as a manifest writes it, under the tool's name.
-func (t Tool) render(name string) []byte {
+// render is the entry as a manifest writes it, in its table. An artifact's says
+// whether it is extracted, and never how: its name does.
+func (t Tool) render(table string, extract *bool) []byte {
 	var text strings.Builder
-
-	table := "tools." + key(name)
 
 	fmt.Fprintf(&text, "[%s]\n", table)
 	pair(&text, "source", t.Source)
 	pair(&text, "version", t.Version)
 	pair(&text, "tag", t.Tag)
-	pair(&text, "unpack", t.Unpack)
+
+	switch {
+	case extract == nil:
+		pair(&text, "unpack", t.Unpack)
+	case *extract:
+		text.WriteString("extract = true\n")
+	}
+
 	inline(&text, "ext", t.Ext)
 
 	excluded := make(map[string]string, len(t.Excluded))
