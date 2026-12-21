@@ -9,8 +9,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-
-	"github.com/forkcloser/hermetic/internal/fetch"
 )
 
 // Web is where GitHub serves its pages and a release's files.
@@ -118,14 +116,14 @@ func (c Client) Source(address string) (string, bool) {
 
 // Release returns a repository's release of a tag. None published is
 // [ErrNoRelease].
-func (c Client) Release(ctx context.Context, repo, tag string, exchange fetch.Level) (Release, error) {
+func (c Client) Release(ctx context.Context, repo, tag string) (Release, error) {
 	if !Repository(repo) {
 		return Release{}, fmt.Errorf("%w: %q is not a repository of GitHub", ErrAnswer, repo)
 	}
 
 	address := fmt.Sprintf("%s/repos/%s/releases/tags/%s", c.API, repo, url.PathEscape(tag))
 
-	content, err := c.Fetch.Read(ctx, address, exchange, maxAnswer)
+	content, err := c.Fetch.Read(ctx, address, maxAnswer)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Release{}, fmt.Errorf("%w: %s has published none of %s", ErrNoRelease, repo, tag)
 	}
@@ -154,14 +152,14 @@ func (c Client) Release(ctx context.Context, repo, tag string, exchange fetch.Le
 
 // Releases returns a repository's published releases, the latest created first:
 // the hundred latest, and no more.
-func (c Client) Releases(ctx context.Context, repo string, exchange fetch.Level) ([]Release, error) {
+func (c Client) Releases(ctx context.Context, repo string) ([]Release, error) {
 	if !Repository(repo) {
 		return nil, fmt.Errorf("%w: %q is not a repository of GitHub", ErrAnswer, repo)
 	}
 
 	address := fmt.Sprintf("%s/repos/%s/releases?per_page=%d", c.API, repo, page)
 
-	content, err := c.Fetch.Read(ctx, address, exchange, maxAnswer)
+	content, err := c.Fetch.Read(ctx, address, maxAnswer)
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +187,7 @@ const tagPages = 30
 
 // Tags returns the names of a repository's tags, every one. GitHub says nothing
 // of when a tag was made: a tag's commit carries the date its author gave it.
-func (c Client) Tags(ctx context.Context, repo string, exchange fetch.Level) ([]string, error) {
+func (c Client) Tags(ctx context.Context, repo string) ([]string, error) {
 	if !Repository(repo) {
 		return nil, fmt.Errorf("%w: %q is not a repository of GitHub", ErrAnswer, repo)
 	}
@@ -199,7 +197,7 @@ func (c Client) Tags(ctx context.Context, repo string, exchange fetch.Level) ([]
 	for number := 1; number <= tagPages; number++ {
 		address := fmt.Sprintf("%s/repos/%s/tags?per_page=%d&page=%d", c.API, repo, page, number)
 
-		content, err := c.Fetch.Read(ctx, address, exchange, maxAnswer)
+		content, err := c.Fetch.Read(ctx, address, maxAnswer)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("%w: GitHub has no repository %s", ErrNoRelease, repo)
 		}
@@ -231,14 +229,14 @@ func (c Client) Tags(ctx context.Context, repo string, exchange fetch.Level) ([]
 // Describe returns what GitHub knows a repository as: its name today and the
 // numbers that identify it. A name that was another repository's before answers
 // with that one's, under its new name.
-func (c Client) Describe(ctx context.Context, repo string, exchange fetch.Level) (Described, error) {
+func (c Client) Describe(ctx context.Context, repo string) (Described, error) {
 	if !Repository(repo) {
 		return Described{}, fmt.Errorf("%w: %q is not a repository of GitHub", ErrAnswer, repo)
 	}
 
 	address := fmt.Sprintf("%s/repos/%s", c.API, repo)
 
-	content, err := c.Fetch.Read(ctx, address, exchange, maxAnswer)
+	content, err := c.Fetch.Read(ctx, address, maxAnswer)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Described{}, fmt.Errorf("%w: GitHub has no repository %s", ErrNoRelease, repo)
 	}

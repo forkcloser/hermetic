@@ -64,7 +64,7 @@ func (r Resolver) Latest(
 		return r.tagged(ctx, name, entry, current, cooldown)
 	}
 
-	releases, err := r.GitHub.Releases(ctx, repo, exchange(entry))
+	releases, err := r.GitHub.Releases(ctx, repo)
 	if err != nil {
 		return Latest{}, err
 	}
@@ -109,7 +109,7 @@ func (r Resolver) tagged(
 	current version.Version,
 	cooldown time.Duration,
 ) (Latest, error) {
-	tags, err := r.GitHub.Tags(ctx, entry.Versions.GitHubTags, exchange(entry))
+	tags, err := r.GitHub.Tags(ctx, entry.Versions.GitHubTags)
 	if err != nil {
 		return Latest{}, err
 	}

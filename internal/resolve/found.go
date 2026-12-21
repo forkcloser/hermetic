@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
 )
@@ -26,7 +25,6 @@ func (r Resolver) found(
 	ctx context.Context,
 	entry manifest.Tool,
 	target platform.Platform,
-	exchange fetch.Level,
 ) (manifest.Tool, error) {
 	address := entry.Asset(target).URL
 
@@ -41,7 +39,7 @@ func (r Resolver) found(
 			"the files of a release of GitHub, and it is not one", ErrDescription, address)
 	}
 
-	release, err := r.GitHub.Release(ctx, repo, entry.Release(), exchange)
+	release, err := r.GitHub.Release(ctx, repo, entry.Release())
 	if err != nil {
 		return manifest.Tool{}, err
 	}

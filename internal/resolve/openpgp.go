@@ -10,7 +10,6 @@ import (
 	"go.farcloser.world/trust/openpgp"
 
 	"github.com/forkcloser/hermetic/internal/digest"
-	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/verify"
 )
 
@@ -30,14 +29,13 @@ func (r Resolver) openPGPSigned(
 	signed pgp,
 	file string,
 	blob digest.Digest,
-	exchange fetch.Level,
 ) error {
 	publisher, err := openpgp.ParsePublisher(signed.fingerprint)
 	if err != nil {
 		return fmt.Errorf("%w: %w", verify.ErrIdentity, err)
 	}
 
-	block, err := r.Fetch.Read(ctx, signed.key, exchange, maxEvidence)
+	block, err := r.Fetch.Read(ctx, signed.key, maxEvidence)
 	if err != nil {
 		return err
 	}
@@ -52,7 +50,7 @@ func (r Resolver) openPGPSigned(
 		return refused(signed.key, err)
 	}
 
-	checksums, err := r.pgpSigned(ctx, keys, signed, blob, exchange)
+	checksums, err := r.pgpSigned(ctx, keys, signed, blob)
 	if err != nil || signed.checksums == "" {
 		return err
 	}
@@ -72,12 +70,11 @@ func (r Resolver) pgpSigned(
 	keys openpgp.Keys,
 	signed pgp,
 	blob digest.Digest,
-	exchange fetch.Level,
 ) ([]byte, error) {
 	var checksums []byte
 
 	if signed.checksums != "" {
-		read, err := r.Fetch.Read(ctx, signed.checksums, exchange, maxEvidence)
+		read, err := r.Fetch.Read(ctx, signed.checksums, maxEvidence)
 		if err != nil {
 			return nil, err
 		}
@@ -94,7 +91,7 @@ func (r Resolver) pgpSigned(
 		return text, nil
 	}
 
-	signature, err := r.Fetch.Read(ctx, signed.signature, exchange, maxEvidence)
+	signature, err := r.Fetch.Read(ctx, signed.signature, maxEvidence)
 	if err != nil {
 		return nil, err
 	}

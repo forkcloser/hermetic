@@ -63,6 +63,13 @@ func decided(from manifest.Manifest) []string {
 		}
 	}
 
+	for _, host := range slices.Sorted(maps.Keys(from.Hosts)) {
+		lines = append(
+			lines,
+			fmt.Sprintf("with %s, gives up %s: %s", host, from.Hosts[host].GivesUp, from.Hosts[host].Why),
+		)
+	}
+
 	for _, name := range slices.Sorted(maps.Keys(from.Env)) {
 		lines = append(lines, fmt.Sprintf("sets %s=%s", name, from.Env[name]))
 	}

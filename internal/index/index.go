@@ -186,6 +186,9 @@ type Tools struct {
 	Names map[string]Name `json:"names"`
 	// Packages is each package a name is of.
 	Packages map[string]Package `json:"packages,omitempty"`
+	// GivesUp is, for each host the project settles for less with, the
+	// protection of the exchange given up, as the manifest names it.
+	GivesUp map[string]string `json:"givesUp,omitempty"`
 }
 
 // Name is what one name of a tools directory runs.
@@ -207,9 +210,6 @@ type Package struct {
 	Size    int64  `json:"size"`
 	Unpack  string `json:"unpack"`
 	Tree    string `json:"tree"`
-	// GivesUp names the protections of the exchange the package's entry gives
-	// up.
-	GivesUp []string `json:"givesUp,omitempty"`
 }
 
 // ToolsFile is the name of the file a [Tools] is written to, in the directory

@@ -27,7 +27,7 @@ func TestReleases(t *testing.T) {
 
 	client := github.Client{Fetch: newFetch(t, fetch.Options{Roots: served.Roots}), API: served.URL}
 
-	releases, err := client.Releases(t.Context(), repository, fetch.Hybrid)
+	releases, err := client.Releases(t.Context(), repository)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestReleases(t *testing.T) {
 		}
 	}
 
-	one, err := client.Release(t.Context(), repository, "v2.0.0", fetch.Hybrid)
+	one, err := client.Release(t.Context(), repository, "v2.0.0")
 	if err != nil || !one.Since.Equal(day(7)) {
 		t.Errorf("v2.0.0: got %v, %v", one, err)
 	}
@@ -61,7 +61,6 @@ func TestReleases(t *testing.T) {
 			t.Context(),
 			repository,
 			tag,
-			fetch.Hybrid,
 		); !errors.Is(
 			err,
 			github.ErrNoRelease,
@@ -80,7 +79,6 @@ func TestReleases(t *testing.T) {
 		t.Context(),
 		repository,
 		"v1.5.0",
-		fetch.Hybrid,
 	); !errors.Is(
 		err,
 		github.ErrAnswer,

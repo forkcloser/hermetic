@@ -51,7 +51,7 @@ func (a App) verify(ctx context.Context, arguments []string) error {
 	}
 
 	if noOptOuts {
-		if err := optOuts(from, named); err != nil {
+		if err := optOuts(from, opened.project.Manifest.Hosts, named); err != nil {
 			return err
 		}
 	}
@@ -69,9 +69,17 @@ func (a App) verify(ctx context.Context, arguments []string) error {
 	return nil
 }
 
-// optOuts is nil when none of the packages named gives a protection up.
-func optOuts(from manifest.Manifest, named []string) error {
+// optOuts is nil when none of the packages named gives a protection up, and the
+// project none with a host.
+func optOuts(from manifest.Manifest, hosts map[string]manifest.Host, named []string) error {
 	var given []string
+
+	for _, host := range slices.Sorted(maps.Keys(hosts)) {
+		given = append(
+			given,
+			fmt.Sprintf("with %s, the project gives up %s: %s", host, hosts[host].GivesUp, hosts[host].Why),
+		)
+	}
 
 	for _, name := range named {
 		entry, tool := from.Tools[name]

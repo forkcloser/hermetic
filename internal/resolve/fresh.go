@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/lockfile"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/version"
@@ -45,11 +44,6 @@ func (r Resolver) now() time.Time {
 	}
 
 	return r.Now()
-}
-
-// exchange is the level of TLS a tool's hosts are held to.
-func exchange(entry manifest.Tool) fetch.Level {
-	return fetch.LevelOf(entry.OptOut)
 }
 
 // fresh refuses a version that needs a decision the manifest cannot make: one
@@ -108,7 +102,7 @@ func (r Resolver) Since(ctx context.Context, entry manifest.Tool) (time.Time, bo
 		return time.Time{}, false, nil
 	}
 
-	release, err := r.GitHub.Release(ctx, repo, entry.Release(), exchange(entry))
+	release, err := r.GitHub.Release(ctx, repo, entry.Release())
 	if err != nil {
 		return time.Time{}, false, err
 	}

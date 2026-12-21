@@ -3,9 +3,10 @@
 //
 // Every connection is HTTPS, at one of three of xhttp's levels. Unless told
 // otherwise it is TLS 1.3 with a post-quantum hybrid key exchange, and a host
-// that offers less is refused. A request for a package whose manifest entry
-// settles for less by name is made at the level it names, and no other request
-// is: [Classical] or [Legacy]. A redirect is followed only to another https URL.
+// that offers less is refused. A connection to a host the project settles for
+// less with, by name, is made at the level it names for that host, and no other
+// connection is: [Classical] or [Legacy]. A redirect is followed only to another
+// https URL, and the host it leads to is held to that host's own level.
 package fetch
 
 import (
@@ -76,16 +77,21 @@ func (l Level) String() string {
 	}
 }
 
-// LevelOf is the level a package's hosts are held to, from the protections its
-// entry gives up: the weakest it names, and [Hybrid] when it names none.
-func LevelOf(givenUp map[string]string) Level {
-	for _, level := range []Level{Legacy, Classical} {
-		if _, named := givenUp["tls-"+level.String()]; named {
-			return level
+// LevelsOf is the level each host is held to, from the protection given up for
+// it, as a manifest names one: "tls-classical", "tls-legacy". A host given
+// anything else is held to [Hybrid], as one that is not named.
+func LevelsOf(givenUp map[string]string) map[string]Level {
+	levels := make(map[string]Level, len(givenUp))
+
+	for host, protection := range givenUp {
+		for _, level := range []Level{Classical, Legacy} {
+			if protection == "tls-"+level.String() {
+				levels[host] = level
+			}
 		}
 	}
 
-	return Hybrid
+	return levels
 }
 
 const https = "https"
@@ -107,8 +113,13 @@ type Client struct {
 	offline bool
 	// known is the hosts a credential is presented to.
 	known map[string]bool
-	// levels has one client for each [Level], in their order.
-	levels [3]*http.Client
+	// levels has one transport for each [Level], in their order.
+	levels [3]http.RoundTripper
+	// followed is what xhttp's client refuses of a redirect.
+	followed func(request *http.Request, via []*http.Request) error
+	// http is the client that makes the requests: each connection of its own
+	// host's level.
+	http *http.Client
 }
 
 // New returns a client. A credential no request could carry is [ErrCredential],
@@ -130,37 +141,99 @@ func New(options Options) (*Client, error) {
 		known[host] = true
 	}
 
-	return &Client{
+	made := &Client{
 		offline: options.Offline, known: known,
-		levels: [3]*http.Client{
-			Hybrid:    client(options, xhttp.AnyHybrid, credentials),
-			Classical: client(options, xhttp.Classical, credentials),
-			Legacy:    client(options, xhttp.Legacy, credentials),
-		},
-	}, nil
+		// A client of xhttp's for that rule alone: it makes no request.
+		followed: xhttp.NewClient(xhttp.Config{Offline: true}).CheckRedirect,
+	}
+
+	for level, accepted := range map[Level]xhttp.TLSLevel{
+		Hybrid: xhttp.AnyHybrid, Classical: xhttp.Classical, Legacy: xhttp.Legacy,
+	} {
+		// The keys a server is known by are whatever the public web's
+		// authorities issue.
+		made.levels[level] = xhttp.Authorize(xhttp.NewTransport(xhttp.Config{
+			TLS: accepted, Certificates: xhttp.AnyKeys, Roots: options.Roots, Offline: options.Offline,
+		}), credentials...)
+	}
+
+	return made.For(nil), nil
 }
 
-// client is an HTTP client whose every connection is at one level. The keys a
-// server is known by are whatever the public web's authorities issue.
-func client(options Options, level xhttp.TLSLevel, credentials []xhttp.Credential) *http.Client {
-	made := xhttp.NewClient(xhttp.Config{
-		TLS: level, Certificates: xhttp.AnyKeys, Roots: options.Roots, Offline: options.Offline,
-	})
-	made.Transport = xhttp.Authorize(made.Transport, credentials...)
+// For is the client that holds each host named to the level named for it, and
+// every other host to [Hybrid]. It makes its connections as c does, and shares
+// them with it.
+func (c *Client) For(levels map[string]Level) *Client {
+	scoped := *c
 
-	return made
+	scoped.http = &http.Client{
+		Transport: &byHost{levels: c.levels, of: maps.Clone(levels)}, CheckRedirect: c.followed,
+	}
+
+	return &scoped
 }
 
-// HTTP is the client whose every connection is at level, for what reads a host
-// itself: it follows the same rules, and presents the same credentials to the
-// same hosts.
-func (c *Client) HTTP(level Level) *http.Client {
-	return c.levels[level]
+// HTTP is the client's own HTTP client, for what reads a host itself: it
+// follows the same rules, holds each host to the same level, and presents the
+// same credentials to the same hosts.
+func (c *Client) HTTP() *http.Client {
+	return c.http
+}
+
+// byHost sends each request on the transport of its host's level.
+type byHost struct {
+	levels [3]http.RoundTripper
+	// of is the level of each host held to less than [Hybrid], by the host as
+	// a URL writes it, its port included when it has one.
+	of map[string]Level
+}
+
+func (b *byHost) RoundTrip(request *http.Request) (*http.Response, error) {
+	level := b.of[request.URL.Host]
+
+	response, err := b.levels[level].RoundTrip(request)
+	if err != nil && errors.Is(err, xhttp.ErrHandshakeRefused) {
+		return nil, &refusal{host: request.URL.Host, level: level, err: err}
+	}
+
+	return response, err //nolint:wrapcheck // the transport's own error: the client names the request.
+}
+
+// refusal is a handshake a host refused at the level it is held to. A host
+// that offers nothing the level accepts is the most common cause: the error
+// says what the manifest can do about it, when it can do something.
+type refusal struct {
+	host  string
+	level Level
+	err   error
+}
+
+func (r *refusal) Error() string {
+	const settle = "a project settles for less with a host in its manifest"
+
+	switch r.level {
+	case Hybrid:
+		return fmt.Sprintf("%s: %s refused TLS 1.3 with a post-quantum hybrid key exchange (%s); %s, under "+
+			"[opt-out.tls-classical] (TLS 1.3, the curve P-384 or P-521 alone) or [opt-out.tls-legacy] "+
+			"(whatever the host has): %q = \"<why>\"", ErrTransport, r.host, r.err, settle, r.host)
+	case Classical:
+		return fmt.Sprintf("%s: %s refused TLS 1.3 with a hybrid key exchange, and with one on the curve "+
+			"P-384 or P-521 alone (%s); %s, for whatever the host has, under [opt-out.tls-legacy]: %q = \"<why>\"",
+			ErrTransport, r.host, r.err, settle, r.host)
+	case Legacy:
+	}
+
+	return fmt.Sprintf("%s: %s", ErrTransport, r.err)
+}
+
+func (r *refusal) Unwrap() []error {
+	return []error{ErrTransport, r.err}
 }
 
 // Get requests what is at address, an https URL, and returns its content, which
-// the caller closes. The connection, and any a redirect leads to, is at level.
-func (c *Client) Get(ctx context.Context, address string, level Level) (io.ReadCloser, error) {
+// the caller closes. Each connection, the first and any a redirect leads to, is
+// at its own host's level.
+func (c *Client) Get(ctx context.Context, address string) (io.ReadCloser, error) {
 	if c.offline {
 		return nil, fmt.Errorf("%w: %s was needed", ErrOffline, address)
 	}
@@ -175,13 +248,9 @@ func (c *Client) Get(ctx context.Context, address string, level Level) (io.ReadC
 		return nil, fmt.Errorf("%w: %q: %w", ErrTransport, address, err)
 	}
 
-	if level < Hybrid || level > Legacy {
-		return nil, fmt.Errorf("%w: no such level", ErrTransport)
-	}
-
-	response, err := c.levels[level].Do(request)
+	response, err := c.http.Do(request)
 	if err != nil {
-		return nil, explain(err, parsed.Host, level)
+		return nil, explain(err, parsed.Host)
 	}
 
 	switch response.StatusCode {
@@ -240,8 +309,8 @@ func presented(known map[string]bool, host string) string {
 
 // Read is [Client.Get] for content held in memory: what is at address, whole,
 // when it is no longer than limit bytes, and [ErrTooLong] otherwise.
-func (c *Client) Read(ctx context.Context, address string, level Level, limit int64) ([]byte, error) {
-	body, err := c.Get(ctx, address, level)
+func (c *Client) Read(ctx context.Context, address string, limit int64) ([]byte, error) {
+	body, err := c.Get(ctx, address)
 	if err != nil {
 		return nil, err
 	}
@@ -262,21 +331,14 @@ func (c *Client) Read(ctx context.Context, address string, level Level, limit in
 	}
 }
 
-// explain is the error of a request that was not answered. A handshake that
-// failed is most often a host that offers nothing the level accepts: the error
-// says what the manifest can do about it, when it can do something.
-func explain(err error, host string, level Level) error {
+// explain is the error of a request that was not answered.
+func explain(err error, host string) error {
+	var refused *refusal
+
 	switch {
-	case errors.Is(err, xhttp.ErrHandshakeRefused) && level == Hybrid:
-		return fmt.Errorf("%w: %s refused TLS 1.3 with a post-quantum hybrid key exchange (%w); "+
-			"a package settles for less with opt-out.tls-classical (TLS 1.3, the curve P-384 or P-521 alone) "+
-			"or opt-out.tls-legacy (whatever the host has)", ErrTransport, host, err)
-	case errors.Is(err, xhttp.ErrHandshakeRefused) && level == Classical:
-		return fmt.Errorf("%w: %s refused TLS 1.3 with a hybrid key exchange, and with one on the curve "+
-			"P-384 or P-521 alone (%w); a package settles for whatever the host has with opt-out.tls-legacy",
-			ErrTransport, host, err)
-	case errors.Is(err, xhttp.ErrHandshakeRefused), errors.Is(err, xhttp.ErrRedirect),
-		errors.Is(err, xhttp.ErrCleartext):
+	case errors.As(err, &refused):
+		return refused
+	case errors.Is(err, xhttp.ErrRedirect), errors.Is(err, xhttp.ErrCleartext):
 		return fmt.Errorf("%w: %w", ErrTransport, err)
 	case errors.Is(err, xhttp.ErrOffline):
 		return fmt.Errorf("%w: %w", ErrOffline, err)

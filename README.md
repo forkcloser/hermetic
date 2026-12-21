@@ -54,6 +54,12 @@ env = { GOFLAGS = "-mod=readonly" }
 pass-env = ["TMPDIR"]
 requires = { hermetic = ">= 0.3.0" }
 
+# A host that has less than the hybrid key exchange: said once, for every
+# package, with why. No other host is held to less.
+[opt-out.tls-legacy]
+"github.com" = "it has neither a hybrid key exchange nor a long curve"
+"api.github.com" = "it has neither a hybrid key exchange nor a long curve"
+
 # Signed: the entry says what the publisher offers, and whom it must be from.
 [tools.curl]
 source = "https://github.com/packcloser/curl/releases/download/{tag}/curl_{version}_{os}_{arch}.{ext}"
@@ -61,7 +67,6 @@ version = "8.23.0.5"
 tag = "v{version}"
 ext = { default = "tar.gz" }
 provides = { curl = "curl_{version}_{os}_{arch}/curl{exe}" }
-opt-out.tls-legacy = "github.com and api.github.com have neither a hybrid key exchange nor a long curve"
 
 [tools.curl.authenticity.attestation]
 source = { repository = "packcloser/curl", id = 1368697612, owner-id = 361740014, ref = "refs/tags/{tag}" }
@@ -82,7 +87,6 @@ provides = { just = "just" }
 names.os = { darwin = "apple-darwin", linux = "unknown-linux-musl" }
 names.arch = { arm64 = "aarch64", amd64 = "x86_64" }
 opt-out.authenticity = "just publishes checksums and no signature"
-opt-out.tls-legacy = "github.com has neither a hybrid key exchange nor a long curve"
 
 # What differs for one platform.
 [tools.just.platform."windows/amd64"]
@@ -164,8 +168,8 @@ What is there, and holds:
 - **`hermetic verify` resolves again from the sources**, every platform, every
   piece of evidence, and holds the result to the lock: a publisher that replaced
   a released file, or a signature that no longer holds, fails it. It writes
-  nothing. `--no-opt-outs` fails on any protection a package gives up, naming
-  each with its reason.
+  nothing. `--no-opt-outs` fails on any protection a package gives up, and any
+  the project gives up with a host, naming each with its reason.
 - **`hermetic store prune` removes what nothing runs from.** Each prepared
   working tree records when, and which trees; a pruning spares those recorded
   within the window (`--unused-for`, thirty days), and whatever was committed in
@@ -309,8 +313,14 @@ What is there, and holds:
   differs.
 - A manifest that says `requires.hermetic` is refused by an earlier hermetic, which
   names the release to install.
-- Every connection is TLS 1.3 with the post-quantum hybrid key exchange; a tool
-  gives the hybrid up by name, and TLS 1.3 never.
+- Every connection is TLS 1.3 with the post-quantum hybrid key exchange. A
+  project settles for less with one host at a time, by name and with a reason:
+  `[opt-out.tls-classical]` (TLS 1.3, the curve P-384 or P-521 alone) or
+  `[opt-out.tls-legacy]` (whatever the host has), each a table of
+  `"<host>" = "<why>"`. The level is the host's, for every package and for no
+  other host: a redirect to another host is held to that host's own. An include
+  may say it; `list`, `allow` and `verify --no-opt-outs` show it, and a change
+  of it asks for `allow` again.
 - An unknown `HERMETIC_` variable, an unknown manifest key, an archive entry that
   leaves its tree: refused.
 - Everything under the root is its principal's alone: directories `0700`, files
@@ -342,8 +352,8 @@ What is not there:
   version from tags is taken by `update` when its origin's cooldown is `"0"`, and
   otherwise named and left; `lock` takes a new undated version on the same
   condition. Tags are read through GitHub's API, which has neither a
-  hybrid key exchange nor a long curve: such a tool settles for `tls-legacy`, for
-  its downloads too. Versions are
+  hybrid key exchange nor a long curve: the project settles for `tls-legacy`
+  with `api.github.com`, and with no other host for it. Versions are
   ordered when they are numbers and dots, with a pre-release after a dash; any
   other is taken only by name. No `prefix`, and nothing says which tags are
   versions beyond `tag`.

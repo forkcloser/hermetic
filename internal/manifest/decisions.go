@@ -11,7 +11,8 @@ import (
 // Decisions is the digest of everything the manifest decides for whoever types
 // one of its names: each tool and artifact with where it comes from and who
 // vouches for it, the variables set and asked for, the directories added to PATH, and
-// the programs of the host run by name. Versions are not part of it; [Manifest.Versions] has them. Neither are
+// the programs of the host run by name, and the hosts settled for less with. Versions are not part of it;
+// [Manifest.Versions] has them. Neither are
 // the platforms, the cooldown or the hermetic required, which change nothing a
 // name runs.
 //
@@ -47,6 +48,11 @@ func (m Manifest) Decisions() digest.Digest {
 		for name, file := range programs {
 			lines = append(lines, line("system."+system+"."+name, file))
 		}
+	}
+
+	// The reason is not part of it, as a package's is not.
+	for host, settled := range m.Hosts {
+		lines = append(lines, line("opt-out."+settled.GivesUp, host))
 	}
 
 	// The order of PATH is a decision: an earlier directory wins.

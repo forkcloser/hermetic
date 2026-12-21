@@ -24,7 +24,7 @@ func ask(t *testing.T, served *releasetest.Server, of digest.Digest) ([][]byte, 
 
 	client := github.Client{Fetch: newFetch(t, fetch.Options{Roots: served.Roots}), API: served.URL}
 
-	return client.Attestations(t.Context(), repository, of, fetch.Hybrid)
+	return client.Attestations(t.Context(), repository, of)
 }
 
 func TestAttestationsAreReadInlineOrFromWhereGitHubKeepsThem(t *testing.T) {
@@ -97,7 +97,7 @@ func TestAttestationsRefuses(t *testing.T) {
 	served := releasetest.Serve(t, nil)
 	client := github.Client{Fetch: newFetch(t, fetch.Options{Roots: served.Roots}), API: served.URL}
 
-	if _, err := client.Attestations(t.Context(), "acme/fmt/../../x", file, fetch.Hybrid); !errors.Is(
+	if _, err := client.Attestations(t.Context(), "acme/fmt/../../x", file); !errors.Is(
 		err, github.ErrAnswer,
 	) {
 		t.Fatalf("got %v, want a repository refused", err)

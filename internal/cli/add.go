@@ -83,6 +83,9 @@ func readAdd(arguments []string) (asked, error) {
 			protection, why, _ := strings.Cut(value, "=")
 
 			switch {
+			case slices.Contains(manifest.HostProtections(), protection):
+				bad = fmt.Errorf("%w: --opt-out %s: what is given up with a host is said in the manifest, once for "+
+					"the project: [opt-out.%s], then \"<host>\" = \"<why>\"", errUsage, protection, protection)
 			case !slices.Contains(manifest.Protections(), protection):
 				bad = fmt.Errorf("%w: --opt-out gives up one of %s, and %q is none",
 					errUsage, strings.Join(manifest.Protections(), ", "), protection)

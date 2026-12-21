@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -73,11 +74,19 @@ func content(writer http.ResponseWriter, _ *http.Request) {
 	_, _ = io.WriteString(writer, "the content")
 }
 
+// host is the host of a server under test, as a manifest names it.
+func host(address string) string { return strings.TrimPrefix(address, "https://") }
+
+// at is the client that holds the host of address to level.
+func at(client *fetch.Client, address string, level fetch.Level) *fetch.Client {
+	return client.For(map[string]fetch.Level{host(address): level})
+}
+
 // get reads what the client gets from address.
-func get(t *testing.T, client *fetch.Client, address string, exchange fetch.Level) (string, error) {
+func get(t *testing.T, client *fetch.Client, address string) (string, error) {
 	t.Helper()
 
-	body, err := client.Get(t.Context(), address, exchange)
+	body, err := client.Get(t.Context(), address)
 	if err != nil {
 		return "", err
 	}
@@ -108,7 +117,7 @@ func TestGetOffersWhatItsLevelAccepts(t *testing.T) {
 	offered := func(level fetch.Level) []tls.CurveID {
 		t.Helper()
 
-		if read, err := get(t, client, served.URL, level); read != "the content" || err != nil {
+		if read, err := get(t, at(client, served.URL, level), served.URL); read != "the content" || err != nil {
 			t.Fatalf("Get at the level %s = %q, %v", level, read, err)
 		}
 
@@ -132,7 +141,7 @@ func TestGetOffersWhatItsLevelAccepts(t *testing.T) {
 func TestGetRefusesAHostBelowItsLevel(t *testing.T) {
 	t.Parallel()
 
-	for name, host := range map[string]struct {
+	for name, offering := range map[string]struct {
 		configure func(*tls.Config)
 		// reached is the strictest level that reaches the host.
 		reached fetch.Level
@@ -145,45 +154,87 @@ func TestGetRefusesAHostBelowItsLevel(t *testing.T) {
 		},
 		"TLS 1.2": {func(config *tls.Config) { config.MaxVersion = tls.VersionTLS12 }, fetch.Legacy},
 	} {
-		served := serve(t, content, host.configure)
+		served := serve(t, content, offering.configure)
 		client := newFetch(t, fetch.Options{Roots: served.roots()})
 
 		for _, level := range []fetch.Level{fetch.Hybrid, fetch.Classical, fetch.Legacy} {
-			read, err := get(t, client, served.URL, level)
+			read, err := get(t, at(client, served.URL, level), served.URL)
 
 			switch {
-			case level >= host.reached && (read != "the content" || err != nil):
+			case level >= offering.reached && (read != "the content" || err != nil):
 				t.Errorf("a host with %s, at the level %s: %q, %v", name, level, read, err)
-			case level < host.reached && !errors.Is(err, fetch.ErrTransport):
+			case level < offering.reached && !errors.Is(err, fetch.ErrTransport):
 				t.Errorf("a host with %s, at the level %s: %q, %v; want ErrTransport", name, level, read, err)
-			case level < host.reached && !strings.Contains(err.Error(), "opt-out.tls-legacy"):
-				t.Errorf("a host with %s, at the level %s: the error names no way out: %v", name, level, err)
+			case level < offering.reached && !strings.Contains(err.Error(), "[opt-out.tls-legacy]"),
+				level < offering.reached && !strings.Contains(err.Error(), `"`+host(served.URL)+`" = "<why>"`):
+				t.Errorf("a host with %s, at the level %s: the error does not say what to write: %v", name, level, err)
 			}
 		}
 	}
 }
 
-func TestLevelOf(t *testing.T) {
+func TestLevelsOf(t *testing.T) {
 	t.Parallel()
 
-	for name, tc := range map[string]struct {
-		givenUp []string
-		want    fetch.Level
-	}{
-		"nothing":            {nil, fetch.Hybrid},
-		"something else":     {[]string{manifest.OptOutAuthenticity}, fetch.Hybrid},
-		"the hybrid":         {[]string{manifest.OptOutTLSClassical}, fetch.Classical},
-		"TLS 1.3 as well":    {[]string{manifest.OptOutTLSLegacy}, fetch.Legacy},
-		"both, were it read": {[]string{manifest.OptOutTLSClassical, manifest.OptOutTLSLegacy}, fetch.Legacy},
-	} {
-		givenUp := map[string]string{}
-		for _, protection := range tc.givenUp {
-			givenUp[protection] = "a reason"
+	got := fetch.LevelsOf(map[string]string{
+		"long.example":  manifest.OptOutTLSClassical,
+		"old.example":   manifest.OptOutTLSLegacy,
+		"other.example": manifest.OptOutAuthenticity,
+	})
+
+	want := map[string]fetch.Level{"long.example": fetch.Classical, "old.example": fetch.Legacy}
+	if !maps.Equal(got, want) {
+		t.Errorf("LevelsOf = %v, want %v", got, want)
+	}
+}
+
+// A level is a host's: what is settled for with one host is not settled for
+// with the host it redirects to, nor with any other.
+func TestALevelIsItsHostsAlone(t *testing.T) {
+	t.Parallel()
+
+	short := func(config *tls.Config) { config.CurvePreferences = []tls.CurveID{tls.X25519, tls.CurveP256} }
+
+	elsewhere := serve(t, content, short)
+	settled := serve(t, func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/elsewhere" {
+			http.Redirect(writer, request, elsewhere.URL+"/", http.StatusFound)
+
+			return
 		}
 
-		if got := fetch.LevelOf(givenUp); got != tc.want {
-			t.Errorf("%s: %s, want %s", name, got, tc.want)
+		content(writer, request)
+	}, short)
+
+	roots := settled.roots()
+	roots.AddCert(elsewhere.Certificate())
+
+	client := at(newFetch(t, fetch.Options{Roots: roots}), settled.URL, fetch.Legacy)
+
+	if read, err := get(t, client, settled.URL+"/"); read != "the content" || err != nil {
+		t.Fatalf("the host settled for: %q, %v", read, err)
+	}
+
+	for title, address := range map[string]string{
+		"another host":               elsewhere.URL + "/",
+		"a redirect to another host": settled.URL + "/elsewhere",
+	} {
+		_, err := get(t, client, address)
+		if !errors.Is(err, fetch.ErrTransport) || !strings.Contains(err.Error(), host(elsewhere.URL)+" refused") {
+			t.Errorf("%s: Get = %v; want ErrTransport, naming the host that refused", title, err)
 		}
+	}
+
+	// What reads a host itself is held to the same.
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, elsewhere.URL+"/", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if response, err := client.HTTP().Do(request); err == nil {
+		_ = response.Body.Close()
+
+		t.Error("the HTTP client reached a host below its level")
 	}
 }
 
@@ -224,13 +275,13 @@ func TestGetRefuses(t *testing.T) {
 	for path, limited := range map[string]bool{
 		"/spent": true, "/slow-down": true, "/come-back": true, "/forbidden": false,
 	} {
-		_, err := get(t, client, served.URL+path, fetch.Hybrid)
+		_, err := get(t, client, served.URL+path)
 		if !errors.Is(err, fetch.ErrStatus) || errors.Is(err, fetch.ErrLimited) != limited {
 			t.Errorf("%s: Get = %v; a limit reached: want %t", path, err, limited)
 		}
 	}
 
-	_, spent := get(t, client, served.URL+"/spent", fetch.Hybrid)
+	_, spent := get(t, client, served.URL+"/spent")
 	if spent == nil || !strings.Contains(spent.Error(), "2026-12-13T00:00:00Z") ||
 		!strings.Contains(spent.Error(), "no credential") {
 		t.Errorf("a limit reached: Get = %v; want when the host answers again, and that it was told nothing", spent)
@@ -238,17 +289,17 @@ func TestGetRefuses(t *testing.T) {
 
 	// A wait is said whichever way the host writes it: in seconds, or as the
 	// date it ends at.
-	if _, slow := get(t, client, served.URL+"/slow-down", fetch.Hybrid); slow == nil ||
+	if _, slow := get(t, client, served.URL+"/slow-down"); slow == nil ||
 		!strings.Contains(slow.Error(), "it answers again in 30 seconds") {
 		t.Errorf("a wait in seconds: Get = %v", slow)
 	}
 
-	if _, later := get(t, client, served.URL+"/come-back", fetch.Hybrid); later == nil ||
+	if _, later := get(t, client, served.URL+"/come-back"); later == nil ||
 		!strings.Contains(later.Error(), "it answers again in 3") || !strings.Contains(later.Error(), " seconds") {
 		t.Errorf("a wait until a date an hour away: Get = %v; want it in seconds, some 3600 of them", later)
 	}
 
-	if read, err := get(t, client, served.URL+"/to-https", fetch.Hybrid); read != "the content" || err != nil {
+	if read, err := get(t, client, served.URL+"/to-https"); read != "the content" || err != nil {
 		t.Errorf("a redirect to https: Get = %q, %v", read, err)
 	}
 
@@ -265,7 +316,7 @@ func TestGetRefuses(t *testing.T) {
 		"offline":                   {newFetch(t, fetch.Options{Offline: true, Roots: served.roots()}), served.URL + "/content", fetch.ErrOffline},
 		"a certificate not trusted": {newFetch(t, fetch.Options{}), served.URL + "/content", nil},
 	} {
-		read, err := get(t, test.client, test.address, fetch.Hybrid)
+		read, err := get(t, test.client, test.address)
 		if err == nil || (test.want != nil && !errors.Is(err, test.want)) {
 			t.Errorf("%s: Get = %q, %v; want %v", title, read, err, test.want)
 		}
@@ -310,7 +361,7 @@ func TestACredentialGoesToItsHostAlone(t *testing.T) {
 	})
 
 	for _, address := range []string{forge.URL + "/", other.URL + "/"} {
-		if _, err := get(t, client, address, fetch.Hybrid); err != nil {
+		if _, err := get(t, client, address); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -320,7 +371,7 @@ func TestACredentialGoesToItsHostAlone(t *testing.T) {
 	}
 
 	// Where the forge sends the client is not the forge.
-	if _, err := get(t, client, forge.URL+"/elsewhere", fetch.Hybrid); err != nil {
+	if _, err := get(t, client, forge.URL+"/elsewhere"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -343,16 +394,16 @@ func TestReadHoldsContentToALength(t *testing.T) {
 	}, nil)
 	client := newFetch(t, fetch.Options{Roots: served.roots()})
 
-	read, err := client.Read(t.Context(), served.URL+"/", fetch.Hybrid, int64(len("the content")))
+	read, err := client.Read(t.Context(), served.URL+"/", int64(len("the content")))
 	if err != nil || string(read) != "the content" {
 		t.Fatalf("got %q, %v", read, err)
 	}
 
-	if _, err = client.Read(t.Context(), served.URL+"/", fetch.Hybrid, 3); !errors.Is(err, fetch.ErrTooLong) {
+	if _, err = client.Read(t.Context(), served.URL+"/", 3); !errors.Is(err, fetch.ErrTooLong) {
 		t.Errorf("got %v, want content too long", err)
 	}
 
-	_, err = client.Read(t.Context(), served.URL+"/absent", fetch.Hybrid, 100)
+	_, err = client.Read(t.Context(), served.URL+"/absent", 100)
 	if !errors.Is(err, fs.ErrNotExist) || !errors.Is(err, fetch.ErrStatus) {
 		t.Errorf("got %v, want a status that says the server does not have it", err)
 	}

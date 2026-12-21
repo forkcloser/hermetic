@@ -13,7 +13,6 @@ import (
 
 	"github.com/forkcloser/hermetic/internal/describe"
 	"github.com/forkcloser/hermetic/internal/digest"
-	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/github"
 	"github.com/forkcloser/hermetic/internal/lockfile"
 	"github.com/forkcloser/hermetic/internal/manifest"
@@ -79,9 +78,7 @@ type Added struct {
 // fetches the file of every platform. What it cannot decide alone is
 // [ErrUndecided]; a release it cannot read is [ErrDescription].
 func (r Resolver) Describe(ctx context.Context, wanted Wanted) (Added, error) {
-	exchange := fetch.LevelOf(wanted.OptOut)
-
-	source, err := r.GitHub.Describe(ctx, wanted.Repository, exchange)
+	source, err := r.GitHub.Describe(ctx, wanted.Repository)
 	if err != nil {
 		return Added{}, err
 	}
@@ -91,7 +88,7 @@ func (r Resolver) Describe(ctx context.Context, wanted Wanted) (Added, error) {
 			ErrUndecided, wanted.Repository, source.Name)
 	}
 
-	chosen, err := r.release(ctx, wanted, exchange)
+	chosen, err := r.release(ctx, wanted)
 	if err != nil {
 		return Added{}, err
 	}
@@ -107,7 +104,7 @@ func (r Resolver) Describe(ctx context.Context, wanted Wanted) (Added, error) {
 
 	entry := r.entry(wanted, taken.Version, release.Tag, recognised)
 
-	blobs, err := r.provides(ctx, &entry, release.Tag, wanted, exchange)
+	blobs, err := r.provides(ctx, &entry, release.Tag, wanted)
 	if err != nil {
 		return Added{}, err
 	}
@@ -119,7 +116,7 @@ func (r Resolver) Describe(ctx context.Context, wanted Wanted) (Added, error) {
 
 	offered := offer{
 		source: source, version: taken.Version, tag: release.Tag, released: release.Files,
-		files: files, first: wanted.Platforms[0], blob: blobs[0], signer: wanted.Signer, exchange: exchange,
+		files: files, first: wanted.Platforms[0], blob: blobs[0], signer: wanted.Signer,
 		ref: wanted.Ref,
 		download: func(file string) string {
 			return r.GitHub.Download(
@@ -148,8 +145,8 @@ type found struct {
 
 // release finds the release to add: the one of the version named, or the latest
 // for general use that the cooldown allows.
-func (r Resolver) release(ctx context.Context, wanted Wanted, exchange fetch.Level) (found, error) {
-	releases, err := r.GitHub.Releases(ctx, wanted.Repository, exchange)
+func (r Resolver) release(ctx context.Context, wanted Wanted) (found, error) {
+	releases, err := r.GitHub.Releases(ctx, wanted.Repository)
 	if err != nil {
 		return found{}, err
 	}
@@ -275,7 +272,6 @@ func (r Resolver) provides(
 	entry *manifest.Tool,
 	tag string,
 	wanted Wanted,
-	exchange fetch.Level,
 ) ([]digest.Digest, error) {
 	platforms := wanted.Platforms
 
@@ -288,7 +284,7 @@ func (r Resolver) provides(
 		described := entry.Asset(target)
 		r.Report(fmt.Sprintf("reading %s (%s)", described.URL, target))
 
-		blob, found, err := r.programs(ctx, described, target, exchange)
+		blob, found, err := r.programs(ctx, described, target)
 		if err != nil {
 			return nil, fmt.Errorf("%s (%s): %w", described.URL, target, err)
 		}
@@ -341,14 +337,13 @@ func (r Resolver) programs(
 	ctx context.Context,
 	described manifest.Described,
 	target platform.Platform,
-	exchange fetch.Level,
 ) (digest.Digest, map[string]string, error) {
 	file, err := lockfile.FileName(described.URL)
 	if err != nil {
 		return digest.Digest{}, nil, fmt.Errorf("%w: %w", ErrDescription, err)
 	}
 
-	content, err := r.Fetch.Get(ctx, described.URL, exchange)
+	content, err := r.Fetch.Get(ctx, described.URL)
 	if err != nil {
 		return digest.Digest{}, nil, err
 	}
@@ -445,8 +440,7 @@ type offer struct {
 	blob            digest.Digest
 	signer          string
 	// ref is the ref the owner named, or empty for the release's tag.
-	ref      string
-	exchange fetch.Level
+	ref string
 	// download is where a file of the release is, as a manifest writes it.
 	download func(file string) string
 }
@@ -467,7 +461,7 @@ func bundleSuffixes() []string {
 func (r Resolver) evidence(ctx context.Context, entry *manifest.Tool, offered offer) (map[string]string, error) {
 	signers := map[string]string{}
 
-	bundles, err := r.GitHub.Attestations(ctx, offered.source.Name, offered.blob, offered.exchange)
+	bundles, err := r.GitHub.Attestations(ctx, offered.source.Name, offered.blob)
 
 	switch {
 	case errors.Is(err, github.ErrNone):
@@ -614,7 +608,6 @@ func (r Resolver) signer(ctx context.Context, entry manifest.Tool, offered offer
 		checksumsAddress,
 		offered.files[0],
 		offered.blob,
-		offered.exchange,
 	)
 	if err != nil {
 		return manifest.Identity{}, err
