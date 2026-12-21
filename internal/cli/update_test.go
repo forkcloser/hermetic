@@ -206,7 +206,7 @@ func TestLockLeavesADecisionToUpdate(t *testing.T) {
 	for _, command := range [][]string{{"lock"}, {"update", "greet@1.1.0"}} {
 		ran = rigged.hermetic(rigged.environ(), command...)
 		if ran.status != cli.ExitFailure ||
-			!strings.Contains(ran.stderr, "hermetic update greet@1.1.0 --allow-downgrade") {
+			!strings.Contains(ran.stderr, "hermetic update --allow-downgrade greet@1.1.0") {
 			t.Errorf("%v, of an older version: status %d, %q", command, ran.status, ran.stderr)
 		}
 	}
