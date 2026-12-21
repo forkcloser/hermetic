@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"path"
 	"slices"
@@ -75,7 +74,8 @@ type Added struct {
 // Describe writes the entry of a tool from a release of its repository: the
 // version, how its files are named for each platform, what each provides once
 // unpacked, and the evidence the publisher offers with whom it is from. It
-// fetches the file of every platform. What it cannot decide alone is
+// fetches the file of every platform, and unpacks one only once the evidence
+// found holds for it, or the owner gave authenticity up. What it cannot decide alone is
 // [ErrUndecided]; a release it cannot read is [ErrDescription].
 func (r Resolver) Describe(ctx context.Context, wanted Wanted) (Added, error) {
 	source, err := r.GitHub.Describe(ctx, wanted.Repository)
@@ -104,7 +104,7 @@ func (r Resolver) Describe(ctx context.Context, wanted Wanted) (Added, error) {
 
 	entry := r.entry(wanted, taken.Version, release.Tag, recognised)
 
-	blobs, err := r.provides(ctx, &entry, release.Tag, wanted)
+	blobs, err := r.fetched(ctx, entry, wanted.Platforms)
 	if err != nil {
 		return Added{}, err
 	}
@@ -129,6 +129,10 @@ func (r Resolver) Describe(ctx context.Context, wanted Wanted) (Added, error) {
 
 	signers, err := r.evidence(ctx, &entry, offered)
 	if err != nil {
+		return Added{}, err
+	}
+
+	if err = r.provides(ctx, &entry, release.Tag, wanted, blobs); err != nil {
 		return Added{}, err
 	}
 
@@ -266,29 +270,50 @@ func (r Resolver) entry(wanted Wanted, written, tag string, recognised describe.
 	return entry
 }
 
-// provides fetches and unpacks the file of every platform, and writes in the
-// entry what each provides: the programs it holds, by their names. It returns
-// the files' digests, in the order of the platforms.
+// fetched gets the file of every platform into the store, unpacking none, and
+// returns the files' digests in the order of the platforms.
+func (r Resolver) fetched(
+	ctx context.Context,
+	entry manifest.Tool,
+	platforms []platform.Platform,
+) ([]digest.Digest, error) {
+	blobs := make([]digest.Digest, 0, len(platforms))
+
+	for _, target := range platforms {
+		address := entry.Asset(target).URL
+		r.Report(fmt.Sprintf("reading %s (%s)", address, target))
+
+		blob, err := r.held(ctx, address)
+		if err != nil {
+			return nil, fmt.Errorf("%s (%s): %w", address, target, err)
+		}
+
+		blobs = append(blobs, blob)
+	}
+
+	return blobs, nil
+}
+
+// provides unpacks the file of every platform, held in the store as blobs in
+// the order of the platforms, and writes in the entry what each provides: the
+// programs it holds, by their names. A file is unpacked once the evidence the
+// entry names holds for it; an entry that names none has given it up.
 func (r Resolver) provides(
 	ctx context.Context,
 	entry *manifest.Tool,
 	tag string,
 	wanted Wanted,
-) ([]digest.Digest, error) {
+	blobs []digest.Digest,
+) error {
 	platforms := wanted.Platforms
+	programs := make(map[platform.Platform]map[string]string, len(platforms))
 
-	var (
-		blobs    = make([]digest.Digest, 0, len(platforms))
-		programs = make(map[platform.Platform]map[string]string, len(platforms))
-	)
-
-	for _, target := range platforms {
+	for index, target := range platforms {
 		described := entry.Asset(target)
-		r.Report(fmt.Sprintf("reading %s (%s)", described.URL, target))
 
-		blob, found, err := r.programs(ctx, described, target)
+		found, err := r.programs(ctx, *entry, target, blobs[index])
 		if err != nil {
-			return nil, fmt.Errorf("%s (%s): %w", described.URL, target, err)
+			return fmt.Errorf("%s (%s): %w", described.URL, target, err)
 		}
 
 		// A file that is the program is named after its platform, and run by
@@ -299,7 +324,7 @@ func (r Resolver) provides(
 			}
 		}
 
-		blobs, programs[target] = append(blobs, blob), found
+		programs[target] = found
 	}
 
 	withWindows := slices.ContainsFunc(platforms, func(target platform.Platform) bool {
@@ -330,44 +355,37 @@ func (r Resolver) provides(
 		entry.Platform[target] = differs
 	}
 
-	return blobs, nil
+	return nil
 }
 
-// programs fetches one platform's file, unpacks it, and returns its digest and
-// the programs it holds, each under the name it is run by.
+// programs authenticates one platform's file, held in the store as blob,
+// unpacks it, and returns the programs it holds, each under the name it is run
+// by.
 func (r Resolver) programs(
 	ctx context.Context,
-	described manifest.Described,
+	entry manifest.Tool,
 	target platform.Platform,
-) (digest.Digest, map[string]string, error) {
+	blob digest.Digest,
+) (map[string]string, error) {
+	described := entry.Asset(target)
+
 	file, err := lockfile.FileName(described.URL)
 	if err != nil {
-		return digest.Digest{}, nil, fmt.Errorf("%w: %w", ErrDescription, err)
+		return nil, fmt.Errorf("%w: %w", ErrDescription, err)
 	}
 
-	content, err := r.Fetch.Get(ctx, described.URL)
-	if err != nil {
-		return digest.Digest{}, nil, err
-	}
-
-	blob, _, err := r.Store.AddBlob(ctx, content)
-
-	if closed := content.Close(); err == nil && closed != nil && !errors.Is(closed, io.EOF) {
-		err = closed
-	}
-
-	if err != nil {
-		return digest.Digest{}, nil, err
+	if _, err = r.authenticate(ctx, entry, target, file, blob); err != nil {
+		return nil, err
 	}
 
 	tree, err := r.Store.Unpack(ctx, blob, store.Format(described.Unpack), file)
 	if err != nil {
-		return digest.Digest{}, nil, err
+		return nil, err
 	}
 
 	all, err := r.Store.Programs(tree, target.OS())
 	if err != nil {
-		return digest.Digest{}, nil, err
+		return nil, err
 	}
 
 	// A tool that keeps its programs in bin keeps there the ones it is run by,
@@ -380,7 +398,7 @@ func (r Resolver) programs(
 	}
 
 	if len(all) == 0 {
-		return digest.Digest{}, nil, fmt.Errorf("%w: it holds no program", ErrDescription)
+		return nil, fmt.Errorf("%w: it holds no program", ErrDescription)
 	}
 
 	named := make(map[string]string, len(all))
@@ -392,7 +410,7 @@ func (r Resolver) programs(
 		}
 
 		if other, twice := named[name]; twice {
-			return digest.Digest{}, nil, fmt.Errorf(
+			return nil, fmt.Errorf(
 				"%w: it holds two programs named %s, %s and %s; its entry is written by hand",
 				ErrDescription, name, other, where,
 			)
@@ -401,7 +419,7 @@ func (r Resolver) programs(
 		named[name] = where
 	}
 
-	return blob, named, nil
+	return named, nil
 }
 
 // templated is a path in one platform's tree with what varies by release and by

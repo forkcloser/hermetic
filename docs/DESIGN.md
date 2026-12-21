@@ -252,14 +252,17 @@ of hermetic: it is told its root (D3b).
 2. For each, get its description: from the entry, or from its registry at the pinned
    commit (D11). `update` first lists versions and applies the cooldown and the
    downgrade rule (V4).
-3. For every platform of the manifest, select the asset, download it into the store,
-   and unpack it. All platforms, on any host: unpacking and inspection are pure
-   functions of the bytes (D15, D16).
+3. For every platform of the manifest, select the asset and download it into the
+   store.
 4. Verify everything the description says the publisher offers, against the
    identities in the manifest (V7, V8). Compare with the previous lock entry: lost
-   evidence, a new signer, a changed description stop here, naming the flag or the
-   manifest line that accepts it (M7, V10).
-5. Write the lock, whole, in canonical form. `add` and `update` also edit the
+   evidence, a new signer, a changed description, a file replaced at the version
+   locked stop here, naming the flag or the manifest line that accepts it (M7,
+   V10). `add` does the same before it writes an entry: a file nobody vouches for,
+   with no decision to take it so, is never unpacked.
+5. Unpack what was verified. All platforms, from any host: unpacking and inspection
+   are functions of the bytes (D15, D16).
+6. Write the lock, whole, in canonical form. `add` and `update` also edit the
    manifest, by byte range.
 
 A failure at any step writes nothing.

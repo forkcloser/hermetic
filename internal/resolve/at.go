@@ -25,6 +25,9 @@ type At struct {
 	Version string
 	// OptOut is the protections given up, each with its reason.
 	OptOut map[string]string
+	// Authenticity is the evidence the owner names for the files, as an entry
+	// writes it.
+	Authenticity manifest.Authenticity
 	// Platforms is what the tool is described for.
 	Platforms []platform.Platform
 }
@@ -33,8 +36,9 @@ type At struct {
 // how its files are named for each platform, and what each provides once
 // unpacked. The file of another platform is looked for beside the one given,
 // under the names publishers give one, and fetched. A platform with no such
-// file is [ErrDescription]. The entry names no evidence: that is its owner's
-// to say.
+// file is [ErrDescription]. The evidence is the owner's to name: a file is
+// unpacked once what they named holds for it, or they gave authenticity up,
+// and with neither it is [ErrUnverified].
 func (r Resolver) DescribeAt(ctx context.Context, wanted At) (manifest.Tool, error) {
 	dir, base := path.Split(wanted.Address)
 
@@ -51,7 +55,13 @@ func (r Resolver) DescribeAt(ctx context.Context, wanted At) (manifest.Tool, err
 
 	entry := manifest.Tool{
 		Version: wanted.Version, OptOut: wanted.OptOut, Platform: map[platform.Platform]manifest.Override{},
+		Authenticity: wanted.Authenticity,
 	}
+
+	if _, optedOut := entry.OptOut[manifest.OptOutAuthenticity]; !optedOut && len(entry.Evidence()) == 0 {
+		return manifest.Tool{}, fmt.Errorf("%w: nothing says who published %s", ErrUnverified, wanted.Address)
+	}
+
 	where := describe.Template(dir, wanted.Version, wanted.Version)
 
 	// A name that says no platform is every platform's file.
@@ -72,8 +82,12 @@ func (r Resolver) DescribeAt(ctx context.Context, wanted At) (manifest.Tool, err
 		}
 	}
 
-	_, err := r.provides(ctx, &entry, wanted.Version,
-		Wanted{Name: wanted.Name, Platforms: wanted.Platforms})
+	blobs, err := r.fetched(ctx, entry, wanted.Platforms)
+	if err != nil {
+		return manifest.Tool{}, err
+	}
+
+	err = r.provides(ctx, &entry, wanted.Version, Wanted{Name: wanted.Name, Platforms: wanted.Platforms}, blobs)
 	if err != nil {
 		return manifest.Tool{}, err
 	}

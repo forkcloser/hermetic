@@ -533,14 +533,14 @@ func (a asked) entryAt(ctx context.Context, resolver resolve.Resolver, from mani
 	}
 
 	entry, err := resolver.DescribeAt(ctx, resolve.At{
-		Address: a.address, Name: a.name, Version: a.version, OptOut: a.optOut,
+		Address: a.address, Name: a.name, Version: a.version, OptOut: a.optOut, Authenticity: evidence,
 		Platforms: manifest.Tool{Excluded: excluded}.For(from.Platforms),
 	})
 	if err != nil {
 		return manifest.Tool{}, err
 	}
 
-	entry.Excluded, entry.Authenticity = excluded, evidence
+	entry.Excluded = excluded
 
 	if a.name == "" {
 		programs := slices.Sorted(maps.Keys(entry.Provides))

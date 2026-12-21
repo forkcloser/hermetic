@@ -161,6 +161,12 @@ func TestAddRefusesWhatNobodyDecided(t *testing.T) {
 		t.Errorf("add of an unsigned tool: %+v", refused)
 	}
 
+	// A file nothing vouches for, and nobody accepted, is not unpacked.
+	trees, err := filepath.Glob(filepath.Join(rigged.home, "store", "trees", "*", "*", "*"))
+	if err != nil || len(trees) != 0 {
+		t.Errorf("add of an unsigned tool left trees in the store: %v, %v", trees, err)
+	}
+
 	for name, args := range map[string][]string{
 		"an opt-out with no reason": {"add", greetRepository, "--opt-out", "authenticity"},
 		"an opt-out of nothing":     {"add", greetRepository, "--opt-out", "checksums=none"},
