@@ -347,7 +347,8 @@ What is not there:
   bytes written and in entries, not in memory: an xz or zstd archive makes its
   reader allocate the window it declares.
 - No host requirements are recorded, and no SBOM.
-- One file answers to the names `provides` lists, each at its path. A platform
+- One file answers to the names `provides` lists, each at its path, or the path
+  once with its names (`provides = { "bin/coreutils" = ["cat", "ls"] }`). A platform
   that runs another's build says so as its own `source`, under `platform`:
   nothing records that it is emulated.
 - No locations, policy, mirrors or global manifest. A directory a

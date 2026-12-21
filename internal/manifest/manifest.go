@@ -197,7 +197,7 @@ type tool struct {
 	Tag          string              `toml:"tag"`
 	Unpack       string              `toml:"unpack"`
 	Ext          map[string]string   `toml:"ext"`
-	Provides     map[string]string   `toml:"provides"`
+	Provides     map[string]any      `toml:"provides"`
 	Platform     map[string]override `toml:"platform"`
 	Exclude      map[string]string   `toml:"exclude"`
 	Overrides    string              `toml:"overrides"`
@@ -527,9 +527,13 @@ func checkTool(name string, entry tool) (Tool, error) {
 		return Tool{}, err
 	}
 
+	provides, err := checkProvides(table, entry.Provides)
+	if err != nil {
+		return Tool{}, err
+	}
+
 	err = errors.Join(
 		checkPlaceholders(table+".source", entry.Source, assetPlaceholders()...),
-		checkProvides(table, entry.Provides),
 		checkNames(table+".names.os", "os", entry.Names.OS),
 		checkNames(table+".names.arch", "arch", entry.Names.Arch),
 		checkOptOuts(table, entry.OptOut),
@@ -545,7 +549,7 @@ func checkTool(name string, entry tool) (Tool, error) {
 
 	checked := Tool{
 		Source: entry.Source, Version: entry.Version, Tag: entry.Tag, Unpack: entry.Unpack, Ext: entry.Ext,
-		Provides: entry.Provides, Platform: overrides, Excluded: excluded,
+		Provides: provides, Platform: overrides, Excluded: excluded,
 		OS: entry.Names.OS, Arch: entry.Names.Arch, OptOut: entry.OptOut, Authenticity: evidence,
 		Versions: Versions(entry.Versions), Overrides: entry.Overrides,
 	}
@@ -563,29 +567,74 @@ func checkTool(name string, entry tool) (Tool, error) {
 	return checked, nil
 }
 
-// checkProvides checks the names a tool is run by and where each is.
-func checkProvides(table string, provides map[string]string) error {
-	for name, target := range provides {
-		switch {
-		case !providedName.MatchString(name):
-			return fmt.Errorf("%w: %s.provides: %q is not a command's name", ErrInvalid, table, name)
-		case target == "" || strings.Contains(target, `\`) || path.IsAbs(target) || path.Clean(target) != target ||
-			target == ".." || strings.HasPrefix(target, "../"):
-			return fmt.Errorf(
-				"%w: %s.provides.%s = %q is not a path inside the package",
-				ErrInvalid,
-				table,
-				name,
-				target,
-			)
+// checkProvides checks the names a tool is run by and where each is, and returns
+// them by name. An entry writes a name with its path, or a path with the list of
+// the names it answers to: the value tells which, a string or a list.
+func checkProvides(table string, written map[string]any) (map[string]string, error) {
+	provides := make(map[string]string, len(written))
+
+	for key, value := range written {
+		names, target, err := providedBy(table, key, value)
+		if err != nil {
+			return nil, err
 		}
 
-		if err := checkPlaceholders(table+".provides."+name, target, assetPlaceholders()...); err != nil {
-			return err
+		for _, name := range names {
+			if _, twice := provides[name]; twice {
+				return nil, fmt.Errorf("%w: %s.provides names %q twice", ErrInvalid, table, name)
+			}
+
+			provides[name] = target
+
+			if err := checkProvided(table, name, target); err != nil {
+				return nil, err
+			}
 		}
 	}
 
-	return nil
+	return provides, nil
+}
+
+// providedBy reads one key of provides and its value: the names, and the path
+// they are at.
+func providedBy(table, key string, value any) ([]string, string, error) {
+	switch value := value.(type) {
+	case string:
+		return []string{key}, value, nil
+	case []any:
+		if len(value) == 0 {
+			return nil, "", fmt.Errorf("%w: %s.provides: %q answers to no name", ErrInvalid, table, key)
+		}
+
+		names := make([]string, 0, len(value))
+
+		for _, each := range value {
+			name, isName := each.(string)
+			if !isName {
+				return nil, "", fmt.Errorf("%w: %s.provides: %q answers to %v, which is not a name",
+					ErrInvalid, table, key, each)
+			}
+
+			names = append(names, name)
+		}
+
+		return names, key, nil
+	default:
+		return nil, "", fmt.Errorf("%w: %s.provides.%s is neither a path nor a list of names", ErrInvalid, table, key)
+	}
+}
+
+// checkProvided checks one name a tool is run by and where it is.
+func checkProvided(table, name, target string) error {
+	switch {
+	case !providedName.MatchString(name):
+		return fmt.Errorf("%w: %s.provides: %q is not a command's name", ErrInvalid, table, name)
+	case target == "" || strings.Contains(target, `\`) || path.IsAbs(target) || path.Clean(target) != target ||
+		target == ".." || strings.HasPrefix(target, "../"):
+		return fmt.Errorf("%w: %s.provides.%s = %q is not a path inside the package", ErrInvalid, table, name, target)
+	}
+
+	return checkPlaceholders(table+".provides."+name, target, assetPlaceholders()...)
 }
 
 // checkNames checks the publisher's names for operating systems (kind "os") or
