@@ -178,6 +178,10 @@ func checkOverride(where string, differs override) (Override, error) {
 		return Override{}, err
 	}
 
+	if err := checkPattern(where+".source", differs.Source); err != nil {
+		return Override{}, err
+	}
+
 	checked := Override{Source: differs.Source, Unpack: differs.Unpack}
 
 	// No word on what is provided stays nil: an empty map would provide nothing

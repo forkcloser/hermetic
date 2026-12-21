@@ -302,6 +302,11 @@ func (r Resolver) asset(
 	target platform.Platform,
 	exchange fetch.Level,
 ) (lockfile.Asset, bool, error) {
+	entry, err := r.found(ctx, entry, target, exchange)
+	if err != nil {
+		return lockfile.Asset{}, false, err
+	}
+
 	described := entry.Asset(target)
 	address, provides := described.URL, described.Provides
 

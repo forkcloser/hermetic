@@ -344,7 +344,10 @@ What is not there:
   (`unsealed`), nothing makes a project's names fail instead of standing aside
   (`fallthrough = "never"`). A link nothing provides any more stays. `allow` asks
   nothing: running it is the approval.
-- No registries: `source` is an https URL pattern.
+- No registries: `source` is an https URL pattern. Its file's name may hold
+  `*`, any run of characters, for a release of GitHub whose file is not named
+  from its version alone (`Git-*-64-bit.tar.bz2`): the name is found among the
+  release's files, exactly one answering, and the lock records it.
 - `tar.gz`, `tar.xz`, `tar.bz2`, `tar.zst`, `zip` and single-file assets unpack;
   nothing else does. A hard link in a tar archive is a file with the content of
   the one it names. A symbolic link that points out of what it unpacks to is
