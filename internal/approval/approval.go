@@ -108,7 +108,7 @@ func newer(name, allowed, current string) error {
 	was, ordered := version.Parse(allowed)
 	now, alsoOrdered := version.Parse(current)
 
-	if !ordered || !alsoOrdered {
+	if !ordered || !alsoOrdered || !now.Comparable(was) {
 		return fmt.Errorf("%w: %s was allowed at %s and is now at %s, which cannot be ordered",
 			ErrNotAllowed, name, allowed, current)
 	}

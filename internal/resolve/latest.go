@@ -79,7 +79,7 @@ func (r Resolver) Latest(
 		written, isVersion := entry.VersionOf(release.Tag)
 		parsed, isOrdered := version.Parse(written)
 
-		if !isVersion || !isOrdered || release.Prerelease || !parsed.Stable() {
+		if !isVersion || !isOrdered || !parsed.Comparable(current) || release.Prerelease || !parsed.Stable() {
 			continue
 		}
 
@@ -123,7 +123,7 @@ func (r Resolver) tagged(
 		written, isVersion := entry.VersionOf(tag)
 		parsed, isOrdered := version.Parse(written)
 
-		if isVersion && isOrdered && parsed.Stable() && parsed.Compare(take) > 0 {
+		if isVersion && isOrdered && parsed.Comparable(current) && parsed.Stable() && parsed.Compare(take) > 0 {
 			latest.Take, take = &Published{Version: written}, parsed
 		}
 	}

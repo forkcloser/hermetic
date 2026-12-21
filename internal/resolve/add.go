@@ -197,7 +197,9 @@ func (r Resolver) newest(releases []github.Release, cooldown time.Duration) (*gi
 		_, written := splitTag(each.Tag)
 
 		parsed, ordered := version.Parse(written)
-		if !ordered || each.Prerelease || !parsed.Stable() {
+		// With no version to go by, nothing says which words are the
+		// project's: numbers alone are ordered.
+		if !ordered || !parsed.Plain() || each.Prerelease || !parsed.Stable() {
 			continue
 		}
 
