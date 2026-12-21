@@ -557,6 +557,49 @@ func TestUnpack(t *testing.T) {
 	}
 }
 
+// A tar archive's hard link is a second name for a file: the tree holds a file
+// there, and is the tree of an archive that packed the content twice.
+func TestUnpackAHardLink(t *testing.T) {
+	t.Parallel()
+
+	held := open(t)
+
+	linked, err := held.Unpack(t.Context(), held.put(t, targz(t,
+		item{name: "tool/bin/tool", mode: 0o755, body: "#!/bin/sh\necho tool\n"},
+		item{name: "tool/bin/other", kind: tar.TypeLink, target: "tool/bin/tool"},
+	)), store.FormatTarGz, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tree, found, err := held.Tree(linked)
+	if !found || err != nil {
+		t.Fatalf("Tree = %q, %v, %v", tree, found, err)
+	}
+
+	other := filepath.Join(tree, "tool", "bin", "other")
+
+	if read, readErr := os.ReadFile(other); readErr != nil || string(read) != "#!/bin/sh\necho tool\n" {
+		t.Errorf("tool/bin/other holds %q, %v", read, readErr)
+	}
+
+	if mode := modeOf(t, other); mode != onDisk(0o500) {
+		t.Errorf("tool/bin/other has mode %v, want an executable", mode)
+	}
+
+	copied, err := held.Unpack(t.Context(), held.put(t, targz(t,
+		item{name: "tool/bin/other", mode: 0o755, body: "#!/bin/sh\necho tool\n"},
+		item{name: "tool/bin/tool", mode: 0o755, body: "#!/bin/sh\necho tool\n"},
+	)), store.FormatTarGz, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if copied != linked {
+		t.Errorf("the content packed twice has digest %s, and linked %s", copied, linked)
+	}
+}
+
 // A tree is what an archive holds, whatever the archive: the lock's tree digest
 // does not change when a publisher changes its packaging.
 func TestATreeOutlivesItsBlob(t *testing.T) {
@@ -815,24 +858,29 @@ func TestUnpackRefuses(t *testing.T) {
 		items []item
 		want  error
 	}{
-		"a path that climbs out":     {[]item{{name: "../outside"}}, store.ErrUnsafe},
-		"a path that climbs, deeper": {[]item{{name: "tool/../../outside"}}, store.ErrUnsafe},
-		"an absolute path":           {[]item{{name: "/etc/passwd"}}, store.ErrUnsafe},
-		"a path with a backslash":    {[]item{{name: `tool\bin\tool`}}, store.ErrUnsafe},
-		"a path that is not clean":   {[]item{{name: "tool//bin/./tool"}}, store.ErrUnsafe},
-		"a directory above the tree": {[]item{{name: "../", kind: tar.TypeDir}}, store.ErrUnsafe},
-		"a link to an absolute path": {[]item{{name: "sh", kind: tar.TypeSymlink, target: "/bin/sh"}}, store.ErrUnsafe},
-		"a link that climbs out":     {[]item{{name: "bin/sh", kind: tar.TypeSymlink, target: "../../sh"}}, store.ErrUnsafe},
-		"a link to nothing":          {[]item{{name: "sh", kind: tar.TypeSymlink}}, store.ErrUnsafe},
-		"a file under a link":        {[]item{{name: "bin", kind: tar.TypeSymlink, target: "sbin"}, {name: "bin/tool"}}, store.ErrUnsafe},
-		"a file under a file":        {[]item{{name: "bin"}, {name: "bin/tool"}}, store.ErrUnsafe},
-		"a hard link":                {[]item{{name: "tool"}, {name: "other", kind: tar.TypeLink, target: "tool"}}, store.ErrUnsupported},
-		"a device":                   {[]item{{name: "null", kind: tar.TypeChar}}, store.ErrUnsupported},
-		"a pipe":                     {[]item{{name: "pipe", kind: tar.TypeFifo}}, store.ErrUnsupported},
-		"the same file twice":        {[]item{{name: "tool"}, {name: "tool"}}, store.ErrUnsupported},
-		"a link over a file":         {[]item{{name: "tool"}, {name: "tool", kind: tar.TypeSymlink, target: "other"}}, store.ErrUnsupported},
-		"directories and nothing in": {[]item{{name: "tool/", kind: tar.TypeDir}}, store.ErrUnsupported},
-		"nothing at all":             {nil, store.ErrUnsupported},
+		"a path that climbs out":      {[]item{{name: "../outside"}}, store.ErrUnsafe},
+		"a path that climbs, deeper":  {[]item{{name: "tool/../../outside"}}, store.ErrUnsafe},
+		"an absolute path":            {[]item{{name: "/etc/passwd"}}, store.ErrUnsafe},
+		"a path with a backslash":     {[]item{{name: `tool\bin\tool`}}, store.ErrUnsafe},
+		"a path that is not clean":    {[]item{{name: "tool//bin/./tool"}}, store.ErrUnsafe},
+		"a directory above the tree":  {[]item{{name: "../", kind: tar.TypeDir}}, store.ErrUnsafe},
+		"a link to an absolute path":  {[]item{{name: "sh", kind: tar.TypeSymlink, target: "/bin/sh"}}, store.ErrUnsafe},
+		"a link that climbs out":      {[]item{{name: "bin/sh", kind: tar.TypeSymlink, target: "../../sh"}}, store.ErrUnsafe},
+		"a link to nothing":           {[]item{{name: "sh", kind: tar.TypeSymlink}}, store.ErrUnsafe},
+		"a file under a link":         {[]item{{name: "bin", kind: tar.TypeSymlink, target: "sbin"}, {name: "bin/tool"}}, store.ErrUnsafe},
+		"a file under a file":         {[]item{{name: "bin"}, {name: "bin/tool"}}, store.ErrUnsafe},
+		"a hard link to nothing":      {[]item{{name: "other", kind: tar.TypeLink, target: "tool"}}, store.ErrUnsupported},
+		"a hard link to what follows": {[]item{{name: "other", kind: tar.TypeLink, target: "tool"}, {name: "tool"}}, store.ErrUnsupported},
+		"a hard link to a link":       {[]item{{name: "tool"}, {name: "sh", kind: tar.TypeSymlink, target: "tool"}, {name: "other", kind: tar.TypeLink, target: "sh"}}, store.ErrUnsupported},
+		"a hard link to a directory":  {[]item{{name: "bin/", kind: tar.TypeDir}, {name: "bin/tool"}, {name: "other", kind: tar.TypeLink, target: "bin"}}, store.ErrUnsupported},
+		"a hard link that climbs out": {[]item{{name: "tool"}, {name: "other", kind: tar.TypeLink, target: "../tool"}}, store.ErrUnsafe},
+		"a hard link over a file":     {[]item{{name: "tool"}, {name: "other"}, {name: "other", kind: tar.TypeLink, target: "tool"}}, store.ErrUnsupported},
+		"a device":                    {[]item{{name: "null", kind: tar.TypeChar}}, store.ErrUnsupported},
+		"a pipe":                      {[]item{{name: "pipe", kind: tar.TypeFifo}}, store.ErrUnsupported},
+		"the same file twice":         {[]item{{name: "tool"}, {name: "tool"}}, store.ErrUnsupported},
+		"a link over a file":          {[]item{{name: "tool"}, {name: "tool", kind: tar.TypeSymlink, target: "other"}}, store.ErrUnsupported},
+		"directories and nothing in":  {[]item{{name: "tool/", kind: tar.TypeDir}}, store.ErrUnsupported},
+		"nothing at all":              {nil, store.ErrUnsupported},
 	} {
 		t.Run(title, func(t *testing.T) {
 			t.Parallel()
