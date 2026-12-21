@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/forkcloser/hermetic/internal/describe"
-	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
 )
@@ -37,13 +36,12 @@ type At struct {
 // file is [ErrDescription]. The entry names no evidence: that is its owner's
 // to say.
 func (r Resolver) DescribeAt(ctx context.Context, wanted At) (manifest.Tool, error) {
-	exchange := fetch.LevelOf(wanted.OptOut)
 	dir, base := path.Split(wanted.Address)
 
 	names := make([]string, 0, len(wanted.Platforms))
 
 	for _, target := range wanted.Platforms {
-		name, err := r.beside(ctx, dir, base, wanted.Version, target, exchange)
+		name, err := r.beside(ctx, dir, base, wanted.Version, target)
 		if err != nil {
 			return manifest.Tool{}, err
 		}
@@ -75,7 +73,7 @@ func (r Resolver) DescribeAt(ctx context.Context, wanted At) (manifest.Tool, err
 	}
 
 	_, err := r.provides(ctx, &entry, wanted.Version,
-		Wanted{Name: wanted.Name, Platforms: wanted.Platforms}, exchange)
+		Wanted{Name: wanted.Name, Platforms: wanted.Platforms})
 	if err != nil {
 		return manifest.Tool{}, err
 	}
@@ -86,7 +84,7 @@ func (r Resolver) DescribeAt(ctx context.Context, wanted At) (manifest.Tool, err
 // beside finds the name of a platform's file in the directory of the one
 // given: the first of the names it may have that the publisher serves.
 func (r Resolver) beside(
-	ctx context.Context, dir, base, version string, target platform.Platform, exchange fetch.Level,
+	ctx context.Context, dir, base, version string, target platform.Platform,
 ) (string, error) {
 	candidates, platformed := describe.Beside(base, version, target)
 	if !platformed || len(candidates) == 0 {
@@ -98,7 +96,7 @@ func (r Resolver) beside(
 			return name, nil
 		}
 
-		content, err := r.Fetch.Get(ctx, dir+name, exchange)
+		content, err := r.Fetch.Get(ctx, dir+name)
 
 		switch {
 		case errors.Is(err, fs.ErrNotExist):

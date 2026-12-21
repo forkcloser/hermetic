@@ -7,6 +7,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -86,6 +87,14 @@ type Server struct {
 func Serve(t *testing.T, assets map[string][]byte) *Server {
 	t.Helper()
 
+	return ServeOffering(t, assets)
+}
+
+// ServeOffering is [Serve] for a server that agrees on a key over one of
+// exchanges and no other, and over any Go has when none is named.
+func ServeOffering(t *testing.T, assets map[string][]byte, exchanges ...tls.CurveID) *Server {
+	t.Helper()
+
 	served := &Server{
 		assets: map[string][]byte{}, requests: map[string]int{}, authorizations: map[string]string{},
 		Roots: x509.NewCertPool(),
@@ -95,6 +104,7 @@ func Serve(t *testing.T, assets map[string][]byte) *Server {
 
 	server := httptest.NewUnstartedServer(http.HandlerFunc(served.answer))
 	server.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)
+	server.TLS = &tls.Config{CurvePreferences: exchanges, MinVersion: tls.VersionTLS12}
 	server.StartTLS()
 	t.Cleanup(server.Close)
 

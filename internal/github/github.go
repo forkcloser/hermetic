@@ -79,7 +79,6 @@ func (c Client) Attestations(
 	ctx context.Context,
 	repo string,
 	file digest.Digest,
-	exchange fetch.Level,
 ) ([][]byte, error) {
 	if !Repository(repo) {
 		return nil, fmt.Errorf("%w: %q is not a repository of GitHub", ErrAnswer, repo)
@@ -87,7 +86,7 @@ func (c Client) Attestations(
 
 	address := fmt.Sprintf("%s/repos/%s/attestations/%s?per_page=%d", c.API, repo, file, page)
 
-	content, err := c.Fetch.Read(ctx, address, exchange, maxAnswer)
+	content, err := c.Fetch.Read(ctx, address, maxAnswer)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("%w: GitHub holds none in %s for %s", ErrNone, repo, file)
 	}
@@ -115,7 +114,7 @@ func (c Client) Attestations(
 	bundles := make([][]byte, 0, len(answered.Attestations))
 
 	for _, each := range answered.Attestations {
-		bundle, err := c.bundle(ctx, each.Bundle, each.BundleURL, exchange)
+		bundle, err := c.bundle(ctx, each.Bundle, each.BundleURL)
 		if err != nil {
 			return nil, err
 		}
@@ -132,7 +131,6 @@ func (c Client) bundle(
 	ctx context.Context,
 	inline json.RawMessage,
 	address string,
-	exchange fetch.Level,
 ) ([]byte, error) {
 	if len(inline) > 0 && string(inline) != "null" {
 		return inline, nil
@@ -142,7 +140,7 @@ func (c Client) bundle(
 		return nil, fmt.Errorf("%w: an attestation with no bundle and no address of one", ErrAnswer)
 	}
 
-	compressed, err := c.Fetch.Read(ctx, address, exchange, maxBundle)
+	compressed, err := c.Fetch.Read(ctx, address, maxBundle)
 	if err != nil {
 		return nil, err
 	}

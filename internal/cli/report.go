@@ -315,6 +315,21 @@ type listReport struct {
 	Artifacts []summary `json:"artifacts"`
 	// Host is the programs of this host the project runs by name.
 	Host []hostProgram `json:"host"`
+	// Settles is the hosts the project settles for less than the hybrid key
+	// exchange with.
+	Settles []settled `json:"settles"`
+}
+
+// settled is a host the project gives a protection of the exchange up with:
+// every connection to it, for whatever package.
+type settled struct {
+	Host       string `json:"host"`
+	Protection string `json:"protection"`
+	Reason     string `json:"reason"`
+}
+
+func (s settled) line() string {
+	return strings.Join([]string{s.Host, "a host", "gives up " + s.Protection}, "\t")
 }
 
 // hostProgram is a program of the host a project runs by name: nothing of it is
@@ -346,7 +361,13 @@ func (a App) list(arguments []string) error {
 		return err
 	}
 
-	report := listReport{Schema: reportSchema, Tools: []summary{}, Artifacts: []summary{}, Host: []hostProgram{}}
+	report := listReport{
+		Schema:    reportSchema,
+		Tools:     []summary{},
+		Artifacts: []summary{},
+		Host:      []hostProgram{},
+		Settles:   []settled{},
+	}
 
 	var lines []string
 
@@ -369,6 +390,16 @@ func (a App) list(arguments []string) error {
 	for _, name := range slices.Sorted(maps.Keys(programs)) {
 		said := hostProgram{Name: name, File: programs[name]}
 		report.Host = append(report.Host, said)
+		lines = append(lines, said.line())
+	}
+
+	for _, host := range slices.Sorted(maps.Keys(found.Manifest.Hosts)) {
+		said := settled{
+			Host:       host,
+			Protection: found.Manifest.Hosts[host].GivesUp,
+			Reason:     found.Manifest.Hosts[host].Why,
+		}
+		report.Settles = append(report.Settles, said)
 		lines = append(lines, said.line())
 	}
 

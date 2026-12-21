@@ -422,6 +422,8 @@ func (a App) open(offline bool) (session, error) {
 	}
 
 	reached.project = found
+	// Whatever the project fetches is held to what it says of each host.
+	reached.fetch = reached.fetch.For(fetch.LevelsOf(found.Manifest.GivenUp()))
 
 	return reached, nil
 }
@@ -465,7 +467,9 @@ func (a App) resolver(opened session) resolve.Resolver {
 	}
 
 	if !opened.settings.Offline {
-		trust.Client = opened.fetch.HTTP(fetch.Hybrid)
+		// The trust root is the root's, read the same way for every project: no
+		// manifest settles for less with the hosts that serve it.
+		trust.Client = opened.fetch.For(nil).HTTP()
 	}
 
 	return resolve.Resolver{

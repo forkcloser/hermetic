@@ -28,7 +28,9 @@ provides = { fmt = "fmt_{os}_{arch}/bin/fmt", "fmt-lsp" = "fmt_{os}_{arch}/bin/l
 names.os = { darwin = "macOS" }
 names.arch = { amd64 = "x86_64" }
 opt-out.authenticity = "not signed, no provenance"
-opt-out.tls-classical = "example.org offers no hybrid key exchange"
+
+[opt-out.tls-classical]
+"example.org" = "it offers no hybrid key exchange"
 `
 
 func parse(t *testing.T, content string) manifest.Manifest {
@@ -78,7 +80,7 @@ func TestParse(t *testing.T) {
 	}
 
 	fmt := parsed.Tools["fmt"]
-	if fmt.Version != "v1.4.2" || fmt.Unpack != "tar.gz" || len(fmt.OptOut) != 2 {
+	if fmt.Version != "v1.4.2" || fmt.Unpack != "tar.gz" || len(fmt.OptOut) != 1 {
 		t.Errorf("tools.fmt = %+v", fmt)
 	}
 }
@@ -196,13 +198,25 @@ func TestParseRefuses(t *testing.T) {
 		"an absolute provided path":        {with(`"fmt_{os}_{arch}/bin/lsp"`, `"/bin/sh"`), manifest.ErrInvalid},
 		"a name hermetic has not":          {with(`{ darwin = "macOS" }`, `{ macos = "macOS" }`), manifest.ErrInvalid},
 		"a publisher's name, a path":       {with(`{ darwin = "macOS" }`, `{ darwin = "../x" }`), manifest.ErrInvalid},
-		"an unknown protection":            {with("opt-out.tls-classical", "opt-out.integrity"), manifest.ErrInvalid},
+		"an unknown protection":            {with("opt-out.authenticity", "opt-out.integrity"), manifest.ErrInvalid},
 		"an opt-out with no reason":        {with(`"not signed, no provenance"`, `"  "`), manifest.ErrInvalid},
-		"two levels of TLS": {
-			with("opt-out.tls-classical", "opt-out.tls-legacy = \"whatever it has\"\nopt-out.tls-classical"),
+		"a host held to two levels": {
+			valid + "\n[opt-out.tls-legacy]\n\"example.org\" = \"whatever it has\"\n", manifest.ErrInvalid,
+		},
+		"a host's protection given up by a tool": {
+			with("opt-out.authenticity", "opt-out.tls-legacy = \"whatever it has\"\nopt-out.authenticity"),
 			manifest.ErrInvalid,
 		},
-		"the opt-out that was": {with("opt-out.tls-classical", "opt-out.tls-pq"), manifest.ErrInvalid},
+		"a package's protection given up with a host": {
+			with("[opt-out.tls-classical]", "[opt-out.authenticity]"), manifest.ErrInvalid,
+		},
+		"the opt-out that was":    {with("[opt-out.tls-classical]", "[opt-out.tls-pq]"), manifest.ErrInvalid},
+		"a host with no reason":   {with(`"it offers no hybrid key exchange"`, `" "`), manifest.ErrInvalid},
+		"a host that is a URL":    {with(`"example.org" =`, `"https://example.org" =`), manifest.ErrInvalid},
+		"a host with a path":      {with(`"example.org" =`, `"example.org/fmt" =`), manifest.ErrInvalid},
+		"a host in capitals":      {with(`"example.org" =`, `"Example.org" =`), manifest.ErrInvalid},
+		"a host that is a port":   {with(`"example.org" =`, `":443" =`), manifest.ErrInvalid},
+		"a host given up as text": {with("[opt-out.tls-classical]\n", "opt-out.tls-classical = \"all of them\"\n#"), manifest.ErrInvalid},
 	} {
 		t.Run(title, func(t *testing.T) {
 			t.Parallel()
@@ -227,7 +241,7 @@ func TestDecision(t *testing.T) {
 		"a provided path":       {"/bin/lsp", "/bin/server"},
 		"a link accepted":       {`unpack = "tar.gz"`, "unpack = \"tar.gz\"\noutside-links = [\"dev/fd\"]"},
 		"a publisher's name":    {`darwin = "macOS"`, `darwin = "mac"`},
-		"an opt-out given up":   {`opt-out.tls-classical = "example.org offers no hybrid key exchange"`, ""},
+		"an opt-out given up":   {`opt-out.authenticity = "not signed, no provenance"`, ""},
 		"which name is renamed": {`names.arch = { amd64 = "x86_64" }`, `names.arch = { arm64 = "x86_64" }`},
 	} {
 		changed := parse(t, strings.Replace(valid, change[0], change[1], 1)).Tools["fmt"].Decision()
@@ -407,5 +421,46 @@ func TestAToolIsNotForThePlatformsItExcludes(t *testing.T) {
 		if _, err := manifest.Parse([]byte(excluding(written))); !errors.Is(err, manifest.ErrInvalid) {
 			t.Errorf("%s: Parse = %v; want ErrInvalid", title, err)
 		}
+	}
+}
+
+// What a project settles for with a host is the project's, for every package:
+// read with its port, and part of what is approved, its reason aside.
+func TestAHostSettledFor(t *testing.T) {
+	t.Parallel()
+
+	settled := parse(t, valid+"\n[opt-out.tls-legacy]\n\"old.example.org:8443\" = \"it has nothing better\"\n")
+
+	want := map[string]manifest.Host{
+		"example.org":          {GivesUp: manifest.OptOutTLSClassical, Why: "it offers no hybrid key exchange"},
+		"old.example.org:8443": {GivesUp: manifest.OptOutTLSLegacy, Why: "it has nothing better"},
+	}
+	if !maps.Equal(settled.Hosts, want) {
+		t.Errorf("hosts = %v, want %v", settled.Hosts, want)
+	}
+
+	if given := settled.GivenUp(); given["example.org"] != manifest.OptOutTLSClassical || len(given) != 2 {
+		t.Errorf("given up = %v", given)
+	}
+
+	reference := parse(t, valid)
+
+	if settled.Decisions() == reference.Decisions() {
+		t.Error("a host settled for decides the same as none")
+	}
+
+	lower := parse(t, strings.Replace(valid, "[opt-out.tls-classical]", "[opt-out.tls-legacy]", 1))
+	if lower.Decisions() == reference.Decisions() {
+		t.Error("a host held to another level decides the same")
+	}
+
+	reworded := parse(t, strings.Replace(valid, "it offers no hybrid key exchange", "nothing better there", 1))
+	if reworded.Decisions() != reference.Decisions() {
+		t.Error("a reason reworded decides something else")
+	}
+
+	// It is no part of which bytes a package is.
+	if settled.Tools["fmt"].Decision() != parse(t, strings.Replace(valid, "[opt-out.tls-classical]\n\"example.org\" = \"it offers no hybrid key exchange\"\n", "", 1)).Tools["fmt"].Decision() {
+		t.Error("a host settled for changed a tool's decision")
 	}
 }

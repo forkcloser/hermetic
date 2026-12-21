@@ -17,7 +17,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strings"
 	"sync/atomic"
 
 	filesystem "go.farcloser.world/filesystem"
@@ -101,7 +100,7 @@ func (p Preparer) Tools(
 	lock lockfile.Lock,
 	target platform.Platform,
 ) (string, error) {
-	return p.prepare(ctx, owner, lock, target, func(string) bool { return true })
+	return p.settling(owner.Manifest.GivenUp()).prepare(ctx, owner, lock, target, func(string) bool { return true })
 }
 
 // Environment is [Preparer.Tools] for a command about to run: the store is made
@@ -119,7 +118,8 @@ func (p Preparer) Environment(
 		return p.Tools(ctx, owner, lock, target)
 	}
 
-	return p.prepare(ctx, owner, lock, target, func(name string) bool { return slices.Contains(needed, name) })
+	return p.settling(owner.Manifest.GivenUp()).
+		prepare(ctx, owner, lock, target, func(name string) bool { return slices.Contains(needed, name) })
 }
 
 // Held makes sure the store holds the tool a name of a tools directory is of,
@@ -170,16 +170,11 @@ func (p Preparer) Held(ctx context.Context, tools, name string) (string, error) 
 		return "", err
 	}
 
-	givenUp := map[string]string{}
-	for _, protection := range described.GivesUp {
-		givenUp[protection] = ""
-	}
-
 	asset := lockfile.Asset{
 		URL: described.URL, Digest: blob, Size: described.Size, Unpack: store.Format(described.Unpack), Tree: tree,
 	}
 
-	if err = p.hold(ctx, named.Package, described.Version, fetch.LevelOf(givenUp), asset, host); err != nil {
+	if err = p.settling(record.GivesUp).hold(ctx, named.Package, described.Version, asset, host); err != nil {
 		return "", err
 	}
 
@@ -189,6 +184,15 @@ func (p Preparer) Held(ctx context.Context, tools, name string) (string, error) 
 	}
 
 	return file, p.settle(dir, record)
+}
+
+// settling is the preparer that holds each host to what is given up with it,
+// and every other host to the hybrid key exchange.
+func (p Preparer) settling(givenUp map[string]string) Preparer {
+	settled := p
+	settled.Fetch = p.Fetch.For(fetch.LevelsOf(givenUp))
+
+	return settled
 }
 
 func (p Preparer) prepare(
@@ -207,13 +211,18 @@ func (p Preparer) prepare(
 	}
 
 	record := index.Tools{Hermetic: p.Self, Names: map[string]index.Name{}, Packages: map[string]index.Package{}}
+
+	if len(owner.Manifest.Hosts) > 0 {
+		record.GivesUp = owner.Manifest.GivenUp()
+	}
+
 	owners := map[string]string{}
 
 	for _, name := range published(lock, target) {
-		asset, entry := lock.Tools[name].Assets[target], owner.Manifest.Tools[name]
+		asset := lock.Tools[name].Assets[target]
 
 		if held(name) {
-			err := p.hold(ctx, name, lock.Tools[name].Version, fetch.LevelOf(entry.OptOut), asset, target)
+			err := p.hold(ctx, name, lock.Tools[name].Version, asset, target)
 			if err != nil {
 				return "", err
 			}
@@ -223,14 +232,14 @@ func (p Preparer) prepare(
 			return "", err
 		}
 
-		record.Packages[name] = described(lock.Tools[name].Version, asset, entry)
+		record.Packages[name] = described(lock.Tools[name].Version, asset)
 	}
 
 	if err := system(record, owners, owner.Manifest.System[target.OS()], target); err != nil {
 		return "", err
 	}
 
-	if err := p.artifacts(ctx, owner, lock, target); err != nil {
+	if err := p.artifacts(ctx, lock, target); err != nil {
 		return "", err
 	}
 
@@ -269,14 +278,10 @@ func system(record index.Tools, owners, programs map[string]string, target platf
 }
 
 // described is a package as a tools directory records it.
-func described(version string, asset lockfile.Asset, entry manifest.Tool) index.Package {
-	givenUp := slices.DeleteFunc(slices.Sorted(maps.Keys(entry.OptOut)), func(protection string) bool {
-		return !strings.HasPrefix(protection, "tls-")
-	})
-
+func described(version string, asset lockfile.Asset) index.Package {
 	return index.Package{
 		Version: version, URL: asset.URL, Digest: asset.Digest.String(), Size: asset.Size,
-		Unpack: string(asset.Unpack), Tree: asset.Tree.String(), GivesUp: givenUp,
+		Unpack: string(asset.Unpack), Tree: asset.Tree.String(),
 	}
 }
 
@@ -333,18 +338,11 @@ func published(lock lockfile.Lock, target platform.Platform) []string {
 
 // artifacts makes sure the store holds every artifact of the project: the same
 // file on every platform, which provides no name.
-func (p Preparer) artifacts(
-	ctx context.Context,
-	owner project.Project,
-	lock lockfile.Lock,
-	target platform.Platform,
-) error {
+func (p Preparer) artifacts(ctx context.Context, lock lockfile.Lock, target platform.Platform) error {
 	for _, name := range slices.Sorted(maps.Keys(lock.Artifacts)) {
 		kept := lock.Artifacts[name]
 
-		level := fetch.LevelOf(owner.Manifest.Artifacts[name].OptOut)
-
-		if err := p.hold(ctx, name, kept.Version, level, kept.Asset, target); err != nil {
+		if err := p.hold(ctx, name, kept.Version, kept.Asset, target); err != nil {
 			return err
 		}
 	}
@@ -390,7 +388,6 @@ func claim(owners map[string]string, provided, tool string, from manifest.Manife
 func (p Preparer) hold(
 	ctx context.Context,
 	name, version string,
-	level fetch.Level,
 	asset lockfile.Asset,
 	target platform.Platform,
 ) error {
@@ -415,7 +412,7 @@ func (p Preparer) hold(
 	} else if !held {
 		p.Report(fmt.Sprintf("fetching %s %s (%s)", name, version, target))
 
-		if err := p.fetch(ctx, level, asset); err != nil {
+		if err := p.fetch(ctx, asset); err != nil {
 			return fmt.Errorf("%s %s (%s): %w", name, version, target, err)
 		}
 	}
@@ -440,8 +437,8 @@ func (p Preparer) hold(
 
 // fetch gets one file into the store, held to the digest and size the lock
 // records.
-func (p Preparer) fetch(ctx context.Context, level fetch.Level, asset lockfile.Asset) error {
-	content, err := p.Fetch.Get(ctx, asset.URL, level)
+func (p Preparer) fetch(ctx context.Context, asset lockfile.Asset) error {
+	content, err := p.Fetch.Get(ctx, asset.URL)
 	if err != nil {
 		return err
 	}

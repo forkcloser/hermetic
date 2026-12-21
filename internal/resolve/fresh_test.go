@@ -198,7 +198,7 @@ func TestTheSameVersionDescribedOtherwiseNeedsNone(t *testing.T) {
 
 	described := rigged.at(t, "1.5.0", `path = ["{project}/bin"]`)
 	entry := described.Tools["fmt"]
-	entry.OptOut = map[string]string{manifest.OptOutAuthenticity: "x", manifest.OptOutTLSClassical: "y"}
+	entry.OptOut = map[string]string{manifest.OptOutAuthenticity: "x"}
 	described.Tools["fmt"] = entry
 
 	if _, err := rigged.resolver.Lock(t.Context(), described, locked, resolve.Allowed{}); err != nil {

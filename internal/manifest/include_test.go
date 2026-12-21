@@ -2,6 +2,7 @@ package manifest_test
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"testing"
@@ -72,6 +73,7 @@ pass-env = ["TOKEN"]
 		"a variable":        "env = { MODE = \"plain\" }\n",
 		"a passed variable": "pass-env = [\"TOKEN\"]\n",
 		"a directory":       "path = [\"{project}/scripts\"]\n",
+		"a host":            "[opt-out.tls-legacy]\n\"old.example.org\" = \"it has nothing better\"\n",
 	} {
 		with, mergeErr := merge(parse(header+including), parse(header+content))
 		if mergeErr != nil {
@@ -87,6 +89,30 @@ pass-env = ["TOKEN"]
 	other := parse(header + "env = { MODE = \"other\" }\n" + including)
 	if _, err = merge(other, base); !errors.Is(err, manifest.ErrInvalid) {
 		t.Errorf("a variable set two ways: %v, want %v", err, manifest.ErrInvalid)
+	}
+
+	// A host is held to one level: said twice the same it is said once, with
+	// the reason the project gave, and at two levels nothing decides which.
+	legacy := "\n[opt-out.tls-legacy]\n\"old.example.org\" = \"%s\"\n"
+
+	twice, err := merge(
+		parse(header+including+fmt.Sprintf(legacy, "the project's reason")),
+		parse(header+fmt.Sprintf(legacy, "the include's")+"\"other.example.org\" = \"the include's\"\n"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := map[string]manifest.Host{
+		"old.example.org":   {GivesUp: manifest.OptOutTLSLegacy, Why: "the project's reason"},
+		"other.example.org": {GivesUp: manifest.OptOutTLSLegacy, Why: "the include's"},
+	}; !maps.Equal(twice.Hosts, want) {
+		t.Errorf("merged hosts = %v, want %v", twice.Hosts, want)
+	}
+
+	classical := parse(header + including + "\n[opt-out.tls-classical]\n\"old.example.org\" = \"a long curve\"\n")
+	if _, err = merge(classical, parse(header+fmt.Sprintf(legacy, "x"))); !errors.Is(err, manifest.ErrInvalid) {
+		t.Errorf("a host held to two levels: %v, want %v", err, manifest.ErrInvalid)
 	}
 
 	// A package an include's variable names is one the project may not have.

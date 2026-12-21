@@ -41,6 +41,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -65,22 +66,36 @@ const (
 	Schema = 1
 )
 
-// Protections a tool's entry can give up, each with a reason.
+// Protections a manifest can give up, each with a reason.
 const (
-	// OptOutAuthenticity gives up evidence that the publisher released the bytes.
+	// OptOutAuthenticity gives up, for one package, evidence that the publisher
+	// released the bytes.
 	OptOutAuthenticity = "authenticity"
-	// OptOutTLSClassical settles, for the tool's hosts, for TLS 1.3 with a key
+	// OptOutTLSClassical settles, with one host, for TLS 1.3 with a key
 	// exchange on the curve P-384 or P-521 alone: it gives up the post-quantum
 	// hybrid exchange.
 	OptOutTLSClassical = "tls-classical"
-	// OptOutTLSLegacy settles, for the tool's hosts, for TLS as Go defaults it:
-	// it gives up TLS 1.3 and the long curves as well.
+	// OptOutTLSLegacy settles, with one host, for TLS as Go defaults it: it
+	// gives up TLS 1.3 and the long curves as well.
 	OptOutTLSLegacy = "tls-legacy"
 )
 
-// Protections is every protection an entry can give up.
+// Protections is every protection a package's entry can give up.
 func Protections() []string {
-	return []string{OptOutAuthenticity, OptOutTLSClassical, OptOutTLSLegacy}
+	return []string{OptOutAuthenticity}
+}
+
+// HostProtections is every protection a manifest can give up with a host.
+func HostProtections() []string {
+	return []string{OptOutTLSClassical, OptOutTLSLegacy}
+}
+
+// Host is what a project settles for with one host.
+type Host struct {
+	// GivesUp is the protection given up, one of [HostProtections].
+	GivesUp string
+	// Why is the reason the manifest gives.
+	Why string
 }
 
 var (
@@ -106,6 +121,10 @@ type Manifest struct {
 	// operating system, as Go names it, then by name, the file each is. Nothing
 	// else of the host is on the sealed PATH.
 	System map[string]map[string]string
+	// Hosts is the hosts the project settles for less than the hybrid key
+	// exchange with, by host as a URL writes it. Every connection to one, for
+	// whatever package, is held to what it says, and to nothing less.
+	Hosts map[string]Host
 	// Requires is the hermetic the project relies on, as written (">= 1.2.3"),
 	// or empty.
 	Requires string
@@ -184,6 +203,7 @@ type file struct {
 	PassEnv   []string                     `toml:"pass-env"`
 	Path      []string                     `toml:"path"`
 	System    map[string]map[string]string `toml:"system"`
+	OptOut    map[string]map[string]string `toml:"opt-out"`
 	Requires  requires                     `toml:"requires"`
 	Cooldown  map[string]string            `toml:"cooldown"`
 	Tools     map[string]tool              `toml:"tools"`
@@ -263,11 +283,13 @@ func Parse(content []byte) (Manifest, error) {
 		return Manifest{}, err
 	}
 
-	if err := checkEnvironment(read.Env, read.PassEnv); err != nil {
+	hosts, err := checkHosts(read.OptOut)
+	if err != nil {
 		return Manifest{}, err
 	}
 
-	if err := errors.Join(checkPath(read.Path), checkSystem(read.System)); err != nil {
+	err = errors.Join(checkEnvironment(read.Env, read.PassEnv), checkPath(read.Path), checkSystem(read.System))
+	if err != nil {
 		return Manifest{}, err
 	}
 
@@ -277,8 +299,15 @@ func Parse(content []byte) (Manifest, error) {
 	}
 
 	parsed := Manifest{
-		Platforms: platforms, Env: read.Env, PassEnv: read.PassEnv, Path: read.Path,
-		System: read.System, Requires: read.Requires.Hermetic, Cooldown: cooldown, Tools: map[string]Tool{},
+		Platforms: platforms,
+		Env:       read.Env,
+		PassEnv:   read.PassEnv,
+		Path:      read.Path,
+		System:    read.System,
+		Hosts:     hosts,
+		Requires:  read.Requires.Hermetic,
+		Cooldown:  cooldown,
+		Tools:     map[string]Tool{},
 		Artifacts: map[string]Tool{},
 	}
 
@@ -315,6 +344,17 @@ const (
 	tableTools     = "tools"
 	tableArtifacts = "artifacts"
 )
+
+// GivenUp is the protection given up with each host of [Manifest.Hosts].
+func (m Manifest) GivenUp() map[string]string {
+	givenUp := make(map[string]string, len(m.Hosts))
+
+	for host, settled := range m.Hosts {
+		givenUp[host] = settled.GivesUp
+	}
+
+	return givenUp
+}
 
 // Package is the entry of a tool or of an artifact, by its name: the two share
 // their names, and what moves a version or reads an entry does not tell them
@@ -689,6 +729,9 @@ func checkNames(table, kind string, renamed map[string]string) error {
 func checkOptOuts(table string, optOuts map[string]string) error {
 	for protection, reason := range optOuts {
 		switch {
+		case slices.Contains(HostProtections(), protection):
+			return fmt.Errorf("%w: %s.opt-out.%s: what is given up with a host is said once, for the project: "+
+				"[opt-out.%s], then \"<host>\" = \"<why>\"", ErrInvalid, table, protection, protection)
 		case !slices.Contains(Protections(), protection):
 			return fmt.Errorf("%w: %s.opt-out.%s is not a protection (%s)",
 				ErrInvalid, table, protection, strings.Join(Protections(), ", "))
@@ -697,13 +740,43 @@ func checkOptOuts(table string, optOuts map[string]string) error {
 		}
 	}
 
-	_, classical := optOuts[OptOutTLSClassical]
-	if _, legacy := optOuts[OptOutTLSLegacy]; classical && legacy {
-		return fmt.Errorf("%w: %s.opt-out names %s and %s: the hosts are held to one level, and %s gives up "+
-			"what %s does", ErrInvalid, table, OptOutTLSClassical, OptOutTLSLegacy, OptOutTLSLegacy, OptOutTLSClassical)
+	return nil
+}
+
+// checkHosts reads the hosts a manifest settles for less with: a table for each
+// protection, a reason for each host.
+func checkHosts(read map[string]map[string]string) (map[string]Host, error) {
+	var hosts map[string]Host
+
+	for _, protection := range slices.Sorted(maps.Keys(read)) {
+		if !slices.Contains(HostProtections(), protection) {
+			return nil, fmt.Errorf("%w: opt-out.%s is not a protection given up with a host (%s)",
+				ErrInvalid, protection, strings.Join(HostProtections(), ", "))
+		}
+
+		for host, why := range read[protection] {
+			parsed, err := url.Parse("https://" + host)
+
+			switch had, twice := hosts[host]; {
+			case err != nil || parsed.Host != host || parsed.Hostname() == "" || host != strings.ToLower(host):
+				return nil, fmt.Errorf("%w: opt-out.%s: %q is not a host as a URL writes it, in lower case",
+					ErrInvalid, protection, host)
+			case strings.TrimSpace(why) == "":
+				return nil, fmt.Errorf("%w: opt-out.%s.%q gives no reason", ErrInvalid, protection, host)
+			case twice:
+				return nil, fmt.Errorf("%w: opt-out: %s is under %s and %s: a host is held to one level",
+					ErrInvalid, host, had.GivesUp, protection)
+			}
+
+			if hosts == nil {
+				hosts = map[string]Host{}
+			}
+
+			hosts[host] = Host{GivesUp: protection, Why: why}
+		}
 	}
 
-	return nil
+	return hosts, nil
 }
 
 // Decision is the digest of what the tool's entry decides about which bytes the

@@ -13,7 +13,6 @@ import (
 	"go.farcloser.world/trust/minisign"
 
 	"github.com/forkcloser/hermetic/internal/digest"
-	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/verify"
@@ -31,12 +30,11 @@ func (r Resolver) authenticate(
 	target platform.Platform,
 	file string,
 	blob digest.Digest,
-	exchange fetch.Level,
 ) (bool, error) {
 	provenance := false
 
 	if who := entry.Authenticity.Attestation; who != nil {
-		built, err := r.attested(ctx, identity(*who, entry.Ref(who.Source)), blob, exchange)
+		built, err := r.attested(ctx, identity(*who, entry.Ref(who.Source)), blob)
 		if err != nil {
 			return false, fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceAttestation, err)
 		}
@@ -54,7 +52,6 @@ func (r Resolver) authenticate(
 			checksums,
 			file,
 			blob,
-			exchange,
 		)
 		if err != nil {
 			return false, fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceSigstore, err)
@@ -63,7 +60,7 @@ func (r Resolver) authenticate(
 		provenance = provenance || statement.Provenance()
 	}
 
-	if err := r.keyed(ctx, entry, target, file, blob, exchange); err != nil {
+	if err := r.keyed(ctx, entry, target, file, blob); err != nil {
 		return false, err
 	}
 
@@ -79,12 +76,11 @@ func (r Resolver) keyed(
 	target platform.Platform,
 	file string,
 	blob digest.Digest,
-	exchange fetch.Level,
 ) error {
 	if signed := entry.Authenticity.Minisign; signed != nil {
 		signature, checksums := entry.Minisigned(target)
 
-		if err := r.minisigned(ctx, signed.Key, signature, checksums, file, blob, exchange); err != nil {
+		if err := r.minisigned(ctx, signed.Key, signature, checksums, file, blob); err != nil {
 			return fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceMinisign, err)
 		}
 	}
@@ -92,7 +88,7 @@ func (r Resolver) keyed(
 	if signed := entry.Authenticity.OpenPGP; signed != nil {
 		signature, checksums, key := entry.OpenPGPSigned(target)
 
-		err := r.openPGPSigned(ctx, pgp{signed.Fingerprint, key, signature, checksums}, file, blob, exchange)
+		err := r.openPGPSigned(ctx, pgp{signed.Fingerprint, key, signature, checksums}, file, blob)
 		if err != nil {
 			return fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceOpenPGP, err)
 		}
@@ -101,14 +97,14 @@ func (r Resolver) keyed(
 	if signed := entry.Authenticity.CMS; signed != nil {
 		signature, root, timestampRoot := entry.CMSSigned(target)
 
-		err := r.cmsSigned(ctx, *signed, cmsServed{signature, root, timestampRoot}, blob, exchange)
+		err := r.cmsSigned(ctx, *signed, cmsServed{signature, root, timestampRoot}, blob)
 		if err != nil {
 			return fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceCMS, err)
 		}
 	}
 
 	if from := entry.Authenticity.Release; from != nil {
-		if err := r.released(ctx, *from, entry.Release(), blob, exchange); err != nil {
+		if err := r.released(ctx, *from, entry.Release(), blob); err != nil {
 			return fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceRelease, err)
 		}
 	}
@@ -123,14 +119,13 @@ func (r Resolver) minisigned(
 	ctx context.Context,
 	publisher, signatureAddress, checksumsAddress, file string,
 	blob digest.Digest,
-	exchange fetch.Level,
 ) error {
 	key, err := minisign.ParsePublisher(publisher)
 	if err != nil {
 		return fmt.Errorf("%w: %w", verify.ErrIdentity, err)
 	}
 
-	signature, err := r.Fetch.Read(ctx, signatureAddress, exchange, maxEvidence)
+	signature, err := r.Fetch.Read(ctx, signatureAddress, maxEvidence)
 	if err != nil {
 		return err
 	}
@@ -138,7 +133,7 @@ func (r Resolver) minisigned(
 	content := trust.Content(func(into io.Writer) error { return r.Store.Digest(blob, into) })
 
 	if checksumsAddress != "" {
-		checksums, err := r.Fetch.Read(ctx, checksumsAddress, exchange, maxEvidence)
+		checksums, err := r.Fetch.Read(ctx, checksumsAddress, maxEvidence)
 		if err != nil {
 			return err
 		}
@@ -175,9 +170,8 @@ func (r Resolver) attested(
 	ctx context.Context,
 	who verify.Identity,
 	blob digest.Digest,
-	exchange fetch.Level,
 ) (bool, error) {
-	bundles, err := r.GitHub.Attestations(ctx, who.Source.Repository, blob, exchange)
+	bundles, err := r.GitHub.Attestations(ctx, who.Source.Repository, blob)
 	if err != nil {
 		return false, err
 	}
@@ -213,9 +207,8 @@ func (r Resolver) signed(
 	who verify.Identity,
 	bundleAddress, checksumsAddress, file string,
 	blob digest.Digest,
-	exchange fetch.Level,
 ) (verify.Statement, error) {
-	bundle, covered, err := r.covered(ctx, bundleAddress, checksumsAddress, file, blob, exchange)
+	bundle, covered, err := r.covered(ctx, bundleAddress, checksumsAddress, file, blob)
 	if err != nil {
 		return verify.Statement{}, err
 	}
@@ -230,9 +223,8 @@ func (r Resolver) covered(
 	ctx context.Context,
 	bundleAddress, checksumsAddress, file string,
 	blob digest.Digest,
-	exchange fetch.Level,
 ) ([]byte, digest.Digest, error) {
-	bundle, err := r.Fetch.Read(ctx, bundleAddress, exchange, maxEvidence)
+	bundle, err := r.Fetch.Read(ctx, bundleAddress, maxEvidence)
 	if err != nil {
 		return nil, digest.Digest{}, err
 	}
@@ -241,7 +233,7 @@ func (r Resolver) covered(
 		return bundle, blob, nil
 	}
 
-	checksums, err := r.Fetch.Read(ctx, checksumsAddress, exchange, maxEvidence)
+	checksums, err := r.Fetch.Read(ctx, checksumsAddress, maxEvidence)
 	if err != nil {
 		return nil, digest.Digest{}, err
 	}

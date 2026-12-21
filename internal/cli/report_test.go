@@ -85,6 +85,7 @@ func TestList(t *testing.T) {
 		Tools     []listed     `json:"tools"`
 		Artifacts []listed     `json:"artifacts"`
 		Host      []listedHost `json:"host"`
+		Settles   []any        `json:"settles"`
 	}](t, rigged.must("list", "--json"))
 
 	// What the project names of this host is listed with the file it runs.

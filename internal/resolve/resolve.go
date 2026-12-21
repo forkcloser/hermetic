@@ -191,7 +191,7 @@ func (r Resolver) artifact(ctx context.Context, name string, entry manifest.Tool
 
 	// An artifact is described for no platform: its description holds nothing
 	// a platform replaces.
-	asset, provenance, err := r.asset(ctx, entry, platform.Platform{}, exchange(entry))
+	asset, provenance, err := r.asset(ctx, entry, platform.Platform{})
 	if err != nil {
 		return lockfile.Artifact{}, fmt.Errorf("%s: %w", name, err)
 	}
@@ -271,8 +271,6 @@ func (r Resolver) tool(
 	entry manifest.Tool,
 	platforms []platform.Platform,
 ) (lockfile.Tool, error) {
-	exchange := exchange(entry)
-
 	resolved := lockfile.Tool{
 		Version: entry.Version, Decision: entry.Decision(), Evidence: entry.Evidence(),
 		Provenance: len(entry.Evidence()) > 0, Assets: map[platform.Platform]lockfile.Asset{},
@@ -281,7 +279,7 @@ func (r Resolver) tool(
 	for _, target := range platforms {
 		r.Report(fmt.Sprintf("resolving %s %s (%s)", name, entry.Version, target))
 
-		asset, provenance, err := r.asset(ctx, entry, target, exchange)
+		asset, provenance, err := r.asset(ctx, entry, target)
 		if err != nil {
 			return lockfile.Tool{}, fmt.Errorf("%s %s (%s): %w", name, entry.Version, target, err)
 		}
@@ -300,9 +298,8 @@ func (r Resolver) asset(
 	ctx context.Context,
 	entry manifest.Tool,
 	target platform.Platform,
-	exchange fetch.Level,
 ) (lockfile.Asset, bool, error) {
-	entry, err := r.found(ctx, entry, target, exchange)
+	entry, err := r.found(ctx, entry, target)
 	if err != nil {
 		return lockfile.Asset{}, false, err
 	}
@@ -321,7 +318,7 @@ func (r Resolver) asset(
 		return lockfile.Asset{}, false, fmt.Errorf("%w: %w", ErrDescription, err)
 	}
 
-	content, err := r.Fetch.Get(ctx, address, exchange)
+	content, err := r.Fetch.Get(ctx, address)
 	if err != nil {
 		return lockfile.Asset{}, false, err
 	}
@@ -336,7 +333,7 @@ func (r Resolver) asset(
 		return lockfile.Asset{}, false, err
 	}
 
-	provenance, err := r.authenticate(ctx, entry, target, file, blob, exchange)
+	provenance, err := r.authenticate(ctx, entry, target, file, blob)
 	if err != nil {
 		return lockfile.Asset{}, false, err
 	}

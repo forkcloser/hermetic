@@ -3,6 +3,7 @@ package cli_test
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -137,13 +138,21 @@ type rig struct {
 func newRig(t *testing.T) rig {
 	t.Helper()
 
+	return newRigOffering(t)
+}
+
+// newRigOffering is [newRig] with a publisher that agrees on a key over one of
+// exchanges alone.
+func newRigOffering(t *testing.T, exchanges ...tls.CurveID) rig {
+	t.Helper()
+
 	host, err := platform.Host()
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	asset := "/greet/v1.0.0/greet-" + host.OS() + "-" + host.Arch() + tooltest.Exe()
-	publisher := releasetest.Serve(t, map[string][]byte{asset: greeting(t)})
+	publisher := releasetest.ServeOffering(t, map[string][]byte{asset: greeting(t)}, exchanges...)
 
 	projectDir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

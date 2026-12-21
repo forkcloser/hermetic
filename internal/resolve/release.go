@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"github.com/forkcloser/hermetic/internal/digest"
-	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/manifest"
 )
 
@@ -19,9 +18,8 @@ func (r Resolver) released(
 	from manifest.Released,
 	tag string,
 	blob digest.Digest,
-	exchange fetch.Level,
 ) error {
-	bundles, err := r.GitHub.Attestations(ctx, from.Repository, blob, exchange)
+	bundles, err := r.GitHub.Attestations(ctx, from.Repository, blob)
 	if err != nil {
 		return err
 	}

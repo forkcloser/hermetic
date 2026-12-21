@@ -462,14 +462,19 @@ an approved name excepted (R7).
   with post-quantum hybrid key exchange required (H5), the forge credential per
   host, mirror rewrites and the added CA from the host configuration, and offline
   mode as an error naming the URL. The transports are `go.farcloser.world/xhttp`'s,
-  and the levels are its own: any hybrid by default; for a package that carries
-  `opt-out.tls-classical`, TLS 1.3 with the curve P-384 or P-521 alone as well;
-  for one that carries `opt-out.tls-legacy`, TLS as Go defaults it, 1.2 and the
+  and the levels are its own: any hybrid by default; for a host the project names
+  under `[opt-out.tls-classical]`, TLS 1.3 with the curve P-384 or P-521 alone as well;
+  for one it names under `[opt-out.tls-legacy]`, TLS as Go defaults it, 1.2 and the
   curves of 256 bits included. No level stands between the last two: a host
   with TLS 1.3 and nothing but X25519 or P-256 is a legacy host. A level is a
   transport's, for every connection it makes, so `fetch` keeps one transport for
-  each and picks by the package a request is for; no request falls back. The
-  error for a host that refuses names the host and the opt-outs left to it.
+  each and picks by the host of each request, the one a redirect leads to
+  included; no request falls back. The level is the host's and not a package's:
+  a package's files, its evidence and its versions come from several hosts, and
+  a weakness one of them has is no reason to accept it of the others. The trust
+  root is read at the hybrid level whatever a project says. The
+  error for a host that refuses names the host and what the manifest says to
+  settle for less with it.
   xhttp also ends an exchange the server leaves silent for a minute, the
   read of a body included, and sends a credential to its host alone, never
   after a redirect from another.
@@ -602,8 +607,9 @@ opt-out. None of them changes a requirement (principle 12).
   `ziglang.org` and sigstore's hosts accept it. Tried again on 2026-12-13, one
   exchange at a time under TLS 1.3: the two take X25519 and P-256 and nothing
   else, no hybrid and no long curve, which is below xhttp's classical level.
-  Until GitHub offers better, every package whose source is a GitHub repository
-  carries `opt-out.tls-legacy`, and says so in `list`.
+  Until GitHub offers better, a project that takes anything from GitHub names
+  the two under `[opt-out.tls-legacy]`, once, and `list` says so; the hosts
+  that serve the files themselves stay at the hybrid level.
 - **A forge credential in every recipe's environment.** Passed only where the
   project asks (R17).
 

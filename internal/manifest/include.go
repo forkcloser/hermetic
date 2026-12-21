@@ -116,7 +116,7 @@ func (m Manifest) Merge(read []Included) (Manifest, error) {
 	merged := m
 	merged.Tools, merged.Artifacts = maps.Clone(m.Tools), maps.Clone(m.Artifacts)
 	merged.Env, merged.PassEnv, merged.Path = maps.Clone(m.Env), slices.Clone(m.PassEnv), slices.Clone(m.Path)
-	merged.From = map[string]string{}
+	merged.From, merged.Hosts = map[string]string{}, maps.Clone(m.Hosts)
 	merged.System = map[string]map[string]string{}
 
 	for system, programs := range m.System {
@@ -264,6 +264,31 @@ func takeEnvironment(merged *Manifest, from Include, read Manifest) error {
 		if !slices.Contains(merged.Path, directory) {
 			merged.Path = append(merged.Path, directory)
 		}
+	}
+
+	return takeHosts(merged, from, read)
+}
+
+// takeHosts adds the hosts one include settles for less with to merged. A host
+// said twice at one level is said once, with the reason given first; at two
+// levels, nothing decides between them.
+func takeHosts(merged *Manifest, from Include, read Manifest) error {
+	for host, settled := range read.Hosts {
+		had, said := merged.Hosts[host]
+
+		switch {
+		case said && had.GivesUp != settled.GivesUp:
+			return fmt.Errorf("%w: include %q: opt-out: %s is under %s there, and under %s already",
+				ErrInvalid, from.Path, host, settled.GivesUp, had.GivesUp)
+		case said:
+			continue
+		}
+
+		if merged.Hosts == nil {
+			merged.Hosts = map[string]Host{}
+		}
+
+		merged.Hosts[host] = settled
 	}
 
 	return nil

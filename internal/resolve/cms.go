@@ -8,7 +8,6 @@ import (
 	"go.farcloser.world/trust/cms"
 
 	"github.com/forkcloser/hermetic/internal/digest"
-	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/verify"
 )
@@ -32,7 +31,6 @@ func (r Resolver) cmsSigned(
 	signed manifest.CMS,
 	served cmsServed,
 	blob digest.Digest,
-	exchange fetch.Level,
 ) error {
 	pin := cms.Pin{Root: signed.Fingerprint, CommonName: signed.CommonName, Organization: signed.Organization}
 	if signed.Timestamp != nil {
@@ -44,7 +42,7 @@ func (r Resolver) cmsSigned(
 		return fmt.Errorf("%w: %w", verify.ErrIdentity, err)
 	}
 
-	signature, err := r.Fetch.Read(ctx, served.signature, exchange, maxEvidence)
+	signature, err := r.Fetch.Read(ctx, served.signature, maxEvidence)
 	if err != nil {
 		return err
 	}
@@ -54,7 +52,7 @@ func (r Resolver) cmsSigned(
 			continue
 		}
 
-		roots, err := r.Fetch.Read(ctx, address, exchange, maxEvidence)
+		roots, err := r.Fetch.Read(ctx, address, maxEvidence)
 		if err != nil {
 			return err
 		}

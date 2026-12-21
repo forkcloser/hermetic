@@ -7,7 +7,6 @@ import (
 	"io"
 
 	"github.com/forkcloser/hermetic/internal/digest"
-	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/lockfile"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
@@ -29,7 +28,7 @@ func (r Resolver) Signers(
 	entry manifest.Tool,
 	target platform.Platform,
 ) (map[string]string, error) {
-	entry, err := r.found(ctx, entry, target, exchange(entry))
+	entry, err := r.found(ctx, entry, target)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +58,7 @@ func (r Resolver) signing(
 		return nil, fmt.Errorf("%w: %w", ErrDescription, err)
 	}
 
-	blob, err := r.held(ctx, address, exchange(entry))
+	blob, err := r.held(ctx, address)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +72,7 @@ func (r Resolver) signing(
 	if signed != nil && byWorkflow(&signed.Identity) {
 		bundleAddress, checksumsAddress := entry.Signed(target)
 
-		bundle, covered, err := r.covered(ctx, bundleAddress, checksumsAddress, file, blob, exchange(entry))
+		bundle, covered, err := r.covered(ctx, bundleAddress, checksumsAddress, file, blob)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceSigstore, err)
 		}
@@ -104,7 +103,7 @@ func (r Resolver) attesting(
 ) (string, error) {
 	source := identity(who, entry.Ref(who.Source)).Source
 
-	bundles, err := r.GitHub.Attestations(ctx, source.Repository, blob, exchange(entry))
+	bundles, err := r.GitHub.Attestations(ctx, source.Repository, blob)
 	if err != nil {
 		return "", err
 	}
@@ -113,8 +112,8 @@ func (r Resolver) attesting(
 }
 
 // held fetches a file into the store and returns its digest.
-func (r Resolver) held(ctx context.Context, address string, exchange fetch.Level) (digest.Digest, error) {
-	content, err := r.Fetch.Get(ctx, address, exchange)
+func (r Resolver) held(ctx context.Context, address string) (digest.Digest, error) {
+	content, err := r.Fetch.Get(ctx, address)
 	if err != nil {
 		return digest.Digest{}, err
 	}
