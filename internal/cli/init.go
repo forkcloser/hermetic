@@ -114,14 +114,32 @@ func (a App) unclaimed(named string) (string, error) {
 	return dir, nil
 }
 
-// The sets of programs of the host init writes for a project to run by name.
+// What init writes besides the platforms: the programs of the host a project
+// runs by name, and the hosts it settles for less than the hybrid key exchange
+// with.
 const (
 	// systemDefault is a shell, the text tools a script takes for granted, git,
-	// and on macOS what signs and packages.
+	// and on macOS what signs and packages; and GitHub's two hosts, held to
+	// what they have.
 	systemDefault = "default"
-	// systemNone is none: the project runs what it pins and nothing else.
+	// systemNone is none: the project runs what it pins and nothing else, and
+	// settles for less with no host.
 	systemNone = "none"
 )
+
+// settledHosts is the manifest's table for the hosts a project takes a
+// release from that have no hybrid key exchange: GitHub's own, and its API's.
+// The hosts that serve the files have one, and are not named.
+func settledHosts(profile string) string {
+	if profile != systemDefault {
+		return ""
+	}
+
+	const why = `it has neither a hybrid key exchange nor a long curve`
+
+	return "\n[opt-out." + manifest.OptOutTLSLegacy + "]\n" +
+		`"api.github.com" = "` + why + "\"\n" + `"github.com" = "` + why + "\"\n"
+}
 
 // hostPrograms is the default set, by operating system: the files as the
 // system itself installs them. Windows has none: its shell and its git are
@@ -195,7 +213,7 @@ func started(listed, profile string) ([]byte, error) {
 	}
 
 	content := []byte("schema = " + strconv.Itoa(manifest.Schema) + "\nplatforms = [" +
-		strings.Join(quoted, ", ") + "]\n" + hostTables(profile, systems))
+		strings.Join(quoted, ", ") + "]\n" + settledHosts(profile) + hostTables(profile, systems))
 
 	// What init writes is read as any manifest is: a platform listed twice is
 	// refused here, before a file says it.
