@@ -171,7 +171,7 @@ func TestAnOlderVersionNeedsADecision(t *testing.T) {
 	} {
 		_, err := rigged.resolver.Lock(t.Context(), rigged.at(t, version), locked, resolve.Allowed{})
 		if !errors.Is(err, resolve.ErrFreshness) || !strings.Contains(err.Error(), want) ||
-			!strings.Contains(err.Error(), "hermetic update fmt@"+version+" --allow-downgrade") {
+			!strings.Contains(err.Error(), "hermetic update --allow-downgrade fmt@"+version) {
 			t.Errorf("%s: got %v", version, err)
 		}
 
