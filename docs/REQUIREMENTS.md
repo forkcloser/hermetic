@@ -160,7 +160,9 @@ already implies, asked before any typed name resolves to the project.
   on one platform is an error unless the including entry says which include it
   overrides; an include may exclude names; the including manifest's platforms govern,
   and a tool of an include that is for none of them is not the project's.
-  Includes may nest; a cycle is an error.
+  Includes may nest; a cycle is an error. An include may be frozen by the manifest
+  that includes it: no command rewrites it or its lock, which move together with
+  whatever keeps them, and what it includes is frozen with it.
 - **M9** A directory's project is the nearest manifest above it, within its
   repository: the search stops at the repository boundary. A worktree or a nested
   clone is its own project. Nothing is inherited implicitly.

@@ -221,7 +221,13 @@ What is there, and holds:
   is the project's too: its `env` and `pass-env` are added to the project's,
   a variable two manifests set to different values being an error, and what
   it adds to `path` comes after what the project adds, in the order of the
-  includes, `{project}` being the project that includes. An include that is
+  includes, `{project}` being the project that includes. An include the
+  project does not own, a baseline kept the same in many projects, is included
+  `frozen = true`: `update` with no name leaves its packages, `update` and
+  `remove` of one refuse and say whose it is, `outdated` still says what is
+  behind, and `lock` never writes its lock, which comes with the file. An
+  entry of the project's own that `overrides` it is how one of its packages is
+  replaced. An include that is
   outside the project, or that includes what includes it, is refused. Each lock is
   resolved for its own manifest and platforms, so the lock of a baseline is the
   same in every project that carries it, and a project that needs a platform

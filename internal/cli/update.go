@@ -113,6 +113,14 @@ func (a App) update(ctx context.Context, arguments []string) error {
 
 	said := updateFlags{downgrade, noCooldown, acceptSigner}
 
+	for _, asked := range named {
+		name, _, _ := strings.Cut(asked, "@")
+
+		if err = opened.project.Frozen(name); err != nil {
+			return err
+		}
+	}
+
 	// A package is updated in the manifest that has it, and that manifest's
 	// lock with it; with none named, every manifest of the project is.
 	for _, unit := range opened.project.Units {
@@ -125,6 +133,12 @@ func (a App) update(ctx context.Context, arguments []string) error {
 		})
 
 		if len(theirs) == 0 && len(named) > 0 {
+			continue
+		}
+
+		if unit.Frozen {
+			a.report(unit.Include + " is frozen: its packages are left as they are")
+
 			continue
 		}
 
@@ -422,9 +436,15 @@ func (a App) outdatedIn(
 
 		cooldown := from.CooldownOf(resolver.Origin(entry))
 
+		// Whose it is to move, when it is not the project's.
+		whose := ""
+		if unit.Frozen {
+			whose = "; of " + unit.Include + ", frozen"
+		}
+
 		latest, err := resolver.Latest(ctx, name, entry, cooldown)
 		if errors.Is(err, resolve.ErrUnlisted) || errors.Is(err, resolve.ErrUndated) {
-			fmt.Fprintf(a.Stdout, "%s %s: %v\n", name, entry.Version, err)
+			fmt.Fprintf(a.Stdout, "%s %s: %v%s\n", name, entry.Version, err, whose)
 
 			continue
 		}
@@ -435,12 +455,12 @@ func (a App) outdatedIn(
 
 		switch {
 		case latest.Take == nil:
-			fmt.Fprintf(a.Stdout, "%s %s is the latest\n", name, entry.Version)
+			fmt.Fprintf(a.Stdout, "%s %s is the latest%s\n", name, entry.Version, whose)
 		case latest.Take.Since.IsZero():
-			fmt.Fprintf(a.Stdout, "%s %s → %s\n", name, entry.Version, latest.Take.Version)
+			fmt.Fprintf(a.Stdout, "%s %s → %s%s\n", name, entry.Version, latest.Take.Version, whose)
 		default:
-			fmt.Fprintf(a.Stdout, "%s %s → %s, published %s ago\n",
-				name, entry.Version, latest.Take.Version, resolve.Period(resolver.Age(latest.Take.Since)))
+			fmt.Fprintf(a.Stdout, "%s %s → %s, published %s ago%s\n",
+				name, entry.Version, latest.Take.Version, resolve.Period(resolver.Age(latest.Take.Since)), whose)
 		}
 
 		if latest.Waiting != nil {

@@ -17,6 +17,10 @@ type Include struct {
 	Path string
 	// Exclude is the names of its packages that are not taken.
 	Exclude []string
+	// Frozen is whether the file is not the project's to change: it and its
+	// lock move as one, with whatever keeps them, and no command of the project
+	// rewrites either.
+	Frozen bool
 }
 
 // Included is an include as read: the manifest at its path, with what that
@@ -29,6 +33,7 @@ type Included struct {
 type include struct {
 	Path    string   `toml:"path"`
 	Exclude []string `toml:"exclude"`
+	Frozen  bool     `toml:"frozen"`
 }
 
 // extension is how a manifest's file is named; its lock is the same name with
