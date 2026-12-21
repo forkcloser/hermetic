@@ -100,10 +100,15 @@ func TestInitMakesADirectoryAProject(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The platforms as listed, then a shell, the text tools, git and what
-	// signs on macOS, for each operating system that has them.
+	// The platforms as listed, GitHub's two hosts held to what they have, then
+	// a shell, the text tools, git and what signs on macOS, for each operating
+	// system that has them.
 	want := `schema = 1
 platforms = ["linux/amd64", "darwin/arm64"]
+
+[opt-out.tls-legacy]
+"api.github.com" = "it has neither a hybrid key exchange nor a long curve"
+"github.com" = "it has neither a hybrid key exchange nor a long curve"
 
 [system.darwin]
 awk = "/usr/bin/awk"
@@ -140,12 +145,24 @@ sh = "/bin/sh"
 		listed = "git\t/usr/bin/git\tthe host's\tvouched for by nothing\n"
 	}
 
+	hosts := "api.github.com\ta host\tgives up tls-legacy\ngithub.com\ta host\tgives up tls-legacy\n"
+
 	if ran := made.run(made.dir, nil, "list"); ran.status != 0 || ran.stderr != "" ||
-		!strings.Contains(ran.stdout, listed) || (listed == "") != (ran.stdout == "") {
+		!strings.Contains(ran.stdout, listed) || !strings.HasSuffix(ran.stdout, hosts) ||
+		(listed == "") != (ran.stdout == hosts) {
 		t.Errorf("list in the new project: %+v", ran)
 	}
 }
 
+// githubHosts is the table init writes for GitHub's hosts.
+const githubHosts = `
+[opt-out.tls-legacy]
+"api.github.com" = "it has neither a hybrid key exchange nor a long curve"
+"github.com" = "it has neither a hybrid key exchange nor a long curve"
+`
+
+// Told none, init names no program of the host and settles for less with no
+// host.
 func TestInitNamesNoProgramOfTheHostWhenToldNone(t *testing.T) {
 	t.Parallel()
 
@@ -160,7 +177,7 @@ func TestInitNamesNoProgramOfTheHostWhenToldNone(t *testing.T) {
 		// Windows has no program a project takes from it by default.
 		"Windows alone": {
 			[]string{"init", "--platforms", "windows/amd64,windows/arm64"},
-			"schema = 1\nplatforms = [\"windows/amd64\", \"windows/arm64\"]\n",
+			"schema = 1\nplatforms = [\"windows/amd64\", \"windows/arm64\"]\n" + githubHosts,
 		},
 	} {
 		made := newFresh(t)

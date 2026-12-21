@@ -305,7 +305,10 @@ What is there, and holds:
   with `hermetic exec -- <tool>`. One the host does not have there
   refuses the environment. `init` writes a default set (a shell, `sed`, `grep`,
   `awk`, `diff`, `cmp`, `git`, and on macOS what signs), or none with
-  `--system none`. A directory outside the project cannot be added.
+  `--system none`. With the default set it also writes GitHub's two hosts under
+  `[opt-out.tls-legacy]`, so that a first `add` from GitHub works; with
+  `--system none` it writes no host, and the project settles for less with
+  none until its manifest says so. A directory outside the project cannot be added.
 - A description says what a release's files are called without a template
   language: `{version}`, `{major}` (the version's first number), `{tag}`, `{os}`,
   `{arch}`, `{ext}`, `{exe}`, the publisher's names for systems and
