@@ -328,3 +328,93 @@ func TestAFrozenIncludeIsLeftAsItIs(t *testing.T) {
 		t.Errorf("lock with a frozen include's lock stale: %+v", refused)
 	}
 }
+
+// A typed name is replayed from what was recorded only while every manifest
+// and lock the project is read from looks as it did: an include that changes
+// is asked about again, like the project's own manifest.
+func TestATypedNameFollowsWhatTheProjectIncludes(t *testing.T) {
+	t.Parallel()
+
+	rigged := newIncludingRig(t)
+	rigged.must("lock")
+
+	hermetic := installed(t)
+	links := filepath.Join(rigged.home, "bin")
+	typed := filepath.Join(links, "greet"+tooltest.Exe())
+
+	elsewhere := t.TempDir()
+	if err := os.WriteFile(filepath.Join(elsewhere, "greet"+tooltest.Exe()),
+		tooltest.Program(t, "#!/bin/sh\necho elsewhere\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	caller := rigged.environ("PATH=" + links + string(os.PathListSeparator) + elsewhere + basePath())
+	asked := append([]string{asHermetic + "=1"}, caller...)
+
+	if allowed := run(t, rigged.project, asked, hermetic, "allow"); allowed.status != 0 {
+		t.Fatalf("allow: %+v", allowed)
+	}
+
+	for range 2 {
+		if said := run(t, rigged.project, asked, typed); said != (outcome{0, "greet v2.0.0\n", ""}) {
+			t.Fatalf("the name: %+v", said)
+		}
+	}
+
+	// A pull changes the include and its lock, and leaves the project's own
+	// two files as they were: locking here wrote them again, the same.
+	own := []string{
+		filepath.Join(rigged.project, manifest.Directory, manifest.File),
+		filepath.Join(rigged.project, manifest.Directory, "hermetic.lock"),
+	}
+	pulled := func(include string) {
+		t.Helper()
+
+		before := make([]os.FileInfo, len(own))
+		for index, file := range own {
+			info, err := os.Stat(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			before[index] = info
+		}
+
+		rigged.file(baseline, include)
+		rigged.must("lock")
+
+		for index, file := range own {
+			after, err := os.Stat(file)
+			if err != nil || after.Size() != before[index].Size() {
+				t.Fatalf("%s changed with the include: %v", file, err)
+			}
+
+			if err := os.Chtimes(file, before[index].ModTime(), before[index].ModTime()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	// A later version in the include.
+	pulled(rigged.header() + rigged.tool("greet", "v2.1.0") + rigged.tool("hello", "v3.0.0"))
+
+	for range 2 {
+		if said := run(t, rigged.project, asked, typed); said != (outcome{0, "greet v2.1.0\n", ""}) {
+			t.Errorf("the name, after the include moved to a later version: %+v; want greet v2.1.0", said)
+		}
+	}
+
+	// Another source in the include is a decision nobody allowed.
+	rigged.publisher.Set("/moved/greet/v2.1.0/greet-"+rigged.host.OS()+"-"+rigged.host.Arch()+tooltest.Exe(),
+		tooltest.Program(t, "#!/bin/sh\necho greet moved\n"))
+
+	moved := strings.Replace(rigged.tool("greet", "v2.1.0"), "/greet/{version}/", "/moved/greet/{version}/", 1)
+	pulled(rigged.header() + moved + rigged.tool("hello", "v3.0.0"))
+
+	for range 2 {
+		said := run(t, rigged.project, asked, typed)
+		if said.status != 0 || said.stdout != "elsewhere\n" || !strings.Contains(said.stderr, "hermetic allow") {
+			t.Errorf("the name, after the include's source changed: %+v; want what is next on PATH, and a word", said)
+		}
+	}
+}

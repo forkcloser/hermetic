@@ -302,6 +302,26 @@ func (a App) rules(ctx context.Context, opened session) (seal.Rules, error) {
 	}, nil
 }
 
+// included is what the manifests a project includes, and their locks, look
+// like. They are known only once the project is read: it is read here for
+// their names, and what an entry is computed from is read after that.
+func (a App) included() ([]index.Input, error) {
+	_, named, err := a.locate()
+	if err != nil {
+		return nil, err
+	}
+
+	var inputs []index.Input
+
+	for _, unit := range named.Units {
+		if unit.Include != "" {
+			inputs = append(inputs, index.Look(unit.ManifestPath), index.Look(unit.LockPath))
+		}
+	}
+
+	return inputs, nil
+}
+
 // launch is what a launcher asks when it has nothing current to replay: run a
 // name as the project of this directory provides it, when the project is allowed
 // to, and as the next command of that name otherwise. It leaves the launcher
@@ -461,7 +481,8 @@ func (a App) sealed(
 }
 
 // inputs is the files that decide what a name runs in the project of this
-// process, as they look now.
+// process, as they look now, but for the manifests it includes and their
+// locks, which only reading it names.
 func (a App) inputs(settings root.Settings) ([]index.Input, error) {
 	dir := settings.Project
 
@@ -486,12 +507,19 @@ func (a App) inputs(settings root.Settings) ([]index.Input, error) {
 
 	of := project.Project{Dir: dir}
 
-	return []index.Input{
+	inputs := []index.Input{
 		index.Look(of.ManifestPath()),
 		index.Look(of.LockPath()),
 		index.Look(settings.Root.Approval(repository)),
 		index.Look(settings.Root.HostConfiguration()),
-	}, nil
+	}
+
+	included, err := a.included()
+	if err != nil {
+		return nil, err
+	}
+
+	return append(inputs, included...), nil
 }
 
 // allowed is nil when the project's manifest is within what was allowed for its
