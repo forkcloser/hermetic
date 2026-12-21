@@ -49,9 +49,16 @@ func (f Format) Known() bool {
 	}
 }
 
+// terms is what an archive is held to as it is unpacked: how much it may hold,
+// and the links, by path, it may point out of the tree with.
+type terms struct {
+	limits  Limits
+	outside map[string]bool
+}
+
 // unpack writes what a blob holds under into, and returns the entries it wrote.
 // file names the one file of a [FormatNone] tree.
-func unpack(format Format, blob *os.File, into *os.Root, file string, limits Limits) ([]entry, error) {
+func unpack(format Format, blob *os.File, into *os.Root, file string, under terms) ([]entry, error) {
 	switch format {
 	case FormatTarGz, FormatTarXz, FormatTarBz2, FormatTarZst:
 		uncompressed, err := decompress(format, blob)
@@ -61,9 +68,9 @@ func unpack(format Format, blob *os.File, into *os.Root, file string, limits Lim
 
 		defer uncompressed.Close() //nolint:errcheck // read only: nothing to lose at close.
 
-		return unpackTar(uncompressed, into, limits)
+		return unpackTar(uncompressed, into, under)
 	case FormatZip:
-		return unpackZip(blob, into, limits)
+		return unpackZip(blob, into, under)
 	case FormatNone:
 		name, err := local(file)
 		if err != nil {
@@ -108,10 +115,11 @@ func decompress(format Format, blob io.Reader) (io.ReadCloser, error) {
 	return uncompressed, nil
 }
 
-func unpackTar(uncompressed io.Reader, into *os.Root, limits Limits) ([]entry, error) {
+func unpackTar(uncompressed io.Reader, into *os.Root, under terms) ([]entry, error) {
 	var (
 		entries []entry
 		files   = map[string]entry{}
+		limits  = under.limits
 		archive = tar.NewReader(bound(uncompressed, limits.TreeBytes))
 	)
 
@@ -129,7 +137,7 @@ func unpackTar(uncompressed io.Reader, into *os.Root, limits Limits) ([]entry, e
 			return nil, fmt.Errorf("%w: it holds more than %d entries", ErrTooLarge, limits.TreeEntries)
 		}
 
-		written, err := unpackTarEntry(header, archive, into, files)
+		written, err := unpackTarEntry(header, archive, into, files, under.outside)
 		if err != nil {
 			return nil, err
 		}
@@ -146,7 +154,9 @@ func unpackTar(uncompressed io.Reader, into *os.Root, limits Limits) ([]entry, e
 
 // unpackZip writes what a zip archive holds. The sizes its directory declares
 // are the archive's own word: what is counted is what is read.
-func unpackZip(blob *os.File, into *os.Root, limits Limits) ([]entry, error) {
+func unpackZip(blob *os.File, into *os.Root, under terms) ([]entry, error) {
+	limits := under.limits
+
 	info, err := blob.Stat()
 	if err != nil {
 		return nil, fmt.Errorf("read the blob: %w", err)
@@ -167,7 +177,7 @@ func unpackZip(blob *os.File, into *os.Root, limits Limits) ([]entry, error) {
 	)
 
 	for _, each := range archive.File {
-		written, read, err := unpackZipEntry(each, into, left, limits.TreeBytes)
+		written, read, err := unpackZipEntry(each, into, left, limits.TreeBytes, under.outside)
 		if err != nil {
 			return nil, err
 		}
@@ -184,8 +194,14 @@ func unpackZip(blob *os.File, into *os.Root, limits Limits) ([]entry, error) {
 
 // unpackZipEntry writes one entry of a zip archive, reading at most left bytes of
 // it, and returns its line of the listing, or nil for a directory, and how many
-// bytes it read. limit is the archive's whole allowance, for the error.
-func unpackZipEntry(each *zip.File, into *os.Root, left, limit int64) (*entry, int64, error) {
+// bytes it read. limit is the archive's whole allowance, for the error, and
+// outside the links that may point out of the tree.
+func unpackZipEntry(
+	each *zip.File,
+	into *os.Root,
+	left, limit int64,
+	outside map[string]bool,
+) (*entry, int64, error) {
 	name, err := local(each.Name)
 	if err != nil {
 		return nil, 0, err
@@ -221,7 +237,7 @@ func unpackZipEntry(each *zip.File, into *os.Root, left, limit int64) (*entry, i
 
 		target, err = io.ReadAll(counted)
 		if err == nil {
-			written, err = writeLink(into, name, string(target))
+			written, err = writeLink(into, name, string(target), outside[name])
 		}
 	}
 
@@ -239,8 +255,15 @@ func unpackZipEntry(each *zip.File, into *os.Root, left, limit int64) (*entry, i
 
 // unpackTarEntry writes one entry of a tar archive, and returns its line of the
 // listing, or nil for an entry that has none. files holds the files the archive
-// wrote before this entry, by path.
-func unpackTarEntry(header *tar.Header, content io.Reader, into *os.Root, files map[string]entry) (*entry, error) {
+// wrote before this entry, by path, and outside the links that may point out of
+// the tree.
+func unpackTarEntry(
+	header *tar.Header,
+	content io.Reader,
+	into *os.Root,
+	files map[string]entry,
+	outside map[string]bool,
+) (*entry, error) {
 	if header.Typeflag == tar.TypeXGlobalHeader {
 		return nil, nil //nolint:nilnil // an entry with no line and no error: metadata for the archive as a whole.
 	}
@@ -266,7 +289,7 @@ func unpackTarEntry(header *tar.Header, content io.Reader, into *os.Root, files 
 
 		return &written, nil
 	case tar.TypeSymlink:
-		written, err := writeLink(into, name, header.Linkname)
+		written, err := writeLink(into, name, header.Linkname, outside[name])
 		if err != nil {
 			return nil, err
 		}
@@ -417,12 +440,13 @@ func writeSame(into *os.Root, name, target string, files map[string]entry) (entr
 
 // writeLink writes a symbolic link at name, which must not exist yet. Its target is
 // kept as written, and must not lead out of the tree as it reads: absolute, or with
-// more ".." than the link is deep. The store never follows a link; whoever does
-// must stay under the tree by other means, since a target that reads as inside can
-// still leave through another link.
-func writeLink(into *os.Root, name, target string) (entry, error) {
-	if target == "" || path.IsAbs(target) || strings.Contains(target, `\`) ||
-		!filepath.IsLocal(filepath.FromSlash(path.Join(path.Dir(name), target))) {
+// more ".." than the link is deep, unless the link is one accepted as it is. The
+// store never follows a link; whoever does must stay under the tree by other
+// means, since a target that reads as inside can still leave through another link.
+func writeLink(into *os.Root, name, target string, accepted bool) (entry, error) {
+	leaves := path.IsAbs(target) || !filepath.IsLocal(filepath.FromSlash(path.Join(path.Dir(name), target)))
+
+	if target == "" || strings.Contains(target, `\`) || (leaves && !accepted) {
 		return entry{}, fmt.Errorf("%w: the link %q points to %q, outside the tree", ErrUnsafe, name, target)
 	}
 

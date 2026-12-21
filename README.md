@@ -343,7 +343,11 @@ What is not there:
   nothing: running it is the approval.
 - No registries: `source` is an https URL pattern.
 - `tar.gz`, `tar.xz`, `tar.bz2`, `tar.zst`, `zip` and single-file assets unpack;
-  nothing else does. A hard link in an archive is refused. Unpacking is bounded in
+  nothing else does. A hard link in a tar archive is a file with the content of
+  the one it names. A symbolic link that points out of what it unpacks to is
+  refused, unless the entry names it (`outside-links = ["dev/fd", "etc/mtab"]`,
+  each the link's path in the archive): it is then kept as written, its target
+  part of the tree's digest, and nothing is ever run through it. Unpacking is bounded in
   bytes written and in entries, not in memory: an xz or zstd archive makes its
   reader allocate the window it declares.
 - No host requirements are recorded, and no SBOM.

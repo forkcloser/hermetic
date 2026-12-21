@@ -425,7 +425,7 @@ func (p Preparer) hold(
 		return err
 	}
 
-	unpacked, err := p.Store.Unpack(ctx, asset.Digest, asset.Unpack, file)
+	unpacked, err := p.Store.Unpack(ctx, asset.Digest, asset.Unpack, file, asset.OutsideLinks...)
 	if err != nil {
 		return fmt.Errorf("%s %s (%s): %w", name, version, target, err)
 	}

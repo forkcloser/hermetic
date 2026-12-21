@@ -336,7 +336,7 @@ func (r Resolver) asset(
 		return lockfile.Asset{}, false, err
 	}
 
-	tree, err := r.Store.Unpack(ctx, blob, format, file)
+	tree, err := r.Store.Unpack(ctx, blob, format, file, entry.OutsideLinks...)
 	if err != nil {
 		return lockfile.Asset{}, false, err
 	}
@@ -350,5 +350,6 @@ func (r Resolver) asset(
 
 	return lockfile.Asset{
 		URL: address, Digest: blob, Size: size, Unpack: format, Tree: tree, Provides: provides,
+		OutsideLinks: entry.OutsideLinks,
 	}, provenance, nil
 }

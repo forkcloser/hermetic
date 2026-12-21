@@ -364,6 +364,13 @@ an approved name excepted (R7).
   written beside the tree as a listing; checking a tree re-hashes the files against
   the listing and the listing against the digest. Paths are confined to the tree;
   an entry that escapes it, or a link that points outside it, fails the unpack.
+  An entry may name the links it accepts as they are (`outside-links`, each a
+  link's path in the archive): a package that is a snapshot of a system, as Git for
+  Windows is of MSYS2, holds links into what that system serves at run time
+  (`dev/fd` to `/proc/self/fd`). Such a link is kept as written and covered by the
+  digest like any other; the store follows no link, and a provided path that goes
+  through one is refused. A tar archive's hard link is a second name for a file it
+  holds: the tree has a file there, with that content.
 - **D16b. One algorithm, SHA-256, named wherever a digest is written.** Blobs, trees
   and the files of a tree use the same one, set in one place (`internal/digest`).
   The lock, a store path, a verified mark and a listing line each carry the
@@ -575,7 +582,7 @@ with the aqua-based hermetic today, and where each lands here. Read from limen a
 | limen's `pins.yaml` and `limen pins` fetch and verify archives by hand. | Artifacts (U9). |
 | Identities are tied to the exact tag (`release.yaml@refs/tags/{{.Version}}`). | `refs/tags/{version}` (V8b). |
 | cosign's releases are signed by a Google service account. | An account signer (V8). |
-| `coreutils` answers to 106 names; `rustup`, `docker` and `gtar` are second names for one file; `quint` and `rustup-init` are single files; Git for Windows is `tar.bz2`; quint has no Windows arm64 build. | D12: path to names, `unpack = "none"`, `tar.bz2`, `run-as`. |
+| `coreutils` answers to 106 names; `rustup`, `docker` and `gtar` are second names for one file; `quint` and `rustup-init` are single files; Git for Windows is `tar.bz2`, with hard links and five links into `/proc`; quint has no Windows arm64 build. | D12: path to names, `unpack = "none"`, `tar.bz2`, `run-as`; D16: `outside-links`. |
 
 ### What is not served
 
