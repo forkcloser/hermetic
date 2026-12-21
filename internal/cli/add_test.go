@@ -199,6 +199,29 @@ func TestAddRefusesWhatNobodyDecided(t *testing.T) {
 	}
 }
 
+// A tool whose program is one the project runs from the host would leave a
+// project that runs nothing: it is refused before anything is written.
+func TestAddRefusesANameTheProjectHasAlready(t *testing.T) {
+	t.Parallel()
+
+	rigged, written := unaddedRig(t)
+
+	shell := hostShell()
+	program, _, _ := strings.Cut(strings.TrimPrefix(shell, "\n[system."+runtime.GOOS+"]\n"), " =")
+	written += strings.Replace(shell, "\n"+program+" =", "\ngreet =", 1)
+	rigged.write(written)
+
+	refused := rigged.hermetic(rigged.environ(), "add", "--opt-out", "authenticity=a test's tool", greetRepository)
+	if refused.status == 0 || !strings.Contains(refused.stderr, "system."+runtime.GOOS+".greet") ||
+		!strings.Contains(refused.stderr, "nothing is written") {
+		t.Errorf("add of a tool whose program is the host's: %+v", refused)
+	}
+
+	if now := rigged.manifestText(); now != written {
+		t.Errorf("a refused add changed the manifest:\n%s", now)
+	}
+}
+
 func TestAddDescribesAndLocks(t *testing.T) {
 	t.Parallel()
 
@@ -250,6 +273,16 @@ func TestAddDescribesAndLocks(t *testing.T) {
 		t.Errorf("add of a name the project has: %+v", again)
 	}
 
+	// Under another name its program is still the first's: nothing is written.
+	twice := rigged.hermetic(rigged.environ(), "add", greetRepository+"@1.0.0", "--name", "old",
+		"--opt-out", "authenticity=none")
+	if twice.status == 0 || !strings.Contains(twice.stderr, "greet is provided by greet and by old") ||
+		rigged.manifestText() != now {
+		t.Errorf("add of a tool whose program another provides: %+v", twice)
+	}
+
+	rigged.must("remove", "greet")
+
 	// A version named is taken inside the cooldown, and said to be.
 	named := rigged.hermetic(rigged.environ(), "add", greetRepository+"@1.2.0", "--name", "greet-next",
 		"--opt-out", "authenticity=none")
@@ -265,7 +298,13 @@ func TestRemove(t *testing.T) {
 	rigged, written := unaddedRig(t)
 
 	rigged.must("add", greetRepository, "--opt-out", "authenticity=none")
-	rigged.must("add", greetRepository+"@1.0.0", "--name", "old", "--opt-out", "authenticity=none")
+
+	// A second tool with the same program, as an owner writes one by hand: add
+	// refuses it.
+	entry := rigged.manifestText()[len(written):]
+	rigged.write(rigged.manifestText() + strings.NewReplacer("[tools.greet]", "[tools.old]",
+		`version = "1.1.0"`, `version = "1.0.0"`).Replace(entry))
+	rigged.must("lock")
 
 	if got := rigged.hermetic(rigged.environ(), "remove", "absent"); got.status != cli.ExitUnknown {
 		t.Errorf("remove of a tool the project has not: %+v", got)

@@ -7,6 +7,8 @@ import (
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/forkcloser/hermetic/internal/platform"
 )
 
 // Include is a manifest of the same project that this one takes packages from.
@@ -311,4 +313,70 @@ func shares(entry Tool, include, own Manifest) bool {
 	}
 
 	return false
+}
+
+// Clash is the error of an effective manifest in which, on one of its
+// platforms, two packages provide one name, or a package provides the name of a
+// program of the host the manifest runs: nothing decides whose it is. A name
+// two tools provide is the one's whose entry overrides the include the other is
+// from.
+func (m Manifest) Clash() error {
+	for _, target := range m.Platforms {
+		if err := m.clashOn(target); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (m Manifest) clashOn(target platform.Platform) error {
+	owners := map[string]string{}
+
+	for _, tool := range slices.Sorted(maps.Keys(m.Tools)) {
+		entry := m.Tools[tool]
+		if !slices.Contains(entry.For(m.Platforms), target) {
+			continue
+		}
+
+		for _, name := range slices.Sorted(maps.Keys(entry.Asset(target).Provides)) {
+			other, taken := owners[name]
+
+			switch {
+			case taken && m.overrides(other, tool):
+				continue
+			case taken && !m.overrides(tool, other):
+				return fmt.Errorf("%w: on %s, %s is provided by %s and by %s",
+					ErrInvalid, target, name, m.whose(other), m.whose(tool))
+			}
+
+			owners[name] = tool
+		}
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(m.System[target.OS()])) {
+		if tool, taken := owners[name]; taken {
+			return fmt.Errorf("%w: on %s, %s is provided by %s, and is system.%s.%s, a program of the host",
+				ErrInvalid, target, name, m.whose(tool), target.OS(), name)
+		}
+	}
+
+	return nil
+}
+
+// overrides reports whether the entry of the tool winner overrides the include
+// the tool loser is from.
+func (m Manifest) overrides(winner, loser string) bool {
+	include, included := m.From[loser]
+
+	return included && m.Tools[winner].Overrides == include
+}
+
+// whose names a tool, with the include it is from.
+func (m Manifest) whose(tool string) string {
+	if include, included := m.From[tool]; included {
+		return tool + " (of " + include + ")"
+	}
+
+	return tool
 }
