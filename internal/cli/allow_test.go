@@ -28,16 +28,33 @@ func installed(t *testing.T) string {
 		t.Fatalf("build the launcher: %v\n%s", err, output)
 	}
 
+	return itself(t, dir)
+}
+
+// itself puts this test binary in dir under hermetic's name, and returns where.
+//
+// It is linked, not written: a file this process has open for writing while
+// another test starts a child is open in that child too, and running it then
+// fails with "text file busy". A copy is what is left where the two
+// directories are not on one file system.
+func itself(t *testing.T, dir string) string {
+	t.Helper()
+
+	placed := filepath.Join(dir, "hermetic"+tooltest.Exe())
+	if os.Link(os.Args[0], placed) == nil {
+		return placed
+	}
+
 	self, err := os.ReadFile(os.Args[0])
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if err := os.WriteFile(filepath.Join(dir, "hermetic"+tooltest.Exe()), self, 0o755); err != nil {
+	if err = os.WriteFile(placed, self, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	return filepath.Join(dir, "hermetic"+tooltest.Exe())
+	return placed
 }
 
 // basePath is what follows a caller's own directories on its PATH: where Unix
@@ -251,15 +268,7 @@ func TestAllowKeepsTheApprovalWhenItCannotLink(t *testing.T) {
 	rigged := newRig(t)
 
 	// A hermetic installed alone, with no launcher beside it.
-	self, err := os.ReadFile(os.Args[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	alone := filepath.Join(t.TempDir(), "hermetic"+tooltest.Exe())
-	if err = os.WriteFile(alone, self, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	alone := itself(t, t.TempDir())
 
 	refused := run(t, rigged.project, append([]string{asHermetic + "=1"}, rigged.environ()...), alone, "allow")
 	if refused.status != cli.ExitFailure || !strings.Contains(refused.stderr, "install the launcher") {
