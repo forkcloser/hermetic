@@ -42,6 +42,7 @@ import (
 	"fmt"
 	"maps"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -149,6 +150,9 @@ type Tool struct {
 	// Provides maps each name the tool is run by to its path in the tree, with
 	// placeholders.
 	Provides map[string]string
+	// OutsideLinks is the symbolic links of the tool's archives, by their path,
+	// that are kept though they point out of the tree: any other is refused.
+	OutsideLinks []string
 	// OS and Arch map hermetic's names to the publisher's, where they differ.
 	OS, Arch map[string]string
 	// OptOut is the protections given up, each with its reason.
@@ -198,6 +202,7 @@ type tool struct {
 	Unpack       string              `toml:"unpack"`
 	Ext          map[string]string   `toml:"ext"`
 	Provides     map[string]any      `toml:"provides"`
+	OutsideLinks []string            `toml:"outside-links"`
 	Platform     map[string]override `toml:"platform"`
 	Exclude      map[string]string   `toml:"exclude"`
 	Overrides    string              `toml:"overrides"`
@@ -534,6 +539,7 @@ func checkTool(name string, entry tool) (Tool, error) {
 
 	err = errors.Join(
 		checkPlaceholders(table+".source", entry.Source, assetPlaceholders()...),
+		checkOutsideLinks(table, entry.OutsideLinks),
 		checkNames(table+".names.os", "os", entry.Names.OS),
 		checkNames(table+".names.arch", "arch", entry.Names.Arch),
 		checkOptOuts(table, entry.OptOut),
@@ -549,7 +555,7 @@ func checkTool(name string, entry tool) (Tool, error) {
 
 	checked := Tool{
 		Source: entry.Source, Version: entry.Version, Tag: entry.Tag, Unpack: entry.Unpack, Ext: entry.Ext,
-		Provides: provides, Platform: overrides, Excluded: excluded,
+		Provides: provides, OutsideLinks: entry.OutsideLinks, Platform: overrides, Excluded: excluded,
 		OS: entry.Names.OS, Arch: entry.Names.Arch, OptOut: entry.OptOut, Authenticity: evidence,
 		Versions: Versions(entry.Versions), Overrides: entry.Overrides,
 	}
@@ -624,6 +630,22 @@ func providedBy(table, key string, value any) ([]string, string, error) {
 	}
 }
 
+// checkOutsideLinks checks the links an entry accepts though they point out of
+// the tree: each is the path of an entry of the archive, written once.
+func checkOutsideLinks(table string, links []string) error {
+	for index, link := range links {
+		switch {
+		case link == "" || strings.Contains(link, `\`) || path.Clean(link) != link ||
+			!filepath.IsLocal(filepath.FromSlash(link)):
+			return fmt.Errorf("%w: %s.outside-links: %q is not a path inside the package", ErrInvalid, table, link)
+		case slices.Contains(links[:index], link):
+			return fmt.Errorf("%w: %s.outside-links names %q twice", ErrInvalid, table, link)
+		}
+	}
+
+	return nil
+}
+
 // checkProvided checks one name a tool is run by and where it is.
 func checkProvided(table, name, target string) error {
 	switch {
@@ -688,6 +710,10 @@ func (t Tool) Decision() digest.Digest {
 
 	for name, where := range t.Provides {
 		lines = append(lines, line("provides."+name, where))
+	}
+
+	for _, link := range t.OutsideLinks {
+		lines = append(lines, line("outside-links", link))
 	}
 
 	for ours, theirs := range t.OS {

@@ -54,6 +54,8 @@ func (l Lock) Render() []byte {
 			}
 
 			fmt.Fprintf(&out, "provides = { %s }\n", strings.Join(provides, ", "))
+
+			out.WriteString(outside(found.OutsideLinks))
 		}
 	}
 
@@ -99,6 +101,21 @@ func vouched(evidence []string, provenance bool) string {
 }
 
 var bareKey = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// outside is the line of the links a tree holds though they point out of it, in
+// order; none is no line.
+func outside(links []string) string {
+	if len(links) == 0 {
+		return ""
+	}
+
+	quoted := make([]string, 0, len(links))
+	for _, link := range slices.Sorted(slices.Values(links)) {
+		quoted = append(quoted, quote(link))
+	}
+
+	return "outside-links = [" + strings.Join(quoted, ", ") + "]\n"
+}
 
 // key is a TOML key: bare where TOML allows it, quoted otherwise.
 func key(name string) string {

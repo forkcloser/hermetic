@@ -121,6 +121,9 @@ type Asset struct {
 	Tree   digest.Digest
 	// Provides maps each name the tool is run by to its path in the tree.
 	Provides map[string]string
+	// OutsideLinks is the symbolic links of the file, by their path, that the
+	// tree holds though they point out of it.
+	OutsideLinks []string
 }
 
 // Resolves reports whether what was locked is what an entry of the manifest
@@ -173,6 +176,7 @@ type asset struct {
 	Unpack   string            `toml:"unpack"`
 	Tree     digest.Digest     `toml:"tree"`
 	Provides map[string]string `toml:"provides"`
+	Outside  []string          `toml:"outside-links"`
 }
 
 var providedName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
@@ -319,9 +323,16 @@ func checkAsset(found asset, where string, runs bool) (Asset, error) {
 		}
 	}
 
+	for _, link := range found.Outside {
+		if link == "" || strings.Contains(link, `\`) || path.Clean(link) != link ||
+			path.IsAbs(link) || link == ".." || strings.HasPrefix(link, "../") {
+			return Asset{}, invalid("outside-links: %q is not a path inside the tree", link)
+		}
+	}
+
 	return Asset{
 		URL: found.URL, Digest: found.Digest, Size: found.Size,
-		Unpack: format, Tree: found.Tree, Provides: found.Provides,
+		Unpack: format, Tree: found.Tree, Provides: found.Provides, OutsideLinks: found.Outside,
 	}, nil
 }
 

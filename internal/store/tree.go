@@ -95,7 +95,16 @@ func (s *Store) Runnable(name digest.Digest, file, system string) (string, error
 // same blob and format always give the same one. file names the one file of a
 // [FormatNone] tree, and is ignored otherwise. An archive that cannot be a tree is
 // [ErrUnsupported], [ErrUnsafe] or [ErrTooLarge], and leaves nothing in the store.
-func (s *Store) Unpack(ctx context.Context, blob digest.Digest, format Format, file string) (digest.Digest, error) {
+//
+// outside names the symbolic links of the archive, by their path, that are kept
+// though their target leads out of the tree; any other such link is [ErrUnsafe].
+func (s *Store) Unpack(
+	ctx context.Context,
+	blob digest.Digest,
+	format Format,
+	file string,
+	outside ...string,
+) (digest.Digest, error) {
 	source, held, err := s.Blob(blob)
 	if err != nil {
 		return digest.Digest{}, err
@@ -120,7 +129,12 @@ func (s *Store) Unpack(ctx context.Context, blob digest.Digest, format Format, f
 	// Gone once committed; this removes what a failure leaves.
 	defer discard(work)
 
-	name, err := build(source, format, file, work, s.limits)
+	accepted := make(map[string]bool, len(outside))
+	for _, link := range outside {
+		accepted[link] = true
+	}
+
+	name, err := build(source, format, file, work, terms{limits: s.limits, outside: accepted})
 	if err != nil {
 		return digest.Digest{}, fmt.Errorf("unpack %s: %w", blob, err)
 	}
@@ -142,7 +156,7 @@ func (s *Store) Unpack(ctx context.Context, blob digest.Digest, format Format, f
 
 // build unpacks the blob at source into work, as a tree's entry ready to be
 // committed, and returns the tree's digest.
-func build(source string, format Format, file, work string, limits Limits) (digest.Digest, error) {
+func build(source string, format Format, file, work string, under terms) (digest.Digest, error) {
 	content := filepath.Join(work, contentName)
 
 	if err := os.Mkdir(content, directoryMode); err != nil {
@@ -163,7 +177,7 @@ func build(source string, format Format, file, work string, limits Limits) (dige
 
 	defer into.Close() //nolint:errcheck // a directory handle: nothing to lose at close.
 
-	entries, err := unpack(format, blob, into, file, limits)
+	entries, err := unpack(format, blob, into, file, under)
 	if err != nil {
 		return digest.Digest{}, err
 	}

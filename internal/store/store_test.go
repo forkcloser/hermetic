@@ -557,6 +557,71 @@ func TestUnpack(t *testing.T) {
 	}
 }
 
+// A link that points out of the tree is kept as written when it is named, and
+// refused otherwise: naming one accepts no other.
+func TestUnpackKeepsTheOutsideLinksNamed(t *testing.T) {
+	t.Parallel()
+
+	items := []item{
+		{name: "tool/bin/tool", mode: 0o755, body: "#!/bin/sh\necho tool\n"},
+		{name: "tool/dev/fd", kind: tar.TypeSymlink, target: "/proc/self/fd"},
+		{name: "tool/up", kind: tar.TypeSymlink, target: "../../elsewhere"},
+	}
+
+	for title, pack := range map[string]struct {
+		format  store.Format
+		archive func(*testing.T, ...item) string
+	}{
+		"tar": {store.FormatTarGz, targz},
+		"zip": {store.FormatZip, zipped},
+	} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+
+			held := open(t)
+			blob := held.put(t, pack.archive(t, items...))
+
+			if name, err := held.Unpack(t.Context(), blob, pack.format, ""); !errors.Is(err, store.ErrUnsafe) {
+				t.Fatalf("with no link named, Unpack = %s, %v; want %v", name, err, store.ErrUnsafe)
+			}
+
+			if name, err := held.Unpack(
+				t.Context(),
+				blob,
+				pack.format,
+				"",
+				"tool/dev/fd",
+			); !errors.Is(
+				err,
+				store.ErrUnsafe,
+			) {
+				t.Fatalf("with one link of two named, Unpack = %s, %v; want %v", name, err, store.ErrUnsafe)
+			}
+
+			name, err := held.Unpack(t.Context(), blob, pack.format, "", "tool/dev/fd", "tool/up", "tool/none")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			tree, found, err := held.Tree(name)
+			if !found || err != nil {
+				t.Fatalf("Tree = %q, %v, %v", tree, found, err)
+			}
+
+			for link, want := range map[string]string{"dev/fd": "/proc/self/fd", "up": "../../elsewhere"} {
+				target, err := os.Readlink(filepath.Join(tree, "tool", filepath.FromSlash(link)))
+				if err != nil || filepath.ToSlash(target) != want {
+					t.Errorf("tool/%s points to %q, %v; want %q", link, target, err, want)
+				}
+			}
+
+			if _, err := held.Executable(name, "tool/dev/fd/0"); err == nil {
+				t.Error("a path through a link that leaves the tree is given as an executable")
+			}
+		})
+	}
+}
+
 // A tar archive's hard link is a second name for a file: the tree holds a file
 // there, and is the tree of an archive that packed the content twice.
 func TestUnpackAHardLink(t *testing.T) {

@@ -22,6 +22,7 @@ source = "https://example.org/fmt/{version}/fmt_{os}_{arch}.tar.gz"
 version = "v1.4.2"
 unpack = "tar.gz"
 provides = { fmt = "bin/fmt" }
+outside-links = ["etc/mtab", "dev/fd"]
 opt-out.authenticity = "not signed"
 
 [tools.query]
@@ -59,7 +60,7 @@ func locked(t *testing.T, from manifest.Manifest) lockfile.Lock {
 			assets[target] = lockfile.Asset{
 				URL: url, Digest: digest.Of([]byte(url)), Size: int64(len(url)),
 				Unpack: store.Format(described.Unpack), Tree: digest.Of([]byte("tree of " + url)),
-				Provides: described.Provides,
+				Provides: described.Provides, OutsideLinks: entry.OutsideLinks,
 			}
 		}
 
@@ -168,6 +169,7 @@ func TestParseRefuses(t *testing.T) {
 		"another schema":              replaced("schema = 1", "schema = 2"),
 		"an unknown key":              replaced("schema = 1", "schema = 1\nextra = true"),
 		"no version":                  replaced(`version = "v1.4.2"`, `version = ""`),
+		"an outside link that climbs": replaced(`outside-links = ["dev/fd", "etc/mtab"]`, `outside-links = ["../dev/fd"]`),
 		"a malformed decision":        replaced(`decision = "sha256:`, `decision = "sha512:`),
 		"an unknown platform":         replaced(`platforms."darwin/arm64"`, `platforms."darwin/riscv64"`),
 		"a URL over http":             replaced(`url = "https://`, `url = "http://`),
