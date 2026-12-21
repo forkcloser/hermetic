@@ -291,29 +291,63 @@ func (a App) add(ctx context.Context, arguments []string) error {
 		return err
 	}
 
-	updated, err := manifest.Parse(changed)
-	if err != nil {
-		return fmt.Errorf("%s: %w", opened.project.ManifestPath(), err)
-	}
-
-	// The cooldown was applied in choosing the version, or given up by naming
-	// one: locking does not ask again.
-	lock, err := resolver.Lock(ctx, updated, previousLock(opened.project),
-		resolve.Allowed{Young: map[string]bool{read.name: true}})
-	if err != nil {
+	if err = clash(opened.project.Manifest, read.name, added.Tool); err != nil {
 		return err
 	}
 
-	// The manifest first, as update does.
-	if err = replace(opened.project.ManifestPath(), changed); err != nil {
-		return err
-	}
-
-	if err = replace(opened.project.LockPath(), lock.Render()); err != nil {
+	updated, err := locked(ctx, opened, resolver, read.name, changed)
+	if err != nil {
 		return err
 	}
 
 	a.added(read.name, added, resolver, updated)
+
+	return nil
+}
+
+// locked writes the project's manifest as add changed it, with its lock, and
+// returns the manifest. The version of the package added is taken as it is: its
+// cooldown was applied in choosing it, or given up by naming it.
+func locked(
+	ctx context.Context,
+	opened session,
+	resolver resolve.Resolver,
+	name string,
+	changed []byte,
+) (manifest.Manifest, error) {
+	updated, err := manifest.Parse(changed)
+	if err != nil {
+		return manifest.Manifest{}, fmt.Errorf("%s: %w", opened.project.ManifestPath(), err)
+	}
+
+	lock, err := resolver.Lock(ctx, updated, previousLock(opened.project),
+		resolve.Allowed{Young: map[string]bool{name: true}})
+	if err != nil {
+		return manifest.Manifest{}, err
+	}
+
+	// The manifest first, as update does.
+	if err = replace(opened.project.ManifestPath(), changed); err != nil {
+		return manifest.Manifest{}, err
+	}
+
+	return updated, replace(opened.project.LockPath(), lock.Render())
+}
+
+// clash refuses a tool whose programs are, in the project as it is with what it
+// includes, another package's or the host's: written, the entry would leave a
+// project that runs nothing.
+func clash(effective manifest.Manifest, name string, entry manifest.Tool) error {
+	effective.Tools = maps.Clone(effective.Tools)
+	if effective.Tools == nil {
+		effective.Tools = map[string]manifest.Tool{}
+	}
+
+	effective.Tools[name] = entry
+
+	if err := effective.Clash(); err != nil {
+		return fmt.Errorf("%w; nothing is written", err)
+	}
 
 	return nil
 }
@@ -454,7 +488,7 @@ func (a App) addAt(ctx context.Context, read asked) error {
 
 	if read.artifact {
 		changed, err = manifest.AddArtifact(content, read.name, entry, read.extract)
-	} else {
+	} else if err = clash(opened.project.Manifest, read.name, entry); err == nil {
 		changed, err = manifest.Add(content, read.name, entry)
 	}
 
@@ -462,24 +496,8 @@ func (a App) addAt(ctx context.Context, read asked) error {
 		return err
 	}
 
-	updated, err := manifest.Parse(changed)
+	updated, err := locked(ctx, opened, resolver, read.name, changed)
 	if err != nil {
-		return fmt.Errorf("%s: %w", opened.project.ManifestPath(), err)
-	}
-
-	// Naming the version is taking it: nothing says when it was published.
-	lock, err := resolver.Lock(ctx, updated, previousLock(opened.project),
-		resolve.Allowed{Young: map[string]bool{read.name: true}})
-	if err != nil {
-		return err
-	}
-
-	// The manifest first, as update does.
-	if err = replace(opened.project.ManifestPath(), changed); err != nil {
-		return err
-	}
-
-	if err = replace(opened.project.LockPath(), lock.Render()); err != nil {
 		return err
 	}
 

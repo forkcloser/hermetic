@@ -104,3 +104,50 @@ opt-out.authenticity = "not signed"
 		t.Errorf("a variable that names a package left out: %v, want %v", err, manifest.ErrInvalid)
 	}
 }
+
+// Two packages that provide one name on a platform, and a package that provides
+// the name of a program of the host, leave nobody to decide whose the name is.
+func TestAManifestWhoseNamesClash(t *testing.T) {
+	t.Parallel()
+
+	parse := func(content string) manifest.Manifest {
+		parsed, err := manifest.Parse([]byte(content))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return parsed
+	}
+
+	tool := func(name, provided, more string) string {
+		return "\n[tools." + name + "]\nsource = \"https://example.org/" + name + "/{version}/" + name +
+			"_{os}_{arch}.tar.gz\"\nversion = \"v1.0.0\"\nunpack = \"tar.gz\"\nprovides = { " + provided +
+			" = \"bin/" + provided + "\" }\nopt-out.authenticity = \"not signed\"\n" + more
+	}
+
+	including := "\n[[include]]\npath = \"base.toml\"\n"
+	base := parse(header + tool("fmt", "fmt", ""))
+
+	for title, test := range map[string]struct {
+		own   string
+		clash bool
+	}{
+		"names of its own":                 {header + including + tool("lint", "lint", ""), false},
+		"a name of the include's":          {header + including + tool("format", "fmt", ""), true},
+		"a name it takes from the include": {header + including + tool("format", "fmt", "overrides = \"base.toml\"\n"), false},
+		"a name of the host's":             {header + including + tool("shell", "sh", "") + "\n[system.linux]\nsh = \"/bin/sh\"\n", true},
+		"a name of the host's elsewhere": {
+			header + including + tool("shell", "sh", "exclude = { \"linux/amd64\" = \"the host's\" }\n") +
+				"\n[system.linux]\nsh = \"/bin/sh\"\n", false,
+		},
+	} {
+		merged, err := parse(test.own).Merge([]manifest.Included{{Path: "base.toml", Manifest: base}})
+		if err != nil {
+			t.Fatalf("%s: %v", title, err)
+		}
+
+		if err = merged.Clash(); errors.Is(err, manifest.ErrInvalid) != test.clash {
+			t.Errorf("%s: Clash = %v, want a clash: %v", title, err, test.clash)
+		}
+	}
+}
