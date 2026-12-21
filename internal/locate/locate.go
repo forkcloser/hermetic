@@ -1,6 +1,6 @@
 // Package locate finds the project a directory is in and the repository that
 // project is bound to, by looking at directories and at git's own pointer
-// files. It reads no manifest, and imports the standard library alone: the
+// files. It reads no manifest: the
 // launcher finds a project the same way the command line does.
 package locate
 

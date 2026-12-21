@@ -4,8 +4,8 @@
 // last prepared; it calls hermetic when that is not current, and stands aside
 // for the next command of that name when no project provides it.
 //
-// It imports the standard library and nothing else, reads no manifest, opens no
-// connection and grants nothing: it replays what hermetic decided.
+// It reads no manifest, opens no connection and grants nothing: it replays what
+// hermetic decided.
 package main
 
 import (

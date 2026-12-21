@@ -14,7 +14,7 @@ hermetic is two executables built from one Go module, and a directory.
   network, verifies evidence or writes a file.
 - **`hermetic-launch`** is the launcher behind every link. It finds the project,
   reads what `hermetic` prepared, builds the environment and hands over to the tool.
-  It imports the Go standard library and nothing else.
+  Beyond the Go standard library it links two file packages of ours (D3).
 - **The root** (`HERMETIC_HOME`) holds everything either of them reads or writes.
 
 There is no Go library surface: every package is internal. The contract with the
@@ -237,7 +237,7 @@ that contract. Dependencies point downward in this list; the CLI composes them.
 | **store** | Put a stream under a digest and size; open it read-only; unpack an archive into a tree and return the tree's digest; mark and check "verified here"; hold; prune. |
 | **prepare** | For one checkout: check policy and approval, make sure the store has what the lock names, write the env directory and the index. The only writer of what the launcher reads. |
 | **seal** | Build an environment from an index entry and the caller's environment. Standard library only; shared by `hermetic exec` and the launcher. |
-| **index** | The on-disk form of what a name runs, and the freshness check. Standard library only. |
+| **index** | The on-disk form of what a name runs, and the freshness check. The standard library and `xos`. |
 | **root** | Every path under `HERMETIC_HOME`; refuses unknown `HERMETIC_*` variables. |
 | **policy** | Load every applicable policy, fail closed on an unreadable one, answer whether a manifest or an operation is allowed. |
 
@@ -290,8 +290,8 @@ over. No approval is involved (R9).
    Otherwise walk up from the current directory, one `stat` per directory for
    `.hermetic/hermetic.toml`, stopping at the repository boundary (M9).
 3. Read `index/<name>` for that checkout. Its header lists the files it was computed
-   from (manifests, locks, the approval) with size, modification time and file
-   identity; one `stat` each says whether it is fresh.
+   from (manifests, locks, the approval) with size, modification time and mode;
+   one `stat` each says whether it is fresh.
 4. Fresh: build the environment and hand over (`execve`; on Windows a child process,
    R14).
 5. Not fresh, or absent: run `hermetic launch <name> -- <args>`, which prepares,

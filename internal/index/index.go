@@ -3,8 +3,8 @@
 // those rules were computed from. hermetic writes an entry after it has decided
 // from content; a launcher replays it while those files look as they did.
 //
-// The package imports the standard library alone, and so does all it needs: a
-// launcher runs for every typed name.
+// A launcher runs for every typed name, and links this package: what it imports,
+// the launcher pays for on every call.
 package index
 
 import (
