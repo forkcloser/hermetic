@@ -369,7 +369,9 @@ an approved name excepted (R7).
   target and content digest. It is computed while unpacking, on any host, and
   written beside the tree as a listing; checking a tree re-hashes the files against
   the listing and the listing against the digest. Paths are confined to the tree;
-  an entry that escapes it, or a link that points outside it, fails the unpack.
+  an entry that escapes it, or a link that points outside it, alone or through the
+  tree's other links, fails the unpack: by the names, on every host, and as the
+  disk follows them, where it takes two names for one.
   An entry may name the links it accepts as they are (`outside-links`, each a
   link's path in the archive): a package that is a snapshot of a system, as Git for
   Windows is of MSYS2, holds links into what that system serves at run time

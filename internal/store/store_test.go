@@ -1279,11 +1279,11 @@ func TestExecutable(t *testing.T) {
 	held := open(t)
 
 	items := append(tool(),
-		item{name: "tool/escape", kind: tar.TypeSymlink, target: "self/self/self/../../../../bin/sh"},
+		item{name: "tool/escape", kind: tar.TypeSymlink, target: "/bin/sh"},
 		item{name: "tool/self", kind: tar.TypeSymlink, target: "."},
 	)
 
-	name, err := held.Unpack(t.Context(), held.put(t, targz(t, items...)), store.FormatTarGz, "")
+	name, err := held.Unpack(t.Context(), held.put(t, targz(t, items...)), store.FormatTarGz, "", "tool/escape")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1302,8 +1302,8 @@ func TestExecutable(t *testing.T) {
 		}
 	}
 
-	// tool/escape reads as inside the tree and leads out of it through
-	// tool/self: following it must fail, not reach the host's shell.
+	// tool/escape is a link the entry accepted as it is, and leads out of the
+	// tree: following it must fail, not reach the host's shell.
 	for _, file := range []string{"tool/README", "tool/bin", "tool/missing", "tool/escape", "../outside"} {
 		// Nothing marks what runs on Windows: there a regular file does.
 		if runtime.GOOS == "windows" && file == "tool/README" {
@@ -1428,5 +1428,86 @@ func TestPrune(t *testing.T) {
 	// left no record that it was.
 	if _, found, failed := held.restored(t).Tree(tree); !found || failed != nil {
 		t.Errorf("the tree made again, seen by another root: held %v, %v", found, failed)
+	}
+}
+
+// Links that each read as inside the tree are followed together: one that
+// leaves through another is refused, like one that leaves by itself.
+func TestUnpackRefusesLinksThatLeaveTogether(t *testing.T) {
+	t.Parallel()
+
+	tool := item{name: "tool/bin/tool", mode: 0o755, body: "#!/bin/sh\necho tool\n"}
+	link := func(name, target string) item { return item{name: name, kind: tar.TypeSymlink, target: target} }
+
+	for title, links := range map[string][]item{
+		"through a link to the parent":   {link("tool/d/b", ".."), link("tool/c", "d/b/../..")},
+		"to a file beside the tree":      {link("d/b", ".."), link("e", "d/b/../listing")},
+		"through a link two levels up":   {link("p/q/r", "../.."), link("far", "p/q/r/../../..")},
+		"written before the one it uses": {link("c", "d/b/.."), link("d/b", "..")},
+		"through a link accepted as is":  {link("tool/dev/fd", "/proc/self/fd"), link("tool/zero", "dev/fd/0")},
+		"round and round":                {link("a", "b"), link("b", "a")},
+	} {
+		for format, archive := range map[store.Format]func(*testing.T, ...item) string{
+			store.FormatTarGz: targz, store.FormatZip: zipped,
+		} {
+			held := open(t)
+			blob := held.put(t, archive(t, append([]item{tool}, links...)...))
+
+			if name, err := held.Unpack(
+				t.Context(),
+				blob,
+				format,
+				"",
+				"tool/dev/fd",
+			); !errors.Is(
+				err,
+				store.ErrUnsafe,
+			) {
+				t.Errorf("%s (%s): Unpack = %s, %v; want %v", title, format, name, err, store.ErrUnsafe)
+			}
+		}
+	}
+
+	// Where the disk takes two names for one, the names alone do not say
+	// where a link leads: it is refused there, and leads nowhere elsewhere.
+	for title, links := range map[string][]item{
+		"through a directory in another case": {link("D/b", ".."), link("c", "d/b/..")},
+		"through a link in another case":      {link("d/B", ".."), link("c", "d/b/..")},
+		"through another form of a name":      {link("\u00e9/b", ".."), link("c", "e\u0301/b/..")},
+		"to a name that is not there yet":     {link("D/b", ".."), link("c", "d/b/../later")},
+	} {
+		held := open(t)
+		blob := held.put(t, targz(t, append([]item{tool}, links...)...))
+
+		name, err := held.Unpack(t.Context(), blob, store.FormatTarGz, "")
+		if errors.Is(err, store.ErrUnsafe) {
+			continue
+		}
+
+		tree, _, _ := held.Tree(name)
+
+		// What the link would reach once somebody makes it.
+		beside := filepath.Dir(tree)
+		if madeErr := errors.Join(
+			os.Chmod(beside, 0o700),
+			os.WriteFile(filepath.Join(beside, "later"), nil, 0o600),
+		); madeErr != nil {
+			t.Fatal(madeErr)
+		}
+
+		if _, statErr := os.Stat(filepath.Join(tree, "c")); err != nil || statErr == nil {
+			t.Errorf("%s: Unpack = %v, and the link leads to a file (%v); want it refused, or leading nowhere",
+				title, err, statErr)
+		}
+	}
+
+	// Links that stay inside, however they get there, are the tree's.
+	held := open(t)
+	blob := held.put(t, targz(t, tool,
+		link("tool/current", "bin"), link("tool/run", "current/tool"), link("tool/bin/up", ".."),
+		link("tool/again", "bin/up/bin/tool"), link("tool/missing", "bin/nothing")))
+
+	if name, err := held.Unpack(t.Context(), blob, store.FormatTarGz, ""); err != nil {
+		t.Errorf("links that stay inside: Unpack = %s, %v", name, err)
 	}
 }

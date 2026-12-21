@@ -381,8 +381,8 @@ What is not there:
   release's files, exactly one answering, and the lock records it.
 - `tar.gz`, `tar.xz`, `tar.bz2`, `tar.zst`, `zip` and single-file assets unpack;
   nothing else does. A hard link in a tar archive is a file with the content of
-  the one it names. A symbolic link that points out of what it unpacks to is
-  refused, unless the entry names it (`outside-links = ["dev/fd", "etc/mtab"]`,
+  the one it names. A symbolic link that points out of what it unpacks to, alone or
+  through the other links of the archive, is refused, unless the entry names it (`outside-links = ["dev/fd", "etc/mtab"]`,
   each the link's path in the archive): it is then kept as written, its target
   part of the tree's digest, and nothing is ever run through it. Unpacking is bounded in
   bytes written and in entries, not in memory: an xz or zstd archive makes its

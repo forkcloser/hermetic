@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/forkcloser/go-compress/xz"
@@ -59,6 +60,165 @@ type terms struct {
 // unpack writes what a blob holds under into, and returns the entries it wrote.
 // file names the one file of a [FormatNone] tree.
 func unpack(format Format, blob *os.File, into *os.Root, file string, under terms) ([]entry, error) {
+	entries, err := unpacked(format, blob, into, file, under)
+	if err != nil {
+		return nil, err
+	}
+
+	return entries, confined(into, entries, under.outside)
+}
+
+// mostLinks is how many links one link is followed through before it is taken
+// for one that leads nowhere.
+const mostLinks = 40
+
+// confined fails when a link leads out of the tree once every link on its way
+// is followed. Each is checked alone as it is written, as its target reads;
+// two that each read as inside lead out together ("d/b" to "..", then "c" to
+// "d/b/.."), and only the whole tree says so. A link accepted as it is, is not
+// looked at, and one that leads through it is one that leads out.
+//
+// The names say it for every host; the disk says it for this one, where two
+// names an archive writes apart may be one (case, a Unicode form): each link
+// is followed there too, and may lead nowhere, never out. Not with
+// [os.Root.Stat]: on Windows it panics on a link to ".".
+func confined(into *os.Root, entries []entry, outside map[string]bool) error {
+	tree, err := filepath.EvalSymlinks(into.Name())
+	if err != nil {
+		return fmt.Errorf("find the tree being unpacked: %w", err)
+	}
+
+	links := map[string]string{}
+
+	for _, each := range entries {
+		if each.link {
+			links[each.path] = each.target
+		}
+	}
+
+	for _, each := range entries {
+		if !each.link || outside[each.path] {
+			continue
+		}
+
+		if leaves(links, each.path) || strays(tree, each.path) {
+			return fmt.Errorf("%w: the link %q, to %q, leads outside the tree through the links on its way",
+				ErrUnsafe, each.path, each.target)
+		}
+	}
+
+	return nil
+}
+
+// strays reports whether a link of the tree at the directory tree, a physical
+// path, leads out of it on the disk. It is followed a name at a time, and is
+// out as soon as it stands outside, whatever follows: a name that is not
+// there yet, past that point, is one somebody can make. Inside the tree, a
+// name that is not there leads nowhere.
+func strays(tree, link string) bool {
+	var (
+		stands  = tree
+		pending = strings.Split(link, "/")
+		crossed = 0
+	)
+
+	for len(pending) > 0 {
+		part := pending[0]
+		pending = pending[1:]
+
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			if stands == tree {
+				return true
+			}
+
+			stands = filepath.Dir(stands)
+
+			continue
+		}
+
+		next := filepath.Join(stands, part)
+
+		info, err := os.Lstat(next)
+
+		switch {
+		case err != nil:
+			return !errors.Is(err, fs.ErrNotExist)
+		case info.IsDir():
+			stands = next
+
+			continue
+		case info.Mode()&fs.ModeSymlink == 0:
+			return false
+		}
+
+		target, err := os.Readlink(next)
+
+		crossed++
+		if err != nil || crossed > mostLinks || rooted(target) {
+			return true
+		}
+
+		pending = append(strings.Split(filepath.ToSlash(target), "/"), pending...)
+	}
+
+	return false
+}
+
+// rooted reports whether a link's target, as the disk gives it back, starts
+// anywhere but at the link: Windows has targets that are not absolute and
+// still name a drive, or the root of the current one.
+func rooted(target string) bool {
+	return filepath.IsAbs(target) || filepath.VolumeName(target) != "" || path.IsAbs(filepath.ToSlash(target))
+}
+
+// leaves reports whether the path start, a link of the tree, leads out of the
+// tree, or through more links than one is followed through.
+func leaves(links map[string]string, start string) bool {
+	var (
+		reached []string
+		pending = strings.Split(start, "/")
+		crossed = 0
+	)
+
+	for len(pending) > 0 {
+		part := pending[0]
+		pending = pending[1:]
+
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			if len(reached) == 0 {
+				return true
+			}
+
+			reached = reached[:len(reached)-1]
+
+			continue
+		}
+
+		target, link := links[strings.Join(append(slices.Clip(reached), part), "/")]
+		if !link {
+			reached = append(reached, part)
+
+			continue
+		}
+
+		crossed++
+		if crossed > mostLinks || path.IsAbs(target) {
+			return true
+		}
+
+		pending = append(strings.Split(target, "/"), pending...)
+	}
+
+	return false
+}
+
+func unpacked(format Format, blob *os.File, into *os.Root, file string, under terms) ([]entry, error) {
 	switch format {
 	case FormatTarGz, FormatTarXz, FormatTarBz2, FormatTarZst:
 		uncompressed, err := decompress(format, blob)
@@ -440,9 +600,9 @@ func writeSame(into *os.Root, name, target string, files map[string]entry) (entr
 
 // writeLink writes a symbolic link at name, which must not exist yet. Its target is
 // kept as written, and must not lead out of the tree as it reads: absolute, or with
-// more ".." than the link is deep, unless the link is one accepted as it is. The
-// store never follows a link; whoever does must stay under the tree by other
-// means, since a target that reads as inside can still leave through another link.
+// more ".." than the link is deep, unless the link is one accepted as it is. A
+// target that reads as inside can still leave through another link: [confined]
+// says so once the whole tree is written.
 func writeLink(into *os.Root, name, target string, accepted bool) (entry, error) {
 	leaves := path.IsAbs(target) || !filepath.IsLocal(filepath.FromSlash(path.Join(path.Dir(name), target)))
 
