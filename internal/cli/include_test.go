@@ -276,3 +276,55 @@ func TestAnIncludeIsNarrowedAndOverridden(t *testing.T) {
 		t.Errorf("list has a tool that is for none of the project's platforms:\n%s", listed)
 	}
 }
+
+// An include the project has frozen is a file that is not its own to change:
+// no command rewrites it or its lock, and each says whose its packages are.
+func TestAFrozenIncludeIsLeftAsItIs(t *testing.T) {
+	t.Parallel()
+
+	rigged := newIncludingRig(t)
+	rigged.must("lock")
+
+	rigged.own("[[include]]\npath = \"" + baseline + "\"\nfrozen = true\n")
+	rigged.must("lock")
+	rigged.says("greet", "greet v2.0.0")
+
+	theirs, lock := rigged.text(baseline), rigged.text("shared/tools.lock")
+	rigged.tool("greet", "v2.1.0")
+
+	for title, command := range map[string][]string{
+		"update of its package": {"update", "greet@v2.1.0"},
+		"remove of its package": {"remove", "hello"},
+	} {
+		refused := rigged.hermetic(rigged.environ(), command...)
+		if refused.status == 0 || !strings.Contains(refused.stderr, baseline+", which the project includes frozen") {
+			t.Errorf("%s: %+v", title, refused)
+		}
+	}
+
+	// What is behind is still said, with whose it is to move.
+	for line := range strings.SplitSeq(rigged.must("outdated"), "\n") {
+		if theirs := strings.HasPrefix(line, "greet ") || strings.HasPrefix(line, "hello "); theirs !=
+			strings.HasSuffix(line, "; of "+baseline+", frozen") {
+			t.Errorf("outdated says of whose a package is: %q", line)
+		}
+	}
+
+	// With nothing named, the project's own are updated and the include's left.
+	if updated := rigged.hermetic(rigged.environ(), "update"); updated.status != 0 ||
+		!strings.Contains(updated.stderr, baseline+" is frozen") {
+		t.Errorf("update of the project: %+v", updated)
+	}
+
+	if rigged.text(baseline) != theirs || rigged.text("shared/tools.lock") != lock {
+		t.Error("a frozen include, or its lock, was rewritten")
+	}
+
+	// Its lock comes with it: one that is not its manifest's is not made here.
+	rigged.file(baseline, strings.Replace(theirs, "v2.0.0", "v2.1.0", 1))
+
+	if refused := rigged.hermetic(rigged.environ(), "lock"); refused.status != cli.ExitStale ||
+		!strings.Contains(refused.stderr, baseline+" is frozen") || rigged.text("shared/tools.lock") != lock {
+		t.Errorf("lock with a frozen include's lock stale: %+v", refused)
+	}
+}

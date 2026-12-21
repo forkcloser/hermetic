@@ -398,6 +398,10 @@ func (a App) remove(ctx context.Context, arguments []string) error {
 
 	defer done()
 
+	if err = opened.project.Frozen(rest[0]); err != nil {
+		return err
+	}
+
 	// It is taken out of the manifest that has it.
 	opened.project, _ = opened.project.In(opened.project.Manifest.From[rest[0]])
 

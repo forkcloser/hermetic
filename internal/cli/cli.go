@@ -511,6 +511,16 @@ func (a App) lock(ctx context.Context, arguments []string) error {
 	for _, unit := range opened.project.Units {
 		within, _ := opened.project.In(unit.Include)
 
+		// A frozen file's lock comes with it: one that is not its manifest's
+		// is for whatever keeps the two to put right.
+		if unit.Frozen {
+			if err := unit.Settled(); err != nil {
+				return fmt.Errorf("%s is frozen, and its lock is not written here: %w", unit.Include, err)
+			}
+
+			continue
+		}
+
 		lock, err := a.resolver(opened).Lock(ctx, unit.Manifest, previousLock(within), resolve.Allowed{})
 		if err != nil {
 			return within.Named(err)

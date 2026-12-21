@@ -58,6 +58,9 @@ type Unit struct {
 	// Manifest is the unit's own manifest, as its file has it: what its lock
 	// is resolved for, on the platforms it names.
 	Manifest manifest.Manifest
+	// Frozen is whether the project includes the unit as a file that is not
+	// its own to change, itself or through an include that is.
+	Frozen bool
 }
 
 // Find returns the project of the directory start, or the one named when named is
@@ -112,6 +115,37 @@ func (p Project) In(include string) (Project, bool) {
 	}
 
 	return p, false
+}
+
+// ErrFrozen is the error for a change to a manifest the project includes as a
+// file that is not its own to change.
+var ErrFrozen = errors.New("the include is frozen")
+
+// Frozen refuses a package of an include the project has frozen: it is that
+// file's to move, with its lock.
+func (p Project) Frozen(name string) error {
+	include := p.Manifest.From[name]
+
+	for _, unit := range p.Units {
+		if unit.Include == include && unit.Frozen {
+			return fmt.Errorf("%w: %s is a package of %s, which the project includes frozen; it moves with that file, "+
+				"and an entry of the project's own takes its place with overrides = %q",
+				ErrFrozen, name, include, include)
+		}
+	}
+
+	return nil
+}
+
+// Settled reports whether the unit's lock is the one of its manifest: the error
+// is the lock's own, missing or stale.
+func (u Unit) Settled() error {
+	lock, err := u.lock()
+	if err != nil {
+		return err
+	}
+
+	return lock.Check(u.Manifest)
 }
 
 // Named is an error of a command that was writing one of the project's includes,
@@ -285,9 +319,11 @@ func (l *loading) read(unit *Unit, within []string) (manifest.Manifest, error) {
 
 		// Two manifests may include the same one: it is one unit, read once
 		// more for whoever includes it.
+		// What a frozen file includes moves with it.
 		inner := Unit{
 			Include: each.Path, ManifestPath: where,
 			LockPath: filepath.Join(l.dir, filepath.FromSlash(manifest.LockBeside(each.Path))),
+			Frozen:   each.Frozen || unit.Frozen,
 		}
 
 		effective, unread := l.read(&inner, append(within, unit.Include))
@@ -295,9 +331,7 @@ func (l *loading) read(unit *Unit, within []string) (manifest.Manifest, error) {
 			return manifest.Manifest{}, unread
 		}
 
-		if !slices.ContainsFunc(l.units, func(known Unit) bool { return known.Include == inner.Include }) {
-			l.units = append(l.units, inner)
-		}
+		l.know(inner)
 
 		included = append(included, manifest.Included{Path: each.Path, Manifest: effective})
 	}
@@ -308,6 +342,19 @@ func (l *loading) read(unit *Unit, within []string) (manifest.Manifest, error) {
 	}
 
 	return effective, nil
+}
+
+// know adds a unit to those read. Two manifests may include the same one, which
+// is one unit; included twice and frozen once, it is frozen.
+func (l *loading) know(unit Unit) {
+	known := slices.IndexFunc(l.units, func(known Unit) bool { return known.Include == unit.Include })
+
+	switch {
+	case known < 0:
+		l.units = append(l.units, unit)
+	case unit.Frozen:
+		l.units[known].Frozen = true
+	}
 }
 
 // inside is where an include is, which is a file of the project: a link that
