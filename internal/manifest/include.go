@@ -97,15 +97,18 @@ func (m Manifest) checkOverrides() error {
 //
 // Every package of an include is taken, under its name, but those the include
 // excludes and the one an entry of this manifest overrides. A name two
-// packages have is an error: nothing decides by order. An include describes
-// packages and the programs of the host run by name, and nothing else: one
-// that sets the environment is refused. A program of the host two manifests
-// name is one when both name the same file, and an error otherwise. The
+// packages have is an error: nothing decides by order. The programs of the
+// host an include runs by name and the environment it sets are the project's
+// too: a program two manifests name is one when both name the same file, a
+// variable two set is one when both give it the same value, and each is an
+// error otherwise. What an include adds to PATH comes after what this manifest
+// adds, in the order of the includes. The
 // platforms are this manifest's, and an include that is not for one of them a
 // package is taken for is refused.
 func (m Manifest) Merge(read []Included) (Manifest, error) {
 	merged := m
 	merged.Tools, merged.Artifacts = maps.Clone(m.Tools), maps.Clone(m.Artifacts)
+	merged.Env, merged.PassEnv, merged.Path = maps.Clone(m.Env), slices.Clone(m.PassEnv), slices.Clone(m.Path)
 	merged.From = map[string]string{}
 	merged.System = map[string]map[string]string{}
 
@@ -125,6 +128,10 @@ func (m Manifest) Merge(read []Included) (Manifest, error) {
 		if err := takeSystem(&merged, each, read[index].Manifest); err != nil {
 			return Manifest{}, err
 		}
+
+		if err := takeEnvironment(&merged, each, read[index].Manifest); err != nil {
+			return Manifest{}, err
+		}
 	}
 
 	if err := merged.references(); err != nil {
@@ -139,10 +146,6 @@ func (m Manifest) Merge(read []Included) (Manifest, error) {
 func stated(own Manifest, from Include, read Manifest) error {
 	invalid := func(format string, args ...any) error {
 		return fmt.Errorf("%w: include %q: %s", ErrInvalid, from.Path, fmt.Sprintf(format, args...))
-	}
-
-	if len(read.Env) > 0 || len(read.PassEnv) > 0 || len(read.Path) > 0 {
-		return invalid("it sets env, pass-env or path: an include describes packages, and the project its environment")
 	}
 
 	for _, name := range from.Exclude {
@@ -220,6 +223,39 @@ func takeSystem(merged *Manifest, from Include, read Manifest) error {
 			}
 
 			merged.System[system][name] = file
+		}
+	}
+
+	return nil
+}
+
+// takeEnvironment adds the environment one include sets to merged. A variable
+// set twice to the same value is set once; set two ways, nothing decides between
+// them. A directory or a passed variable said twice is said once, where it was
+// first.
+func takeEnvironment(merged *Manifest, from Include, read Manifest) error {
+	for name, value := range read.Env {
+		if had, set := merged.Env[name]; set && had != value {
+			return fmt.Errorf("%w: include %q: env.%s is %q there, and %q already",
+				ErrInvalid, from.Path, name, value, had)
+		}
+
+		if merged.Env == nil {
+			merged.Env = map[string]string{}
+		}
+
+		merged.Env[name] = value
+	}
+
+	for _, name := range read.PassEnv {
+		if !slices.Contains(merged.PassEnv, name) {
+			merged.PassEnv = append(merged.PassEnv, name)
+		}
+	}
+
+	for _, directory := range read.Path {
+		if !slices.Contains(merged.Path, directory) {
+			merged.Path = append(merged.Path, directory)
 		}
 	}
 

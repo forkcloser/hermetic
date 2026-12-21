@@ -224,16 +224,24 @@ func TestAnIncludeIsNarrowedAndOverridden(t *testing.T) {
 		}
 	}
 
-	// An include describes packages: one that sets the environment, or that
-	// includes what includes it, is refused.
+	// The environment an include sets is the project's.
 	rigged.own("[[include]]\npath = \"" + baseline + "\"\n")
-	rigged.file(baseline, rigged.header()+"env = { MODE = \"theirs\" }\n"+rigged.tool("greet", "v2.0.0"))
+	rigged.file(baseline, rigged.header()+"path = [\"{project}/scripts\"]\nenv = { MODE = \"theirs\" }\n"+
+		"pass-env = [\"TOKEN\"]\n"+rigged.tool("greet", "v2.0.0"))
+	rigged.must("lock")
 
-	if refused := rigged.hermetic(rigged.environ(), "lock"); refused.status == 0 ||
-		!strings.Contains(refused.stderr, "an include describes packages") {
-		t.Errorf("an include that sets the environment: %+v", refused)
+	explained := rigged.hermetic(rigged.environ("TOKEN=secret"), "exec", "--explain")
+	for _, want := range []string{
+		"MODE=theirs\tproject (env)\n",
+		"TOKEN (value not shown)\tproject (pass-env)\n",
+		filepath.Join(rigged.project, "scripts"),
+	} {
+		if explained.status != 0 || !strings.Contains(explained.stdout, want) {
+			t.Errorf("an include that sets the environment: %+v; want %q", explained, want)
+		}
 	}
 
+	// An include that includes what includes it is refused.
 	rigged.file(baseline, rigged.header()+"[[include]]\npath = \"shared/more.toml\"\n"+rigged.tool("greet", "v2.0.0"))
 	rigged.file("shared/more.toml", rigged.header()+"[[include]]\npath = \""+baseline+"\"\n")
 

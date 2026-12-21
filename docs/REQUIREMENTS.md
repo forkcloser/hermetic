@@ -154,7 +154,9 @@ already implies, asked before any typed name resolves to the project.
   the cooldown or older than the locked one), it fails and names the flag or the
   manifest line that makes it.
 - **M8** A manifest may include other manifests from the same repository, each with
-  its own lock beside it. The effective manifest is the union. A name provided twice
+  its own lock beside it. The effective manifest is the union, of the environment
+  (`env`, `pass-env`, `path`) as of the packages; a variable set two ways is an
+  error, and the including manifest's additions to PATH come first. A name provided twice
   on one platform is an error unless the including entry says which include it
   overrides; an include may exclude names; the including manifest's platforms govern,
   and a tool of an include that is for none of them is not the project's.
