@@ -29,6 +29,20 @@ func (r Resolver) Signers(
 	entry manifest.Tool,
 	target platform.Platform,
 ) (map[string]string, error) {
+	entry, err := r.found(ctx, entry, target, exchange(entry))
+	if err != nil {
+		return nil, err
+	}
+
+	return r.signing(ctx, entry, target)
+}
+
+// signing is [Resolver.Signers] for an entry whose file is named.
+func (r Resolver) signing(
+	ctx context.Context,
+	entry manifest.Tool,
+	target platform.Platform,
+) (map[string]string, error) {
 	attested, signed := entry.Authenticity.Attestation, entry.Authenticity.Sigstore
 	byWorkflow := func(who *manifest.Identity) bool { return who != nil && who.Signer.Workflow != "" }
 

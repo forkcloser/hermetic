@@ -292,6 +292,49 @@ func TestAddDescribesAndLocks(t *testing.T) {
 	}
 }
 
+// A file a release names in a way no pattern of placeholders writes is found
+// among the release's files, and the lock records the name found.
+func TestAFileIsFoundAmongAReleasesFiles(t *testing.T) {
+	t.Parallel()
+
+	rigged, _ := unaddedRig(t)
+
+	rigged.must("add", greetRepository, "--opt-out", "authenticity=none")
+
+	computed := rigged.manifestText()
+	if !strings.Contains(computed, "/greet_{version}_{os}_{arch}.tar.gz") {
+		t.Fatalf("the manifest names no file as expected:\n%s", computed)
+	}
+
+	rigged.write(strings.Replace(computed, "/greet_{version}_{os}_{arch}", "/greet_*_{os}_{arch}", 1))
+	rigged.must("lock")
+
+	lock, err := os.ReadFile(filepath.Join(rigged.project, ".hermetic", "hermetic.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(string(lock), "/greet_1.1.0_") || strings.Contains(string(lock), "*") {
+		t.Errorf("the lock does not record the file found:\n%s", lock)
+	}
+
+	if ran := rigged.child(rigged.environ(), "exec", "--", "greet"); ran.status != 0 || ran.stdout != "greet 1.1.0\n" {
+		t.Errorf("exec greet: %+v", ran)
+	}
+
+	for title, test := range map[string]struct{ pattern, said string }{
+		"no file answers":      {"/nothing_*_{os}_{arch}", "no file of the release v1.1.0"},
+		"several files answer": {"/greet_*", "2 files of the release v1.1.0"},
+	} {
+		rigged.write(strings.Replace(computed, "/greet_{version}_{os}_{arch}", test.pattern, 1))
+
+		if refused := rigged.hermetic(rigged.environ(), "lock"); refused.status == 0 ||
+			!strings.Contains(refused.stderr, test.said) {
+			t.Errorf("%s: %+v; want %q", title, refused, test.said)
+		}
+	}
+}
+
 func TestRemove(t *testing.T) {
 	t.Parallel()
 

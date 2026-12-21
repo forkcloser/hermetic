@@ -539,6 +539,7 @@ func checkTool(name string, entry tool) (Tool, error) {
 
 	err = errors.Join(
 		checkPlaceholders(table+".source", entry.Source, assetPlaceholders()...),
+		checkPattern(table+".source", entry.Source),
 		checkOutsideLinks(table, entry.OutsideLinks),
 		checkNames(table+".names.os", "os", entry.Names.OS),
 		checkNames(table+".names.arch", "arch", entry.Names.Arch),
@@ -628,6 +629,16 @@ func providedBy(table, key string, value any) ([]string, string, error) {
 	default:
 		return nil, "", fmt.Errorf("%w: %s.provides.%s is neither a path nor a list of names", ErrInvalid, table, key)
 	}
+}
+
+// checkPattern checks where a source holds "*", any run of characters: in its
+// file's name alone, which is found among the files of a release.
+func checkPattern(where, source string) error {
+	if directory, _ := path.Split(source); strings.Contains(directory, "*") {
+		return fmt.Errorf("%w: %s = %q holds * elsewhere than in its file's name", ErrInvalid, where, source)
+	}
+
+	return nil
 }
 
 // checkOutsideLinks checks the links an entry accepts though they point out of
