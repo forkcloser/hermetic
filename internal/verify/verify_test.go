@@ -223,6 +223,23 @@ func TestSignedSaysWhoAndARepositoryAccountsForThem(t *testing.T) {
 			t.Errorf("%s, its workflow trusted: %v", name, err)
 		}
 
+		// Renamed since it signed, the repository is the one its numbers say,
+		// under the name it signed with; another repository's numbers make it
+		// no such thing.
+		renamed := source
+		renamed.Repository = "packcloser/renamed"
+
+		if named := holder.Named(renamed); named != source {
+			t.Errorf("%s, for the repository renamed: named %+v, want %+v", name, named, source)
+		}
+
+		elsewhere := renamed
+		elsewhere.ID++
+
+		if named := holder.Named(elsewhere); named != elsewhere {
+			t.Errorf("%s, for another repository: named %+v, want it unchanged", name, named)
+		}
+
 		for what, change := range map[string]func(*verify.Source){
 			"another repository":      func(from *verify.Source) { from.Repository = "packcloser/wget" },
 			"the name, re-registered": func(from *verify.Source) { from.ID++ },
