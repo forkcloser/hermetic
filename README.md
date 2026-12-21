@@ -217,9 +217,12 @@ What is there, and holds:
   but those the include leaves out (`exclude = ["<name>"]`). A name two
   packages have is an error, never settled by order: an entry of the project
   that takes the place of an include's says `overrides = "<path>"`, and a
-  program name both provide is then its own. An include describes packages:
-  one that sets `env`, `path` or `pass-env` is refused, as is one that is
-  outside the project, or that includes what includes it. Each lock is
+  program name both provide is then its own. The environment an include sets
+  is the project's too: its `env` and `pass-env` are added to the project's,
+  a variable two manifests set to different values being an error, and what
+  it adds to `path` comes after what the project adds, in the order of the
+  includes, `{project}` being the project that includes. An include that is
+  outside the project, or that includes what includes it, is refused. Each lock is
   resolved for its own manifest and platforms, so the lock of a baseline is the
   same in every project that carries it, and a project that needs a platform
   the include is not for is refused. A tool of an include that is for none of
