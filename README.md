@@ -292,7 +292,13 @@ What is there, and holds:
   adds, and nothing of the operating system. A program of the host a project runs
   is named in its manifest with the one file it is, by operating system
   (`[system.darwin]`, `git = "/usr/bin/git"`), and is then a name among its tools;
-  nothing vouches for it, and `allow` says so. One the host does not have there
+  nothing vouches for it, and `allow` says so. It is sealed as a tool is: typed
+  in an allowed project, `git` or `bash` is the host's file run with the
+  project's environment, not the caller's, and a variable it needs
+  (`SSH_AUTH_SOCK`, a token) is one the project passes (`pass-env`). A job of
+  CI therefore leaves the directory of names off its `PATH`, where a step's own
+  shell would be the project's, without the step's variables, and runs a tool
+  with `hermetic exec -- <tool>`. One the host does not have there
   refuses the environment. `init` writes a default set (a shell, `sed`, `grep`,
   `awk`, `diff`, `cmp`, `git`, and on macOS what signs), or none with
   `--system none`. A directory outside the project cannot be added.
