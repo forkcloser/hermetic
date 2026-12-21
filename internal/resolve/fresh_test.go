@@ -259,3 +259,54 @@ func TestPeriod(t *testing.T) {
 		}
 	}
 }
+
+// An entry described otherwise is resolved again at the version locked, and a
+// publisher that serves another file there since is not taken at its word.
+func TestAFileReplacedAtTheVersionLockedNeedsADecision(t *testing.T) {
+	t.Parallel()
+
+	rigged := newDated(t, releasetest.Release{Tag: "v1.5.0", Published: at(1)})
+	file := "/" + forge + "/releases/download/v1.5.0/fmt"
+
+	locked, err := rigged.resolver.Lock(t.Context(), rigged.at(t, "1.5.0"), lockfile.Lock{}, resolve.Allowed{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	target := platformNamed(t, "linux/amd64")
+	first := locked.Tools["fmt"].Assets[target].Digest
+
+	// The entry says something more of the same file: its lock is stale.
+	described := rigged.at(t, "1.5.0")
+	entry := described.Tools["fmt"]
+	entry.OutsideLinks = []string{"dev/fd"}
+	described.Tools["fmt"] = entry
+
+	again, err := rigged.resolver.Lock(t.Context(), described, locked, resolve.Allowed{})
+	if err != nil || again.Tools["fmt"].Assets[target].Digest != first {
+		t.Fatalf("the same file, described otherwise: %v", err)
+	}
+
+	rigged.publisher.Set(file, []byte("other bytes"))
+
+	_, err = rigged.resolver.Lock(t.Context(), described, locked, resolve.Allowed{})
+	if !errors.Is(err, resolve.ErrReplaced) || !strings.Contains(err.Error(), first.String()) ||
+		!strings.Contains(err.Error(), "hermetic update --allow-replaced fmt@1.5.0") {
+		t.Fatalf("another file at the version locked: got %v", err)
+	}
+
+	// A lock that is current is kept, and asks the publisher nothing.
+	kept, err := rigged.resolver.Lock(t.Context(), rigged.at(t, "1.5.0"), locked, resolve.Allowed{})
+	if err != nil || kept.Tools["fmt"].Assets[target].Digest != first {
+		t.Errorf("a current lock: %v", err)
+	}
+
+	// The decision made, the file served now is the one locked, stale or not.
+	for title, from := range map[string]manifest.Manifest{"stale": described, "current": rigged.at(t, "1.5.0")} {
+		taken, err := rigged.resolver.Lock(t.Context(), from, locked,
+			resolve.Allowed{Replaced: map[string]bool{"fmt": true}})
+		if err != nil || taken.Tools["fmt"].Assets[target].Digest == first {
+			t.Errorf("%s, allowed: %v", title, err)
+		}
+	}
+}

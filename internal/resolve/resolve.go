@@ -35,6 +35,9 @@ var (
 	// names no evidence and does not give authenticity up, or the evidence it
 	// names does not hold.
 	ErrUnverified = errors.New("nothing authenticates the tool")
+	// ErrReplaced is the error for a file that is not the one locked for the
+	// same version at the same address: its publisher serves another.
+	ErrReplaced = errors.New("the file is not the one locked")
 	// ErrDescription is the error for an entry that does not describe what the
 	// publisher serves.
 	ErrDescription = errors.New("the entry does not match what is published")
@@ -60,6 +63,10 @@ type Resolver struct {
 // what the manifest decides today is kept as it is; the others are resolved, for
 // every platform of the manifest. A tool the manifest no longer has is dropped.
 //
+// A package resolved again at the version locked, because its entry describes
+// it otherwise, is the file locked or [ErrReplaced], unless allowed says the
+// file served now is taken.
+//
 // A version other than the one locked is resolved only when it is past the
 // cooldown and not older, or when allowed says the decision was made:
 // otherwise the error is [ErrFreshness], and names the command that makes it.
@@ -80,7 +87,8 @@ func (r Resolver) Lock(
 	for _, name := range slices.Sorted(maps.Keys(from.Tools)) {
 		entry := from.Tools[name]
 
-		if kept, current := keep(previous.Tools[name], entry, entry.For(from.Platforms)); current {
+		kept, current := keep(previous.Tools[name], entry, entry.For(from.Platforms))
+		if current && !allowed.Replaced[name] {
 			lock.Tools[name] = kept
 
 			continue
@@ -91,27 +99,70 @@ func (r Resolver) Lock(
 			return lockfile.Lock{}, err
 		}
 
+		for target, asset := range resolved.Assets {
+			locked := previous.Tools[name]
+			if err = allowed.same(name, entry.Version, locked.Version, locked.Assets[target], asset); err != nil {
+				return lockfile.Lock{}, err
+			}
+		}
+
 		lock.Tools[name] = resolved
 	}
 
+	if err := r.artifacts(ctx, from, previous, allowed, lock.Artifacts); err != nil {
+		return lockfile.Lock{}, err
+	}
+
+	return lock, nil
+}
+
+// artifacts resolves into locked the artifacts the lock before does not hold as
+// the manifest decides them today, and keeps the others.
+func (r Resolver) artifacts(
+	ctx context.Context,
+	from manifest.Manifest,
+	previous lockfile.Lock,
+	allowed Allowed,
+	locked map[string]lockfile.Artifact,
+) error {
 	for _, name := range slices.Sorted(maps.Keys(from.Artifacts)) {
 		entry := from.Artifacts[name]
 
-		if kept, current := previous.Artifacts[name]; current && kept.Resolves(entry) {
-			lock.Artifacts[name] = kept
+		kept, current := previous.Artifacts[name]
+		if current && kept.Resolves(entry) && !allowed.Replaced[name] {
+			locked[name] = kept
 
 			continue
 		}
 
 		resolved, err := r.artifact(ctx, name, entry)
 		if err != nil {
-			return lockfile.Lock{}, err
+			return err
 		}
 
-		lock.Artifacts[name] = resolved
+		if err = allowed.same(name, entry.Version, kept.Version, kept.Asset, resolved.Asset); err != nil {
+			return err
+		}
+
+		locked[name] = resolved
 	}
 
-	return lock, nil
+	return nil
+}
+
+// same refuses a file resolved for the version the lock before held, from the
+// address it held it from, that is not the file it held: an entry described
+// otherwise is resolved again, and a publisher that has put another file there
+// since is not taken at its word, unless the package was named to take it.
+func (a Allowed) same(name, version, lockedVersion string, locked, resolved lockfile.Asset) error {
+	if a.Replaced[name] ||
+		lockedVersion != version || locked.URL != resolved.URL || locked.Digest == resolved.Digest {
+		return nil
+	}
+
+	return fmt.Errorf("%w: %s %s: %s serves %s, and %s is locked for that version; "+
+		"to take the file it serves now: hermetic update --allow-replaced %s@%s",
+		ErrReplaced, name, version, resolved.URL, resolved.Digest, locked.Digest, name, version)
 }
 
 // unresolved is a package the lock to write does not keep from the one before.

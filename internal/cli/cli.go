@@ -100,7 +100,7 @@ const usage = `usage:
                                    named, or given up
   hermetic remove <tool>           take a tool out of the manifest and the lock
   hermetic lock [--offline]        resolve the manifest into the lock
-  hermetic update [--allow-downgrade] [--no-cooldown] [--accept-signer]
+  hermetic update [--allow-downgrade] [--allow-replaced] [--no-cooldown] [--accept-signer]
                   [<tool>[@<version>]…]
                                    take the latest version past the cooldown,
                                    or the one named, and lock it
@@ -268,7 +268,7 @@ func status(err error) int {
 		return ExitOffline
 	case among(fetch.ErrTransport, fetch.ErrStatus):
 		return ExitNetwork
-	case among(resolve.ErrUnverified, verify.ErrEvidence, verify.ErrIdentity, verify.ErrTrust,
+	case among(resolve.ErrUnverified, resolve.ErrReplaced, verify.ErrEvidence, verify.ErrIdentity, verify.ErrTrust,
 		store.ErrMismatch, store.ErrCorrupt, prepare.ErrTree, ErrOptOuts):
 		return ExitUnverified
 	case among(ErrUnknown, project.ErrNone):

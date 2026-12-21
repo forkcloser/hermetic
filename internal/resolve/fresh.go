@@ -23,6 +23,10 @@ type Allowed struct {
 	// Downgrade is the tools whose version is taken though older than the one
 	// locked.
 	Downgrade map[string]bool
+	// Replaced is the packages resolved again whatever the lock holds of
+	// them, and taken though their publisher serves, for the version locked,
+	// another file than the one locked.
+	Replaced map[string]bool
 }
 
 // Origin is where a tool's versions come from, as a cooldown names it:

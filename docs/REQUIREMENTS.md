@@ -221,7 +221,8 @@ already implies, asked before any typed name resolves to the project.
 - **U2** `add` and `update` take the latest stable version past the cooldown unless
   one is named; a named version inside the cooldown is taken and said to be.
 - **U3** The cooldown has a default (three days) and overrides by source in the
-  manifest. A downgrade needs `--allow-downgrade`.
+  manifest. A downgrade needs `--allow-downgrade`. Other bytes at the version
+  locked need `--allow-replaced`, with the tool named.
 - **U4** `outdated` shows what `update` would take, with ages, and changes nothing.
 - **U5** Registries are listed in the manifest, each pinned by commit, and nowhere
   else. No registry takes precedence by order: two that describe one source
@@ -507,7 +508,7 @@ hermetic add [--global] <source> | <registry>:<alias>[@<version>] [--from <regis
              [--opt-out <protection>=<why>]… [--missing <record>=<why>]… [--exclude <platform>=<why>]…
 hermetic add <address> --version <version> [--name <name>] [evidence] […]
 hermetic add <address> --artifact --name <name> [--extract] [--version <version>] [evidence] […]
-hermetic update [<name>[@<version>]…] [--accept-signer] [--allow-downgrade] [--no-cooldown]
+hermetic update [<name>[@<version>]…] [--accept-signer] [--allow-downgrade] [--allow-replaced] [--no-cooldown]
 hermetic remove <name>
 hermetic lock [<name>…] [--changed <base>]
 hermetic outdated

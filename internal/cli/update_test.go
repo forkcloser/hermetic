@@ -280,3 +280,35 @@ func TestAToolWhoseVersionsAreNotListed(t *testing.T) {
 		t.Errorf("update greet: status %d, %q", ran.status, ran.stderr)
 	}
 }
+
+// A file its publisher replaced for the version locked is refused when the
+// package is resolved again, and taken by the decision that names it.
+func TestUpdateTakesAReplacedFileByName(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	before := rigged.must("show", "greet")
+
+	rigged.publisher.Set(rigged.asset, tooltest.Program(t, "#!/bin/sh\necho replaced\n"))
+	rigged.manifest(`version = "v1.0.0"` + "\n" + `outside-links = ["dev/fd"]`)
+
+	refused := rigged.hermetic(rigged.environ(), "lock")
+	if refused.status != cli.ExitUnverified ||
+		!strings.Contains(refused.stderr, "hermetic update --allow-replaced greet@v1.0.0") {
+		t.Fatalf("lock of a replaced file: %+v; want exit %d, naming the command", refused, cli.ExitUnverified)
+	}
+
+	if unnamed := rigged.hermetic(rigged.environ(), "update", "--allow-replaced"); unnamed.status != cli.ExitUsage {
+		t.Errorf("update --allow-replaced with no tool: %+v", unnamed)
+	}
+
+	rigged.must("update", "--allow-replaced", "greet@v1.0.0")
+
+	if after := rigged.must("show", "greet"); after == before {
+		t.Error("the lock holds the file it held")
+	}
+
+	rigged.must("verify")
+}

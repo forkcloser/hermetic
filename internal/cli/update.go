@@ -87,16 +87,25 @@ type updating struct {
 }
 
 func (a App) update(ctx context.Context, arguments []string) error {
-	offline, downgrade, noCooldown, acceptSigner := false, false, false, false
+	offline, downgrade, replaced, noCooldown, acceptSigner := false, false, false, false, false
 
 	named, err := flags("update", arguments, func(set *flag.FlagSet) {
 		offlineFlag(set, &offline)
 		set.BoolVar(&downgrade, "allow-downgrade", false, "take a version older than the one locked")
+		set.BoolVar(&replaced, "allow-replaced", false,
+			"resolve the tools named again, and take a file their publisher replaced for the version locked")
 		set.BoolVar(&noCooldown, "no-cooldown", false, "take the latest version, however recent")
 		set.BoolVar(&acceptSigner, "accept-signer", false, "trust the workflow that now signs for the same source")
 	})
 	if err != nil {
 		return errUsage
+	}
+
+	if replaced && len(named) == 0 {
+		return fmt.Errorf(
+			"%w: --allow-replaced takes the tools it is for: hermetic update --allow-replaced <tool>@<version>…",
+			errUsage,
+		)
 	}
 
 	opened, err := a.open(offline)
@@ -111,14 +120,10 @@ func (a App) update(ctx context.Context, arguments []string) error {
 
 	defer done()
 
-	said := updateFlags{downgrade, noCooldown, acceptSigner}
+	said := updateFlags{downgrade, replaced, noCooldown, acceptSigner}
 
-	for _, asked := range named {
-		name, _, _ := strings.Cut(asked, "@")
-
-		if err = opened.project.Frozen(name); err != nil {
-			return err
-		}
+	if err = unfrozen(opened.project, named); err != nil {
+		return err
 	}
 
 	// A package is updated in the manifest that has it, and that manifest's
@@ -152,9 +157,22 @@ func (a App) update(ctx context.Context, arguments []string) error {
 	return nil
 }
 
+// unfrozen refuses a package named that an include holds as it is.
+func unfrozen(of project.Project, named []string) error {
+	for _, asked := range named {
+		name, _, _ := strings.Cut(asked, "@")
+
+		if err := of.Frozen(name); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 // updateFlags is what the command line said of an update.
 type updateFlags struct {
-	downgrade, noCooldown, acceptSigner bool
+	downgrade, replaced, noCooldown, acceptSigner bool
 }
 
 // updateLocked is update once it is the one writer of the project's lock.
@@ -178,12 +196,15 @@ func (a App) updateLocked(ctx context.Context, opened session, named []string, s
 
 	run := updating{
 		app: a, resolver: a.resolver(opened), from: from, content: content,
-		allowed:    resolve.Allowed{Young: map[string]bool{}, Downgrade: map[string]bool{}},
+		allowed: resolve.Allowed{
+			Young: map[string]bool{}, Downgrade: map[string]bool{}, Replaced: map[string]bool{},
+		},
 		noCooldown: said.noCooldown, explicit: len(named) > 0, acceptSigner: said.acceptSigner,
 	}
 
 	for _, each := range asked {
 		run.allowed.Downgrade[each.name] = said.downgrade
+		run.allowed.Replaced[each.name] = said.replaced
 
 		if err = run.tool(ctx, each); err != nil {
 			return err

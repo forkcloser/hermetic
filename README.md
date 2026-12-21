@@ -187,6 +187,10 @@ What is there, and holds:
   (`hermetic update <tool>@<version>`, `--allow-downgrade`); versions that wait
   are refused together, with the one command that takes them. A release is as young
   as the last file replaced in it.
+- **A file replaced at the version locked is a decision.** A lock written again
+  for a version it already holds must find the bytes it recorded; other bytes,
+  evidence or not, are refused with the two digests, and taken by name alone
+  (`hermetic update --allow-replaced <tool>@<version>`).
 - **`add` writes an entry from a release**: the latest version past the cooldown
   or the one named, the file of each platform recognised by its name, what each
   provides read from what it unpacks to, and the evidence found: an attestation
