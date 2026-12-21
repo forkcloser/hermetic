@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/forkcloser/hermetic/internal/lockfile"
@@ -124,12 +126,15 @@ func TestAWorktreeIsBoundToItsRepository(t *testing.T) {
 	files := newTree(t)
 	files.directory("repo", ".git", "worktrees", "feature")
 	files.write("../..\n", "repo", ".git", "worktrees", "feature", "commondir")
+	files.write(files.path("elsewhere", "feature", ".git")+"\n", "repo", ".git", "worktrees", "feature", "gitdir")
 	files.manifest("repo")
 
 	files.manifest("elsewhere", "feature")
 	files.write("gitdir: "+files.path("repo", ".git", "worktrees", "feature")+"\n", "elsewhere", "feature", ".git")
 
 	files.directory("repo", ".git", "modules", "sub")
+	files.write("[core]\n\tbare = false\n\tworktree = ../../../sub\n[remote \"origin\"]\n\turl = x\n",
+		"repo", ".git", "modules", "sub", "config")
 	files.manifest("repo", "sub")
 	files.write("gitdir: ../.git/modules/sub\n", "repo", "sub", ".git")
 
@@ -145,6 +150,76 @@ func TestAWorktreeIsBoundToItsRepository(t *testing.T) {
 		if err != nil || found.Repository != want {
 			t.Errorf("Find(%s): bound to %q, %v; want %q", dir, found.Repository, err, want)
 		}
+	}
+}
+
+// A ".git" file is the working tree's, written by whoever wrote the tree: one
+// that names a repository of the machine binds nothing to it unless that
+// repository's git directory names the tree back.
+func TestAGitFileIsTakenOnlyWhenNamedBack(t *testing.T) {
+	t.Parallel()
+
+	files := newTree(t)
+	files.directory("repo", ".git", "worktrees", "feature")
+	files.write("../..\n", "repo", ".git", "worktrees", "feature", "commondir")
+	files.write(files.path("elsewhere", "feature", ".git")+"\n", "repo", ".git", "worktrees", "feature", "gitdir")
+	files.write("[core]\n\tbare = false\n", "repo", ".git", "config")
+	files.directory("repo", ".git", "modules", "sub")
+	files.write("[core]\n\tworktree = ../../../sub\n", "repo", ".git", "modules", "sub", "config")
+	files.manifest("repo")
+	files.manifest("elsewhere", "feature")
+	files.write("gitdir: "+files.path("repo", ".git", "worktrees", "feature")+"\n", "elsewhere", "feature", ".git")
+
+	// A git directory the tree brings itself names what its author likes:
+	// what it says it shares is not taken from it.
+	for _, back := range []string{"gitdir", "config"} {
+		files.manifest("brought", back)
+		files.write("gitdir: .fake\n", "brought", back, ".git")
+		files.write(files.path("repo", ".git")+"\n", "brought", back, ".fake", "commondir")
+	}
+
+	files.write("../.git\n", "brought", "gitdir", ".fake", "gitdir")
+	files.write("[core]\n\tworktree = ..\n", "brought", "config", ".fake", "config")
+
+	for title, tree := range map[string][]string{
+		"the repository's git directory":       {files.path("repo", ".git")},
+		"a worktree's git directory":           {files.path("repo", ".git", "worktrees", "feature")},
+		"a submodule's git directory":          {files.path("repo", ".git", "modules", "sub")},
+		"a git directory that is not there":    {files.path("repo", ".git", "worktrees", "gone")},
+		"a directory that is no git directory": {files.path("repo")},
+		"its own, said to be a worktree's":     {"", "brought", "gitdir"},
+		"its own, said to share another's":     {"", "brought", "config"},
+	} {
+		at := tree[1:]
+		if tree[0] != "" {
+			at = []string{"unpacked", title}
+
+			files.manifest(at...)
+			files.write("gitdir: "+tree[0]+"\n", append(slices.Clone(at), ".git")...)
+		}
+
+		found, err := project.Find(files.path(at...), "")
+		if err == nil && !strings.HasPrefix(found.Repository, files.path(at...)) {
+			t.Errorf("a .git file naming %s: bound to %q; want it refused, or bound to its own directory",
+				title, found.Repository)
+		}
+	}
+
+	// A git directory kept apart names no working tree: the tree is a
+	// project, bound to its own directory.
+	files.directory("apart.git")
+	files.write("[core]\n\tbare = false\n", "apart.git", "config")
+	files.manifest("apart")
+	files.write("gitdir: "+files.path("apart.git")+"\n", "apart", ".git")
+
+	if found, err := project.Find(files.path("apart"), ""); err != nil || found.Repository != files.path("apart") {
+		t.Errorf("a git directory kept apart: bound to %q, %v; want its own directory", found.Repository, err)
+	}
+
+	// The worktree the git directory names is still its own.
+	found, err := project.Find(files.path("elsewhere", "feature"), "")
+	if err != nil || found.Repository != files.path("repo", ".git") {
+		t.Errorf("the worktree: bound to %q, %v", found.Repository, err)
 	}
 }
 

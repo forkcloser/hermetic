@@ -155,7 +155,13 @@ command that calls hermetic finds the same root.
 
 - **D7b. A project has two keys, both hashes of a physical absolute path.**
   `<repository>` is the repository's git common directory: the `.git` of the clone,
-  which every worktree of it reaches through its own `.git` file. The approval and
+  which every worktree of it reaches through its own `.git` file. A `.git` file is
+  taken only when the git directory it names names it back (a worktree's `gitdir`,
+  a submodule's `core.worktree`), and the directory that one says it shares only
+  when it is among that directory's `worktrees`: a file that points at another
+  repository's git directory binds nothing. A git directory that names no working
+  tree (`--separate-git-dir`) binds the tree to its own directory, as a project
+  outside any repository is. The approval and
   `{state}` hang on it, so allowing a clone covers its worktrees and a second clone
   asks once. `<checkout>` is the project directory. The index and `bin/` hang on
   it, since they hold paths into one working tree. Outside a repository both are
