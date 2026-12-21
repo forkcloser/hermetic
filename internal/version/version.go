@@ -3,8 +3,15 @@
 //
 // A version is numbers separated by dots, any count of them ("1.27", "8.23.0.5"),
 // after an optional "v"; then an optional pre-release ("-rc.1") and optional
-// build metadata ("+linux"), as Semantic Versioning writes them. What is written
-// otherwise ("1.27rc1", "nightly") is not ordered: nothing is guessed about it.
+// build metadata ("+linux"), as Semantic Versioning writes them.
+//
+// A publisher may put a word between the numbers ("2.56.1.windows.1"). Such a
+// version is ordered against another with the same words at the same places,
+// and against no other: nothing says whether "2.56.1.windows.1" comes before
+// "2.56.1" or "2.56.1.linux.1", see [Version.Comparable].
+//
+// What is written otherwise ("1.27rc1", "nightly") is not ordered: nothing is
+// guessed about it.
 package version
 
 import (
@@ -17,6 +24,10 @@ import (
 // Version is a version that can be ordered.
 type Version struct {
 	numbers []uint64
+	// words is the version with each number left out, its words and dots
+	// kept: ".." for 1.27.0, "...windows." for 2.56.1.windows.1. Empty for a
+	// version of numbers alone, however many.
+	words string
 	// pre is the pre-release's identifiers; none for a version for general use.
 	pre []string
 }
@@ -27,16 +38,30 @@ func Parse(written string) (Version, bool) {
 	written, _, _ = strings.Cut(written, "+")
 	numbers, pre, hasPre := strings.Cut(written, "-")
 
-	var parsed Version
+	var (
+		parsed Version
+		words  []string
+		worded bool
+	)
 
 	for part := range strings.SplitSeq(numbers, ".") {
 		number, err := strconv.ParseUint(part, 10, 64)
+
+		switch {
 		// ParseUint takes a sign; a version has none.
-		if err != nil || strings.ContainsAny(part, "+-") {
+		case err == nil && !strings.ContainsAny(part, "+-"):
+			parsed.numbers = append(parsed.numbers, number)
+			words = append(words, "")
+		// A version starts with a number: "go.1" is a name and a number.
+		case len(parsed.numbers) > 0 && word(part):
+			words, worded = append(words, part), true
+		default:
 			return Version{}, false
 		}
+	}
 
-		parsed.numbers = append(parsed.numbers, number)
+	if worded {
+		parsed.words = strings.Join(words, ".")
 	}
 
 	if !hasPre {
@@ -52,6 +77,29 @@ func Parse(written string) (Version, bool) {
 	return parsed, true
 }
 
+// word reports whether part is letters of the alphabet and nothing else.
+func word(part string) bool {
+	for _, char := range part {
+		if (char < 'a' || char > 'z') && (char < 'A' || char > 'Z') {
+			return false
+		}
+	}
+
+	return part != ""
+}
+
+// Plain reports whether the version is numbers alone, with no word among them.
+func (v Version) Plain() bool {
+	return v.words == ""
+}
+
+// Comparable reports whether [Version.Compare] orders v and other: both are
+// numbers alone, or both have the same words at the same places among as many
+// numbers.
+func (v Version) Comparable(other Version) bool {
+	return v.words == other.words
+}
+
 // Stable reports whether the version is for general use: not a pre-release.
 func (v Version) Stable() bool {
 	return len(v.pre) == 0
@@ -60,7 +108,8 @@ func (v Version) Stable() bool {
 // Compare is negative when v comes before other, positive when it comes after,
 // and zero when neither does. A number that is not written is zero: 1.27 and
 // 1.27.0 are one version. A pre-release comes before its version, and
-// pre-releases are ordered as Semantic Versioning orders them.
+// pre-releases are ordered as Semantic Versioning orders them. Between two
+// versions that are not [Version.Comparable] it says nothing.
 func (v Version) Compare(other Version) int {
 	for index := range max(len(v.numbers), len(other.numbers)) {
 		if order := cmp.Compare(at(v.numbers, index), at(other.numbers, index)); order != 0 {

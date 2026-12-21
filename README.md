@@ -354,8 +354,10 @@ What is not there:
   condition. Tags are read through GitHub's API, which has neither a
   hybrid key exchange nor a long curve: the project settles for `tls-legacy`
   with `api.github.com`, and with no other host for it. Versions are
-  ordered when they are numbers and dots, with a pre-release after a dash; any
-  other is taken only by name. No `prefix`, and nothing says which tags are
+  ordered when they are numbers and dots, with a pre-release after a dash. One
+  with a word among its numbers (`2.56.1.windows.1`) is ordered against those
+  with the same word at the same place, and moves among them alone; any other
+  is taken only by name. No `prefix`, and nothing says which tags are
   versions beyond `tag`.
 - `update` does not re-read a description: a release that renames its files is an
   edit of the entry. `--accept-signer` reads the signer from the first platform's

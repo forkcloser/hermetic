@@ -122,7 +122,7 @@ func upgrade(name, locked, wanted string) error {
 	target, targetOrdered := version.Parse(wanted)
 
 	switch {
-	case !fromOrdered || !targetOrdered:
+	case !fromOrdered || !targetOrdered || !target.Comparable(from):
 		return fmt.Errorf("%w: %s: hermetic cannot order %s and %s, which is locked, so this may be a downgrade; "+
 			"to take it: hermetic update --allow-downgrade %s@%s",
 			ErrFreshness, name, wanted, locked, name, wanted)

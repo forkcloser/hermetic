@@ -158,6 +158,7 @@ func TestAnOlderVersionNeedsADecision(t *testing.T) {
 		releasetest.Release{Tag: "v1.5.0", Published: at(1)},
 		releasetest.Release{Tag: "v1.4.0", Published: at(1)},
 		releasetest.Release{Tag: "vnightly", Published: at(1)},
+		releasetest.Release{Tag: "v1.6.0.windows.1", Published: at(1)},
 	)
 
 	locked, err := rigged.resolver.Lock(t.Context(), rigged.at(t, "1.5.0"), lockfile.Lock{}, resolve.Allowed{})
@@ -168,6 +169,8 @@ func TestAnOlderVersionNeedsADecision(t *testing.T) {
 	for version, want := range map[string]string{
 		"1.4.0":   "fmt 1.4.0 is older than 1.5.0, which is locked",
 		"nightly": "cannot order nightly and 1.5.0",
+		// Later by its numbers, and nothing says what its word makes of it.
+		"1.6.0.windows.1": "cannot order 1.6.0.windows.1 and 1.5.0",
 	} {
 		_, err := rigged.resolver.Lock(t.Context(), rigged.at(t, version), locked, resolve.Allowed{})
 		if !errors.Is(err, resolve.ErrFreshness) || !strings.Contains(err.Error(), want) ||
