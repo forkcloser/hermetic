@@ -40,9 +40,9 @@ type Described struct {
 
 // override is an [Override] as TOML holds it.
 type override struct {
-	Source   string            `toml:"source"`
-	Unpack   string            `toml:"unpack"`
-	Provides map[string]string `toml:"provides"`
+	Source   string         `toml:"source"`
+	Unpack   string         `toml:"unpack"`
+	Provides map[string]any `toml:"provides"`
 }
 
 // Release is the publisher's name for the release of the tool's version: its
@@ -153,32 +153,43 @@ func checkDescription(table string, entry tool) (map[platform.Platform]Override,
 			return nil, fmt.Errorf("%w: %s: %w", ErrInvalid, table+".platform", err)
 		}
 
-		if err := checkOverride(table+".platform."+name, differs); err != nil {
+		overrides[target], err = checkOverride(table+".platform."+name, differs)
+		if err != nil {
 			return nil, err
 		}
-
-		overrides[target] = Override(differs)
 	}
 
 	return overrides, nil
 }
 
-// checkOverride checks what an entry says differently for one platform.
-func checkOverride(where string, differs override) error {
+// checkOverride checks and returns what an entry says differently for one
+// platform.
+func checkOverride(where string, differs override) (Override, error) {
 	switch {
 	case differs.Source == "" && differs.Unpack == "" && differs.Provides == nil:
-		return fmt.Errorf("%w: %s says nothing that differs", ErrInvalid, where)
+		return Override{}, fmt.Errorf("%w: %s says nothing that differs", ErrInvalid, where)
 	case differs.Source != "" && !strings.HasPrefix(differs.Source, "https://"):
-		return fmt.Errorf("%w: %s.source = %q is not an https URL", ErrInvalid, where, differs.Source)
+		return Override{}, fmt.Errorf("%w: %s.source = %q is not an https URL", ErrInvalid, where, differs.Source)
 	case differs.Provides != nil && len(differs.Provides) == 0:
-		return fmt.Errorf("%w: %s.provides names nothing to run", ErrInvalid, where)
+		return Override{}, fmt.Errorf("%w: %s.provides names nothing to run", ErrInvalid, where)
 	}
 
 	if err := checkPlaceholders(where+".source", differs.Source, assetPlaceholders()...); err != nil {
-		return err
+		return Override{}, err
 	}
 
-	return checkProvides(where, differs.Provides)
+	checked := Override{Source: differs.Source, Unpack: differs.Unpack}
+
+	// No word on what is provided stays nil: an empty map would provide nothing
+	// there, in place of what the entry provides everywhere.
+	if differs.Provides == nil {
+		return checked, nil
+	}
+
+	provides, err := checkProvides(where, differs.Provides)
+	checked.Provides = provides
+
+	return checked, err
 }
 
 // written is every value of the entry that may hold a placeholder of its files.
