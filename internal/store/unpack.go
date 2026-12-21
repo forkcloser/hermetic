@@ -111,6 +111,7 @@ func decompress(format Format, blob io.Reader) (io.ReadCloser, error) {
 func unpackTar(uncompressed io.Reader, into *os.Root, limits Limits) ([]entry, error) {
 	var (
 		entries []entry
+		files   = map[string]entry{}
 		archive = tar.NewReader(bound(uncompressed, limits.TreeBytes))
 	)
 
@@ -128,13 +129,17 @@ func unpackTar(uncompressed io.Reader, into *os.Root, limits Limits) ([]entry, e
 			return nil, fmt.Errorf("%w: it holds more than %d entries", ErrTooLarge, limits.TreeEntries)
 		}
 
-		written, err := unpackTarEntry(header, archive, into)
+		written, err := unpackTarEntry(header, archive, into, files)
 		if err != nil {
 			return nil, err
 		}
 
 		if written != nil {
 			entries = append(entries, *written)
+
+			if !written.link {
+				files[written.path] = *written
+			}
 		}
 	}
 }
@@ -233,8 +238,9 @@ func unpackZipEntry(each *zip.File, into *os.Root, left, limit int64) (*entry, i
 }
 
 // unpackTarEntry writes one entry of a tar archive, and returns its line of the
-// listing, or nil for an entry that has none.
-func unpackTarEntry(header *tar.Header, content io.Reader, into *os.Root) (*entry, error) {
+// listing, or nil for an entry that has none. files holds the files the archive
+// wrote before this entry, by path.
+func unpackTarEntry(header *tar.Header, content io.Reader, into *os.Root, files map[string]entry) (*entry, error) {
 	if header.Typeflag == tar.TypeXGlobalHeader {
 		return nil, nil //nolint:nilnil // an entry with no line and no error: metadata for the archive as a whole.
 	}
@@ -266,8 +272,15 @@ func unpackTarEntry(header *tar.Header, content io.Reader, into *os.Root) (*entr
 		}
 
 		return &written, nil
+	case tar.TypeLink:
+		written, err := writeSame(into, name, header.Linkname, files)
+		if err != nil {
+			return nil, err
+		}
+
+		return &written, nil
 	default:
-		return nil, fmt.Errorf("%w: %q is neither a file, a directory nor a symbolic link (tar type %q)",
+		return nil, fmt.Errorf("%w: %q is neither a file, a directory nor a link (tar type %q)",
 			ErrUnsupported, header.Name, header.Typeflag)
 	}
 }
@@ -367,6 +380,39 @@ func writeFile(into *os.Root, name string, content io.Reader, executable bool) (
 	}
 
 	return entry{path: name, executable: executable, content: hashed.Digest()}, nil
+}
+
+// writeSame writes at name, which must not exist yet, the file a tar archive's
+// hard link names: a second name for a file the archive wrote before it. The tree
+// lists it as a file of its own with that file's content. The file is found among
+// those this unpack wrote, never on the disk: a name the disk would resolve through
+// a symbolic link is the file of another path, or of another tree.
+func writeSame(into *os.Root, name, target string, files map[string]entry) (entry, error) {
+	named, err := local(target)
+	if err != nil {
+		return entry{}, err
+	}
+
+	same, found := files[named]
+	if !found {
+		return entry{}, fmt.Errorf("%w: %q is a hard link to %q, which is not a file the archive holds before it",
+			ErrUnsupported, name, target)
+	}
+
+	if err = makeParents(into, name); err != nil {
+		return entry{}, err
+	}
+
+	err = into.Link(filepath.FromSlash(named), filepath.FromSlash(name))
+	if errors.Is(err, fs.ErrExist) {
+		return entry{}, fmt.Errorf("%w: %q appears twice", ErrUnsupported, name)
+	}
+
+	if err != nil {
+		return entry{}, fmt.Errorf("unpack %q: %w", name, err)
+	}
+
+	return entry{path: name, executable: same.executable, content: same.content}, nil
 }
 
 // writeLink writes a symbolic link at name, which must not exist yet. Its target is
