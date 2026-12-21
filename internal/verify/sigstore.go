@@ -87,6 +87,19 @@ func (h Holder) Accounts(source Source, trusted string) error {
 	return nil
 }
 
+// Named is the source under the name the holder's certificate gives it, when
+// GitHub's numbers say that it built this very repository: one renamed since
+// keeps its numbers, and what it signed before keeps its former name for good.
+// Any other source is returned as it is, for [Holder.Accounts] to refuse.
+func (h Holder) Named(source Source) Source {
+	if h.Repository != "" && h.RepositoryID == strconv.FormatInt(source.ID, 10) &&
+		h.OwnerID == strconv.FormatInt(source.OwnerID, 10) {
+		source.Repository = h.Repository
+	}
+
+	return source
+}
+
 // Bundle verifies a sigstore bundle, as JSON, over the file with a digest: that
 // its signature holds, that its certificate was issued by the trust root's
 // authority and logged, that the signature was logged while the certificate was

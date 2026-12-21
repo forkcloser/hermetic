@@ -638,7 +638,11 @@ func (o offer) identity(holder verify.Holder) (manifest.Identity, error) {
 		built = strings.NewReplacer(tagPlaceholder, o.tag, "{version}", o.version).Replace(o.ref)
 	}
 
-	source := verify.Source{Repository: o.source.Name, ID: o.source.ID, OwnerID: o.source.OwnerID, Ref: built}
+	// A release made before its repository was renamed is signed under the
+	// former name, which is then the one the entry pins.
+	source := holder.Named(
+		verify.Source{Repository: o.source.Name, ID: o.source.ID, OwnerID: o.source.OwnerID, Ref: built},
+	)
 
 	err := holder.Accounts(source, o.signer)
 
@@ -655,7 +659,12 @@ func (o offer) identity(holder verify.Holder) (manifest.Identity, error) {
 	}
 
 	return manifest.Identity{
-		Source: manifest.Source{Repository: o.source.Name, ID: o.source.ID, OwnerID: o.source.OwnerID, Ref: written},
+		Source: manifest.Source{
+			Repository: source.Repository,
+			ID:         o.source.ID,
+			OwnerID:    o.source.OwnerID,
+			Ref:        written,
+		},
 		Signer: manifest.Signer{Workflow: holder.Workflow, Runners: manifest.RunnersHosted},
 	}, nil
 }
