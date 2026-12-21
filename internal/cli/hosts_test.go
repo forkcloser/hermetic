@@ -9,6 +9,7 @@ import (
 
 	"github.com/forkcloser/hermetic/internal/cli"
 	"github.com/forkcloser/hermetic/internal/manifest"
+	"github.com/forkcloser/hermetic/internal/root"
 )
 
 // settledHost is a host a project settles for less with, as list --json writes
@@ -109,5 +110,34 @@ func TestAHostIsSettledForByName(t *testing.T) {
 	)
 	if flagged.status != cli.ExitUsage || !strings.Contains(flagged.stderr, "[opt-out.tls-legacy]") {
 		t.Errorf("add --opt-out tls-legacy: %+v; want exit %d, saying where it is written", flagged, cli.ExitUsage)
+	}
+}
+
+// hermetic's forge credential reaches what a project runs only when the
+// project asks for it by name.
+func TestTheForgeCredentialPassesWhenAskedFor(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	token := root.GitHubTokenVariable
+	caller := rigged.environ(token + "=a-secret")
+
+	if kept := rigged.hermetic(caller, "exec", "--explain"); kept.status != 0 || strings.Contains(kept.stdout, token) {
+		t.Errorf("with nothing asked: %+v; want no %s", kept, token)
+	}
+
+	file := filepath.Join(rigged.project, manifest.Directory, manifest.File)
+	asked := strings.Replace(rigged.manifestText(), `pass-env = ["TOKEN",`, `pass-env = ["`+token+`", "TOKEN",`, 1)
+
+	if err := os.WriteFile(file, []byte(asked), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	passed := rigged.hermetic(caller, "exec", "--explain")
+	if want := token + " (value not shown)\tproject (pass-env)\n"; passed.status != 0 ||
+		!strings.Contains(passed.stdout, want) || strings.Contains(passed.stdout, "a-secret") {
+		t.Errorf("asked for by name: %+v; want %q", passed, want)
 	}
 }

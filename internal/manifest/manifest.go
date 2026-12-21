@@ -460,12 +460,15 @@ func parsePlatforms(names []string) ([]platform.Platform, error) {
 // checkEnvironment checks the names of the variables the project sets and asks
 // for: PATH and hermetic's own are hermetic's to set.
 func checkEnvironment(set map[string]string, pass []string) error {
-	for _, name := range slices.Concat(slices.Collect(maps.Keys(set)), pass) {
-		switch {
-		case !variableName.MatchString(name):
-			return fmt.Errorf("%w: %q is not a variable's name", ErrInvalid, name)
-		case name == "PATH" || strings.HasPrefix(name, "HERMETIC_"):
-			return fmt.Errorf("%w: %s is hermetic's to set", ErrInvalid, name)
+	for name := range set {
+		if err := checkVariable(name, false); err != nil {
+			return err
+		}
+	}
+
+	for _, name := range pass {
+		if err := checkVariable(name, true); err != nil {
+			return err
 		}
 	}
 
@@ -473,6 +476,32 @@ func checkEnvironment(set map[string]string, pass []string) error {
 		if slices.Contains(pass[:index], name) {
 			return fmt.Errorf("%w: pass-env names %s twice", ErrInvalid, name)
 		}
+	}
+
+	return nil
+}
+
+// forgeCredential is the one variable of hermetic's a project may ask its
+// caller for: the token the hermetic it runs presents to GitHub, which does
+// not pass otherwise.
+const forgeCredential = "HERMETIC_GITHUB_TOKEN" // #nosec G101 -- a variable's name, never its value.
+
+// checkVariable checks the name of a variable the manifest sets, or asks its
+// caller for when passed. PATH and hermetic's own are neither, in whatever
+// case: Windows reads a name without it.
+func checkVariable(name string, passed bool) error {
+	upper := strings.ToUpper(name)
+
+	switch {
+	case !variableName.MatchString(name):
+		return fmt.Errorf("%w: %q is not a variable's name", ErrInvalid, name)
+	case passed && name == forgeCredential:
+		return nil
+	case upper == forgeCredential:
+		return fmt.Errorf("%w: %s is passed, by that name, and never set: pass-env = [%q]",
+			ErrInvalid, name, forgeCredential)
+	case upper == "PATH" || strings.HasPrefix(upper, "HERMETIC_"):
+		return fmt.Errorf("%w: %s is hermetic's to set", ErrInvalid, name)
 	}
 
 	return nil

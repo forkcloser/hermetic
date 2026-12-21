@@ -149,57 +149,61 @@ func TestParseRefuses(t *testing.T) {
 		content string
 		want    error
 	}{
-		"not TOML":                         {"schema = ", manifest.ErrInvalid},
-		"no schema":                        {with("schema = 1", ""), manifest.ErrInvalid},
-		"a schema of zero":                 {with("schema = 1", "schema = 0"), manifest.ErrInvalid},
-		"a newer schema":                   {with("schema = 1", "schema = 2"), manifest.ErrNewer},
-		"an unknown key":                   {with("schema = 1", "schema = 1\nsystem-path = false"), manifest.ErrInvalid},
-		"an unknown key of a tool":         {with(`version = "v1.4.2"`, "version = \"v1.4.2\"\nunsealed = \"why\""), manifest.ErrInvalid},
-		"a value of the wrong type":        {with(`pass-env = ["GITHUB_TOKEN"]`, `pass-env = "GITHUB_TOKEN"`), manifest.ErrInvalid},
-		"no platform":                      {with(`platforms = ["darwin/arm64", "linux/amd64"]`, "platforms = []"), manifest.ErrInvalid},
-		"an unknown platform":              {with(`"linux/amd64"]`, `"linux/riscv64"]`), manifest.ErrInvalid},
-		"a platform twice":                 {with(`"linux/amd64"]`, `"darwin/arm64"]`), manifest.ErrInvalid},
-		"a path outside the project":       {with(`"{project}/scripts"`, `"/opt/homebrew/bin"`), manifest.ErrInvalid},
-		"a path that climbs out":           {with(`"{project}/scripts"`, `"{project}/../bin"`), manifest.ErrInvalid},
-		"a path that is two":               {with(`"{project}/scripts"`, `"{project}/a:/opt/bin"`), manifest.ErrInvalid},
-		"a path that is the project":       {with(`"{project}/scripts"`, `"{project}"`), manifest.ErrInvalid},
-		"a path twice":                     {with(`"{project}/scripts"`, `"{project}/.build/bin"`), manifest.ErrInvalid},
-		"a requirement with no bound":      {with(`">= 1.2.0"`, `"1.2.0"`), manifest.ErrInvalid},
-		"a requirement of a range":         {with(`">= 1.2.0"`, `">= 1.2.0, < 2"`), manifest.ErrInvalid},
-		"a requirement of something":       {with(`{ hermetic = ">= 1.2.0" }`, `{ just = ">= 1.2.0" }`), manifest.ErrInvalid},
-		"PATH set":                         {with(`MODE = "plain"`, `PATH = "/elsewhere"`), manifest.ErrInvalid},
-		"a hermetic variable set":          {with(`MODE = "plain"`, `HERMETIC_HOME = "/elsewhere"`), manifest.ErrInvalid},
-		"a hermetic variable passed":       {with(`["GITHUB_TOKEN"]`, `["HERMETIC_OFFLINE"]`), manifest.ErrInvalid},
-		"a variable passed twice":          {with(`["GITHUB_TOKEN"]`, `["GITHUB_TOKEN", "GITHUB_TOKEN"]`), manifest.ErrInvalid},
-		"a variable's name with =":         {with(`["GITHUB_TOKEN"]`, `["A=B"]`), manifest.ErrInvalid},
-		"an unknown placeholder":           {with(`MODE = "plain"`, `MODE = "{home}/x"`), manifest.ErrInvalid},
-		"an asset placeholder in env":      {with(`MODE = "plain"`, `MODE = "{version}"`), manifest.ErrInvalid},
-		"a lone brace":                     {with(`MODE = "plain"`, `MODE = "a{b"`), manifest.ErrInvalid},
-		"a tool's name in capitals":        {with("[tools.fmt]", "[tools.Fmt]"), manifest.ErrInvalid},
-		"a source over http":               {with(`"https://example.org/fmt/`, `"http://example.org/fmt/`), manifest.ErrInvalid},
-		"a source with * in its directory": {with("example.org/fmt/{version}", "example.org/*/{version}"), manifest.ErrInvalid},
-		"a source with {project}":          {with("fmt_{os}_{arch}.tar.gz", "{project}.tar.gz"), manifest.ErrInvalid},
-		"no version":                       {with(`version = "v1.4.2"`, ""), manifest.ErrInvalid},
-		"a version with a slash":           {with(`version = "v1.4.2"`, `version = "v1/../2"`), manifest.ErrInvalid},
-		"no unpack":                        {with(`unpack = "tar.gz"`, ""), manifest.ErrInvalid},
-		"nothing provided":                 {with(`provides = { fmt = "fmt_{os}_{arch}/bin/fmt", "fmt-lsp" = "fmt_{os}_{arch}/bin/lsp" }`, ""), manifest.ErrInvalid},
-		"a provided name with a path":      {with(`"fmt-lsp" =`, `"bin/lsp" =`), manifest.ErrInvalid},
-		"an outside link that climbs":      {with(`unpack = "tar.gz"`, "unpack = \"tar.gz\"\noutside-links = [\"../dev/fd\"]"), manifest.ErrInvalid},
-		"an absolute outside link":         {with(`unpack = "tar.gz"`, "unpack = \"tar.gz\"\noutside-links = [\"/dev/fd\"]"), manifest.ErrInvalid},
-		"an outside link named twice":      {with(`unpack = "tar.gz"`, "unpack = \"tar.gz\"\noutside-links = [\"dev/fd\", \"dev/fd\"]"), manifest.ErrInvalid},
-		"a path that answers to no name":   {with(`"fmt-lsp" = "fmt_{os}_{arch}/bin/lsp"`, `"fmt_{os}_{arch}/bin/lsp" = []`), manifest.ErrInvalid},
-		"a path that answers to a number":  {with(`"fmt-lsp" = "fmt_{os}_{arch}/bin/lsp"`, `"fmt_{os}_{arch}/bin/lsp" = [1]`), manifest.ErrInvalid},
-		"a path that answers to a path":    {with(`"fmt-lsp" = "fmt_{os}_{arch}/bin/lsp"`, `"fmt_{os}_{arch}/bin/lsp" = ["bin/lsp"]`), manifest.ErrInvalid},
-		"a name provided twice":            {with(`"fmt-lsp" = "fmt_{os}_{arch}/bin/lsp"`, `"fmt_{os}_{arch}/bin/lsp" = ["fmt"]`), manifest.ErrInvalid},
-		"a name provided by two paths":     {with(`"fmt-lsp" = "fmt_{os}_{arch}/bin/lsp"`, `"bin/a" = ["lsp"], "bin/b" = ["lsp"]`), manifest.ErrInvalid},
-		"a climbing path with its names":   {with(`"fmt-lsp" = "fmt_{os}_{arch}/bin/lsp"`, `"../bin/lsp" = ["lsp"]`), manifest.ErrInvalid},
-		"what is provided, a number":       {with(`"fmt-lsp" = "fmt_{os}_{arch}/bin/lsp"`, `"fmt-lsp" = 1`), manifest.ErrInvalid},
-		"a provided path that climbs":      {with(`"fmt_{os}_{arch}/bin/lsp"`, `"../bin/lsp"`), manifest.ErrInvalid},
-		"an absolute provided path":        {with(`"fmt_{os}_{arch}/bin/lsp"`, `"/bin/sh"`), manifest.ErrInvalid},
-		"a name hermetic has not":          {with(`{ darwin = "macOS" }`, `{ macos = "macOS" }`), manifest.ErrInvalid},
-		"a publisher's name, a path":       {with(`{ darwin = "macOS" }`, `{ darwin = "../x" }`), manifest.ErrInvalid},
-		"an unknown protection":            {with("opt-out.authenticity", "opt-out.integrity"), manifest.ErrInvalid},
-		"an opt-out with no reason":        {with(`"not signed, no provenance"`, `"  "`), manifest.ErrInvalid},
+		"not TOML":                           {"schema = ", manifest.ErrInvalid},
+		"no schema":                          {with("schema = 1", ""), manifest.ErrInvalid},
+		"a schema of zero":                   {with("schema = 1", "schema = 0"), manifest.ErrInvalid},
+		"a newer schema":                     {with("schema = 1", "schema = 2"), manifest.ErrNewer},
+		"an unknown key":                     {with("schema = 1", "schema = 1\nsystem-path = false"), manifest.ErrInvalid},
+		"an unknown key of a tool":           {with(`version = "v1.4.2"`, "version = \"v1.4.2\"\nunsealed = \"why\""), manifest.ErrInvalid},
+		"a value of the wrong type":          {with(`pass-env = ["GITHUB_TOKEN"]`, `pass-env = "GITHUB_TOKEN"`), manifest.ErrInvalid},
+		"no platform":                        {with(`platforms = ["darwin/arm64", "linux/amd64"]`, "platforms = []"), manifest.ErrInvalid},
+		"an unknown platform":                {with(`"linux/amd64"]`, `"linux/riscv64"]`), manifest.ErrInvalid},
+		"a platform twice":                   {with(`"linux/amd64"]`, `"darwin/arm64"]`), manifest.ErrInvalid},
+		"a path outside the project":         {with(`"{project}/scripts"`, `"/opt/homebrew/bin"`), manifest.ErrInvalid},
+		"a path that climbs out":             {with(`"{project}/scripts"`, `"{project}/../bin"`), manifest.ErrInvalid},
+		"a path that is two":                 {with(`"{project}/scripts"`, `"{project}/a:/opt/bin"`), manifest.ErrInvalid},
+		"a path that is the project":         {with(`"{project}/scripts"`, `"{project}"`), manifest.ErrInvalid},
+		"a path twice":                       {with(`"{project}/scripts"`, `"{project}/.build/bin"`), manifest.ErrInvalid},
+		"a requirement with no bound":        {with(`">= 1.2.0"`, `"1.2.0"`), manifest.ErrInvalid},
+		"a requirement of a range":           {with(`">= 1.2.0"`, `">= 1.2.0, < 2"`), manifest.ErrInvalid},
+		"a requirement of something":         {with(`{ hermetic = ">= 1.2.0" }`, `{ just = ">= 1.2.0" }`), manifest.ErrInvalid},
+		"PATH set":                           {with(`MODE = "plain"`, `PATH = "/elsewhere"`), manifest.ErrInvalid},
+		"a hermetic variable set":            {with(`MODE = "plain"`, `HERMETIC_HOME = "/elsewhere"`), manifest.ErrInvalid},
+		"a hermetic variable passed":         {with(`["GITHUB_TOKEN"]`, `["HERMETIC_OFFLINE"]`), manifest.ErrInvalid},
+		"a hermetic variable in lower case":  {with(`["GITHUB_TOKEN"]`, `["hermetic_home"]`), manifest.ErrInvalid},
+		"PATH passed in another case":        {with(`["GITHUB_TOKEN"]`, `["Path"]`), manifest.ErrInvalid},
+		"the forge credential set":           {with(`MODE = "plain"`, `HERMETIC_GITHUB_TOKEN = "a-secret"`), manifest.ErrInvalid},
+		"the forge credential in lower case": {with(`["GITHUB_TOKEN"]`, `["hermetic_github_token"]`), manifest.ErrInvalid},
+		"a variable passed twice":            {with(`["GITHUB_TOKEN"]`, `["GITHUB_TOKEN", "GITHUB_TOKEN"]`), manifest.ErrInvalid},
+		"a variable's name with =":           {with(`["GITHUB_TOKEN"]`, `["A=B"]`), manifest.ErrInvalid},
+		"an unknown placeholder":             {with(`MODE = "plain"`, `MODE = "{home}/x"`), manifest.ErrInvalid},
+		"an asset placeholder in env":        {with(`MODE = "plain"`, `MODE = "{version}"`), manifest.ErrInvalid},
+		"a lone brace":                       {with(`MODE = "plain"`, `MODE = "a{b"`), manifest.ErrInvalid},
+		"a tool's name in capitals":          {with("[tools.fmt]", "[tools.Fmt]"), manifest.ErrInvalid},
+		"a source over http":                 {with(`"https://example.org/fmt/`, `"http://example.org/fmt/`), manifest.ErrInvalid},
+		"a source with * in its directory":   {with("example.org/fmt/{version}", "example.org/*/{version}"), manifest.ErrInvalid},
+		"a source with {project}":            {with("fmt_{os}_{arch}.tar.gz", "{project}.tar.gz"), manifest.ErrInvalid},
+		"no version":                         {with(`version = "v1.4.2"`, ""), manifest.ErrInvalid},
+		"a version with a slash":             {with(`version = "v1.4.2"`, `version = "v1/../2"`), manifest.ErrInvalid},
+		"no unpack":                          {with(`unpack = "tar.gz"`, ""), manifest.ErrInvalid},
+		"nothing provided":                   {with(`provides = { fmt = "fmt_{os}_{arch}/bin/fmt", "fmt-lsp" = "fmt_{os}_{arch}/bin/lsp" }`, ""), manifest.ErrInvalid},
+		"a provided name with a path":        {with(`"fmt-lsp" =`, `"bin/lsp" =`), manifest.ErrInvalid},
+		"an outside link that climbs":        {with(`unpack = "tar.gz"`, "unpack = \"tar.gz\"\noutside-links = [\"../dev/fd\"]"), manifest.ErrInvalid},
+		"an absolute outside link":           {with(`unpack = "tar.gz"`, "unpack = \"tar.gz\"\noutside-links = [\"/dev/fd\"]"), manifest.ErrInvalid},
+		"an outside link named twice":        {with(`unpack = "tar.gz"`, "unpack = \"tar.gz\"\noutside-links = [\"dev/fd\", \"dev/fd\"]"), manifest.ErrInvalid},
+		"a path that answers to no name":     {with(`"fmt-lsp" = "fmt_{os}_{arch}/bin/lsp"`, `"fmt_{os}_{arch}/bin/lsp" = []`), manifest.ErrInvalid},
+		"a path that answers to a number":    {with(`"fmt-lsp" = "fmt_{os}_{arch}/bin/lsp"`, `"fmt_{os}_{arch}/bin/lsp" = [1]`), manifest.ErrInvalid},
+		"a path that answers to a path":      {with(`"fmt-lsp" = "fmt_{os}_{arch}/bin/lsp"`, `"fmt_{os}_{arch}/bin/lsp" = ["bin/lsp"]`), manifest.ErrInvalid},
+		"a name provided twice":              {with(`"fmt-lsp" = "fmt_{os}_{arch}/bin/lsp"`, `"fmt_{os}_{arch}/bin/lsp" = ["fmt"]`), manifest.ErrInvalid},
+		"a name provided by two paths":       {with(`"fmt-lsp" = "fmt_{os}_{arch}/bin/lsp"`, `"bin/a" = ["lsp"], "bin/b" = ["lsp"]`), manifest.ErrInvalid},
+		"a climbing path with its names":     {with(`"fmt-lsp" = "fmt_{os}_{arch}/bin/lsp"`, `"../bin/lsp" = ["lsp"]`), manifest.ErrInvalid},
+		"what is provided, a number":         {with(`"fmt-lsp" = "fmt_{os}_{arch}/bin/lsp"`, `"fmt-lsp" = 1`), manifest.ErrInvalid},
+		"a provided path that climbs":        {with(`"fmt_{os}_{arch}/bin/lsp"`, `"../bin/lsp"`), manifest.ErrInvalid},
+		"an absolute provided path":          {with(`"fmt_{os}_{arch}/bin/lsp"`, `"/bin/sh"`), manifest.ErrInvalid},
+		"a name hermetic has not":            {with(`{ darwin = "macOS" }`, `{ macos = "macOS" }`), manifest.ErrInvalid},
+		"a publisher's name, a path":         {with(`{ darwin = "macOS" }`, `{ darwin = "../x" }`), manifest.ErrInvalid},
+		"an unknown protection":              {with("opt-out.authenticity", "opt-out.integrity"), manifest.ErrInvalid},
+		"an opt-out with no reason":          {with(`"not signed, no provenance"`, `"  "`), manifest.ErrInvalid},
 		"a host held to two levels": {
 			valid + "\n[opt-out.tls-legacy]\n\"example.org\" = \"whatever it has\"\n", manifest.ErrInvalid,
 		},
@@ -462,5 +466,20 @@ func TestAHostSettledFor(t *testing.T) {
 	// It is no part of which bytes a package is.
 	if settled.Tools["fmt"].Decision() != parse(t, strings.Replace(valid, "[opt-out.tls-classical]\n\"example.org\" = \"it offers no hybrid key exchange\"\n", "", 1)).Tools["fmt"].Decision() {
 		t.Error("a host settled for changed a tool's decision")
+	}
+}
+
+// hermetic's forge credential does not pass by itself: a project whose recipes
+// have hermetic reach a forge asks for it by name, like any variable.
+func TestTheForgeCredentialIsPassedByName(t *testing.T) {
+	t.Parallel()
+
+	asked := parse(t, strings.Replace(valid, `["GITHUB_TOKEN"]`, `["GITHUB_TOKEN", "HERMETIC_GITHUB_TOKEN"]`, 1))
+	if !slices.Equal(asked.PassEnv, []string{"GITHUB_TOKEN", "HERMETIC_GITHUB_TOKEN"}) {
+		t.Errorf("pass-env = %v", asked.PassEnv)
+	}
+
+	if asked.Decisions() == parse(t, valid).Decisions() {
+		t.Error("asking for the forge credential decides nothing more")
 	}
 }
