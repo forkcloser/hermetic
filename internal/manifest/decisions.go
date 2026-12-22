@@ -47,6 +47,10 @@ func (m Manifest) Decisions() digest.Digest {
 	for system, programs := range m.System {
 		for name, file := range programs {
 			lines = append(lines, line("system."+system+"."+name, file))
+
+			if m.Optional[system][name] {
+				lines = append(lines, line("system."+system+"."+name, "optional"))
+			}
 		}
 	}
 

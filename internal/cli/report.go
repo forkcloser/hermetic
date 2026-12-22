@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"path/filepath"
 	"runtime"
@@ -337,10 +338,44 @@ func (s settled) line() string {
 type hostProgram struct {
 	Name string `json:"name"`
 	File string `json:"file"`
+	// Optional is whether a host may lack it, and Absent whether this one does.
+	Optional bool `json:"optional,omitempty"`
+	Absent   bool `json:"absent,omitempty"`
 }
 
 func (h hostProgram) line() string {
-	return strings.Join([]string{h.Name, h.File, "the host's", "vouched for by nothing"}, "\t")
+	whose := "the host's"
+
+	switch {
+	case h.Absent:
+		whose = "not on this host, which may lack it"
+	case h.Optional:
+		whose = "the host's, which may lack it"
+	}
+
+	return strings.Join([]string{h.Name, h.File, whose, "vouched for by nothing"}, "\t")
+}
+
+// lacked reports whether a program of the host the manifest names is one this
+// host may lack, and does.
+func lacked(from manifest.Manifest, system, name string) bool {
+	if !from.Optional[system][name] {
+		return false
+	}
+
+	_, err := xos.Stat(from.System[system][name])
+
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// hosted is the file of a program of the host the manifest names, and empty
+// for a name that is none, or one this host may lack and does.
+func hosted(from manifest.Manifest, system, name string) string {
+	if lacked(from, system, name) {
+		return ""
+	}
+
+	return from.System[system][name]
 }
 
 func (a App) list(arguments []string) error {
@@ -388,7 +423,11 @@ func (a App) list(arguments []string) error {
 	programs := found.Manifest.System[runtime.GOOS]
 
 	for _, name := range slices.Sorted(maps.Keys(programs)) {
-		said := hostProgram{Name: name, File: programs[name]}
+		said := hostProgram{
+			Name: name, File: programs[name],
+			Optional: found.Manifest.Optional[runtime.GOOS][name],
+			Absent:   lacked(found.Manifest, runtime.GOOS, name),
+		}
 		report.Host = append(report.Host, said)
 		lines = append(lines, said.line())
 	}
@@ -692,7 +731,7 @@ func (a App) which(ctx context.Context, arguments []string) error {
 
 	from := opened.project.Manifest
 
-	if file, named := from.System[host.OS()][report.Name]; named {
+	if file := hosted(from, host.OS(), report.Name); file != "" {
 		report.Path = file
 
 		return a.write(asJSON, report, report.Path)

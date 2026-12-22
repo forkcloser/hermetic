@@ -148,3 +148,85 @@ func TestAnIncludeNamesProgramsOfTheHost(t *testing.T) {
 		t.Errorf("a program named two ways: %v, want %v", err, manifest.ErrInvalid)
 	}
 }
+
+func TestAProgramAHostMayLack(t *testing.T) {
+	t.Parallel()
+
+	parse := func(table string) (manifest.Manifest, error) {
+		return manifest.Parse([]byte(header + "\n" + table))
+	}
+
+	parsed, err := parse("[system.linux]\n" +
+		"git = \"/usr/bin/git\"\n" +
+		"gcc = { file = \"/usr/bin/gcc\", optional = true }\n" +
+		"ld = { file = \"/usr/bin/ld\" }\n" +
+		"as = { file = \"/usr/bin/as\", optional = false }\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, file := range map[string]string{
+		"git": "/usr/bin/git", "gcc": "/usr/bin/gcc", "ld": "/usr/bin/ld", "as": "/usr/bin/as",
+	} {
+		if got := parsed.System["linux"][name]; got != file {
+			t.Errorf("system.linux.%s = %q, want %q", name, got, file)
+		}
+
+		if got := parsed.Optional["linux"][name]; got != (name == "gcc") {
+			t.Errorf("system.linux.%s: optional = %v", name, got)
+		}
+	}
+
+	for title, table := range map[string]string{
+		"a table with no file":      "[system.linux]\ngcc = { optional = true }\n",
+		"a key nobody knows":        "[system.linux]\ngcc = { file = \"/usr/bin/gcc\", maybe = true }\n",
+		"optional, not true or not": "[system.linux]\ngcc = { file = \"/usr/bin/gcc\", optional = \"yes\" }\n",
+		"a file that is no path":    "[system.linux]\ngcc = { file = \"gcc\", optional = true }\n",
+		"a file that is a flag":     "[system.linux]\ngcc = { file = true }\n",
+	} {
+		if _, refused := parse(table); !errors.Is(refused, manifest.ErrInvalid) {
+			t.Errorf("%s: %v, want %v", title, refused, manifest.ErrInvalid)
+		}
+	}
+
+	// Whether a host may lack it is part of what an approval is of.
+	must, err := parse("[system.linux]\ngcc = \"/usr/bin/gcc\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	may, err := parse("[system.linux]\ngcc = { file = \"/usr/bin/gcc\", optional = true }\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if must.Decisions().String() == may.Decisions().String() {
+		t.Error("a program a host may lack decides the same as one it must have")
+	}
+
+	// An include and the project say it the same way, or nothing decides.
+	including := header + "\n[[include]]\npath = \"base.toml\"\n"
+
+	for title, test := range map[string]struct {
+		own  string
+		want bool
+	}{
+		"the include alone": {"", true},
+		"both, the same":    {"\n[system.linux]\ngcc = { file = \"/usr/bin/gcc\", optional = true }\n", true},
+		"both, two ways":    {"\n[system.linux]\ngcc = \"/usr/bin/gcc\"\n", false},
+	} {
+		own, err := manifest.Parse([]byte(including + test.own))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		merged, err := own.Merge([]manifest.Included{{Path: "base.toml", Manifest: may}})
+		if (err == nil) != test.want || (err != nil && !errors.Is(err, manifest.ErrInvalid)) {
+			t.Errorf("%s: %v", title, err)
+		}
+
+		if test.want && !merged.Optional["linux"]["gcc"] {
+			t.Errorf("%s: the merged manifest does not say a host may lack gcc", title)
+		}
+	}
+}

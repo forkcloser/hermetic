@@ -11,6 +11,7 @@ import (
 
 	"github.com/forkcloser/hermetic/internal/cli"
 	"github.com/forkcloser/hermetic/internal/manifest"
+	"github.com/forkcloser/hermetic/internal/tooltest"
 )
 
 // hostProgram is a program every host of these tests has, the command line
@@ -27,7 +28,7 @@ func hostProgram() (file string, prints []string, other string) {
 }
 
 // system rewrites the project's manifest to name these programs of this host,
-// and no other.
+// and no other. One written as a table is written as it is.
 func (r rig) system(programs map[string]string) {
 	r.t.Helper()
 
@@ -45,6 +46,12 @@ func (r rig) system(programs map[string]string) {
 	written.WriteString(kept + "\n[system." + runtime.GOOS + "]\n")
 
 	for _, name := range slices.Sorted(maps.Keys(programs)) {
+		if strings.HasPrefix(programs[name], "{") {
+			written.WriteString(name + " = " + programs[name] + "\n")
+
+			continue
+		}
+
 		written.WriteString(name + " = '" + programs[name] + "'\n")
 	}
 
@@ -136,4 +143,137 @@ func TestAProgramTheHostLacksOrAToolProvidesIsRefused(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A program the manifest says a host may lack is a name where the host has
+// it, and no name where it does not: the environment stands either way.
+func TestAProgramAHostMayLackIsANameWhereItIsThere(t *testing.T) {
+	t.Parallel()
+
+	file, prints, _ := hostProgram()
+	gone := filepath.Join(filepath.Dir(file), "no-such-program-of-the-host")
+	optional := func(file string) string { return "{ file = '" + file + "', optional = true }" }
+
+	rigged := newRig(t)
+	rigged.system(map[string]string{"shell": optional(file), "gone": optional(gone)})
+	rigged.must("lock")
+
+	if greeted := rigged.child(rigged.environ(), "exec", "--", "greet"); greeted.status != 0 {
+		t.Errorf("exec of the project's tool, on a host that lacks a program it may lack: %+v", greeted)
+	}
+
+	ran := rigged.child(rigged.environ(), append([]string{"exec", "--", "shell"}, prints...)...)
+	if ran.status != 0 || strings.TrimSpace(ran.stdout) != "printed" {
+		t.Errorf("exec of a program the host may lack, and has: %+v", ran)
+	}
+
+	missing := rigged.child(rigged.environ(), "exec", "--", "gone")
+	if missing.status != cli.ExitNotFound || !strings.Contains(missing.stderr, "command not found") {
+		t.Errorf("exec of a program the host may lack, and does: %+v", missing)
+	}
+
+	if found := rigged.hermetic(rigged.environ(), "which", "gone"); found.status == 0 {
+		t.Errorf("which of a program the host lacks: %+v", found)
+	}
+
+	listed := rigged.must("list")
+	for _, want := range []string{
+		"gone\t" + gone + "\tnot on this host, which may lack it",
+		"shell\t" + file + "\tthe host's, which may lack it",
+	} {
+		if !strings.Contains(listed, want) {
+			t.Errorf("list does not say %q:\n%s", want, listed)
+		}
+	}
+
+	want := "gone runs the host's " + gone + ", which nothing vouches for; on a host without it the name is not found\n"
+	if shown := rigged.hermetic(rigged.environ(), "allow"); !strings.Contains(shown.stdout, want) {
+		t.Errorf("allow does not say %q:\n%s", want, shown.stdout)
+	}
+
+	// Said to be one a host must have, the same file refuses the environment.
+	rigged.system(map[string]string{"gone": gone})
+	rigged.must("lock")
+
+	if refused := rigged.child(rigged.environ(), "exec", "--", "greet"); refused.status != cli.ExitFailure {
+		t.Errorf("exec with a program the host must have, and lacks: %+v", refused)
+	}
+}
+
+// Typed in an allowed project, a program the host may lack is found from the
+// call after its file appears, and no longer from the call after it is gone.
+// Where the host lacks it the name is not found: it is the project's, and
+// does not fall to what the caller's PATH has next under it.
+func TestAProgramAHostMayLackIsFoundFromTheDayItIsThere(t *testing.T) {
+	t.Parallel()
+
+	file, prints, _ := hostProgram()
+	maybe := filepath.Join(t.TempDir(), "maybe"+tooltest.Exe())
+
+	rigged := newRig(t)
+	rigged.system(map[string]string{"shell": file, "maybe": "{ file = '" + maybe + "', optional = true }"})
+	rigged.must("lock")
+
+	hermetic := installed(t)
+	links := filepath.Join(rigged.home, "bin")
+
+	elsewhere := t.TempDir()
+	if err := os.WriteFile(
+		filepath.Join(elsewhere, "maybe"+tooltest.Exe()),
+		tooltest.Program(t, "#!/bin/sh\necho elsewhere\n"),
+		0o755,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	path := "PATH=" + links + string(os.PathListSeparator) + elsewhere + basePath()
+	asked := append([]string{asHermetic + "=1"}, rigged.environ(path)...)
+
+	if allowed := run(t, rigged.project, asked, hermetic, "allow"); allowed.status != 0 {
+		t.Fatalf("allow: %+v", allowed)
+	}
+
+	// The shell is typed, and calls the program: nothing but what the shell's
+	// entry was computed from tells its launcher that the host changed.
+	shell := filepath.Join(links, "shell"+tooltest.Exe())
+	typed := filepath.Join(links, "maybe"+tooltest.Exe())
+
+	lacked := func(when string) {
+		t.Helper()
+
+		for range 2 {
+			if called := run(t, rigged.project, asked, shell, prints[0], "maybe"); called.status == 0 ||
+				called.stdout != "" {
+				t.Errorf("%s, the shell calling the program: %+v, want no such command", when, called)
+			}
+
+			if called := run(t, rigged.project, asked, typed); called.status != cli.ExitNotFound ||
+				called.stdout != "" || !strings.Contains(called.stderr, "command not found") {
+				t.Errorf("%s, the program typed: %+v, want no such command", when, called)
+			}
+		}
+	}
+
+	lacked("on a host that lacks it")
+
+	if err := os.WriteFile(maybe, tooltest.Program(t, "#!/bin/sh\necho here\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 2 {
+		for called, ran := range map[string]outcome{
+			"the shell calling the program": run(t, rigged.project, asked, shell, prints[0], "maybe"),
+			"the program typed":             run(t, rigged.project, asked, typed),
+		} {
+			if ran.status != 0 || strings.TrimSpace(ran.stdout) != "here" {
+				t.Errorf("once the host has it, %s: %+v", called, ran)
+			}
+		}
+	}
+
+	if err := os.Remove(maybe); err != nil {
+		t.Fatal(err)
+	}
+
+	lacked("once the host has it no longer")
 }
