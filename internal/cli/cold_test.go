@@ -9,6 +9,7 @@ import (
 	"github.com/forkcloser/hermetic/internal/cli"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
+	"github.com/forkcloser/hermetic/internal/releasetest"
 	"github.com/forkcloser/hermetic/internal/root"
 	"github.com/forkcloser/hermetic/internal/store/storetest"
 	"github.com/forkcloser/hermetic/internal/tooltest"
@@ -134,5 +135,67 @@ opt-out.authenticity = "a test's tool, signed by nobody"
 
 	if got := rigged.publisher.Requests(file("unused")); got != 2 {
 		t.Errorf("after install, unused was fetched %d times; want 2", got)
+	}
+}
+
+// A tool whose archive holds links the entry accepts as they are is fetched at
+// its first use as it was when it was locked: with those links accepted.
+func TestAToolWithLinksAcceptedIsFetchedAtItsFirstUse(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rigged.publisher.Set("/linked/v1.0.0/linked.tar.gz", releasetest.TarGz(t,
+		releasetest.File{
+			Name:       "linked" + tooltest.Exe(),
+			Body:       string(tooltest.Program(t, "#!/bin/sh\necho linked\n")),
+			Executable: true,
+		},
+		releasetest.File{Name: "dev/fd", Link: "/proc/self/fd"},
+	))
+
+	if err := os.WriteFile(
+		filepath.Join(rigged.project, manifest.Directory, manifest.File),
+		[]byte(`schema = 1
+cooldown = { default = "0" }
+platforms = ["`+host.String()+`"]
+pass-env = ["`+asHermetic+`", "`+trusting+`"]
+
+[tools.linked]
+source = "`+rigged.publisher.URL+`/linked/{version}/linked.tar.gz"
+version = "v1.0.0"
+unpack = "tar.gz"
+provides = { linked = "linked{exe}" }
+outside-links = ["dev/fd"]
+opt-out.authenticity = "a test's tool, signed by nobody"
+`+hostShell()),
+		0o644,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	rigged.must("lock")
+
+	// Another root, whose store holds nothing: the lock is all it is given.
+	empty := t.TempDir()
+	storetest.Writable(t, empty)
+
+	trusted := filepath.Join(t.TempDir(), "publisher.pem")
+	if err := os.WriteFile(trusted, rigged.publisher.Certificate, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	environ := []string{root.HomeVariable + "=" + empty, "HOME=" + empty, trusting + "=" + trusted}
+
+	// Called by a shell, the name is fetched by what its link runs, from what
+	// the tools directory records of it.
+	called := rigged.child(environ, append([]string{"exec", "--"}, inShell("linked", "linked")...)...)
+	if called.status != 0 || called.stdout != "linked\n" || !strings.Contains(called.stderr, "fetching linked") {
+		t.Errorf("exec of a shell that calls linked, with an empty store: %+v", called)
 	}
 }

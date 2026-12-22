@@ -26,6 +26,8 @@ type File struct {
 	Name       string
 	Body       string
 	Executable bool
+	// Link makes the file a symbolic link to it.
+	Link string
 }
 
 const (
@@ -49,6 +51,9 @@ func TarGz(t *testing.T, files ...File) []byte {
 		}
 
 		header := &tar.Header{Name: file.Name, Typeflag: tar.TypeReg, Mode: mode, Size: int64(len(file.Body))}
+		if file.Link != "" {
+			header = &tar.Header{Name: file.Name, Typeflag: tar.TypeSymlink, Mode: mode, Linkname: file.Link}
+		}
 
 		if err := writer.WriteHeader(header); err != nil {
 			t.Fatal(err)

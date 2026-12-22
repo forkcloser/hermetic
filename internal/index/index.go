@@ -210,6 +210,9 @@ type Package struct {
 	Size    int64  `json:"size"`
 	Unpack  string `json:"unpack"`
 	Tree    string `json:"tree"`
+	// OutsideLinks is the links of the file the lock accepts as they are: the
+	// file is unpacked from this record alone, and is not the tree without them.
+	OutsideLinks []string `json:"outsideLinks,omitempty"`
 }
 
 // ToolsFile is the name of the file a [Tools] is written to, in the directory
