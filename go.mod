@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/alecthomas/kong v1.17.0
-	github.com/aquaproj/aqua/v2 v2.66.2
+	github.com/aquaproj/aqua/v2 v2.66.5
 	github.com/mycophonic/primordium v0.15.1
 )
 
