@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	github.com/forkcloser/go-compress v0.3.1-0.20261219211730-d0711ce25585
 	github.com/klauspost/compress v1.21.0
-	go.farcloser.world/filesystem v0.0.0-20261220203248-2ace80c5b8cd
+	go.farcloser.world/filesystem v0.0.0-20261221025635-c320308c7e17
 	go.farcloser.world/integrity v0.0.0-20261219210635-67dd246f26cf
 	go.farcloser.world/toml v0.0.0-20261220230241-65e1f5ef6ff3
 	go.farcloser.world/trust v0.0.0-20261220204620-1899feaa7be0
