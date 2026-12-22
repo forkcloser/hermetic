@@ -307,7 +307,13 @@ What is there, and holds:
   CI therefore leaves the directory of names off its `PATH`, where a step's own
   shell would be the project's, without the step's variables, and runs a tool
   with `hermetic exec -- <tool>`. One the host does not have there
-  refuses the environment. `init` writes a default set (a shell, `sed`, `grep`,
+  refuses the environment, unless the manifest says a host may lack it
+  (`gcc = { file = "/usr/bin/gcc", optional = true }`): the environment stands
+  without the program on such a host, and what calls it there finds no such
+  command. Typed in the project it is not found either, and does not fall to
+  what the caller's `PATH` has next under the name: the name stays the
+  project's. It runs from the day the host has the file. `allow` and `list` say
+  which those are. `init` writes a default set (a shell, `sed`, `grep`,
   `awk`, `diff`, `cmp`, `git`, and on macOS what signs), or none with
   `--system none`. With the default set it also writes GitHub's two hosts under
   `[opt-out.tls-legacy]`, so that a first `add` from GitHub works; with

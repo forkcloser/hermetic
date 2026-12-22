@@ -262,7 +262,11 @@ already implies, asked before any typed name resolves to the project.
   named in the manifest, by operating system, with the one file it is
   (`[system.darwin]`, `git = "/usr/bin/git"`); it is then a name among the
   project's tools. One the host does not have where the manifest says refuses the
-  whole environment, as does one whose name a tool provides. `init` writes a
+  whole environment, as does one whose name a tool provides. One the manifest
+  marks `optional` does not refuse it on a host without the file: the
+  environment stands, and the name finds no such command there, called in the
+  environment or typed in the project, where it does not fall to the caller's
+  `PATH`. `init` writes a
   default set (a shell, `sed`, `grep`, `awk`, `diff`, `cmp`, `git`, and on macOS
   what signs), or none.
 - **R2** The sealed environment is built, not inherited, from three layers: what a

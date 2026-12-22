@@ -117,10 +117,14 @@ func (m Manifest) Merge(read []Included) (Manifest, error) {
 	merged.Tools, merged.Artifacts = maps.Clone(m.Tools), maps.Clone(m.Artifacts)
 	merged.Env, merged.PassEnv, merged.Path = maps.Clone(m.Env), slices.Clone(m.PassEnv), slices.Clone(m.Path)
 	merged.From, merged.Hosts = map[string]string{}, maps.Clone(m.Hosts)
-	merged.System = map[string]map[string]string{}
+	merged.System, merged.Optional = map[string]map[string]string{}, map[string]map[string]bool{}
 
 	for system, programs := range m.System {
 		merged.System[system] = maps.Clone(programs)
+	}
+
+	for system, programs := range m.Optional {
+		merged.Optional[system] = maps.Clone(programs)
 	}
 
 	for index, each := range m.Includes {
@@ -215,18 +219,36 @@ func take(merged *Manifest, own Manifest, from Include, read Manifest) error {
 }
 
 // takeSystem adds the programs of the host one include names to merged. Said
-// twice the same, a program is said once; said two ways, nothing decides
-// between them.
+// twice the same, a program is said once; said two ways, another file or one
+// a host may lack and one it may not, nothing decides between them.
 func takeSystem(merged *Manifest, from Include, read Manifest) error {
 	for system, programs := range read.System {
 		if merged.System[system] == nil {
 			merged.System[system] = map[string]string{}
 		}
 
+		if merged.Optional[system] == nil {
+			merged.Optional[system] = map[string]bool{}
+		}
+
 		for name, file := range programs {
-			if had, said := merged.System[system][name]; said && had != file {
+			had, said := merged.System[system][name]
+			lacked := read.Optional[system][name]
+
+			switch {
+			case said && had != file:
 				return fmt.Errorf("%w: include %q: system.%s.%s is %s there, and %s already",
 					ErrInvalid, from.Path, system, name, file, had)
+			case said && merged.Optional[system][name] != lacked:
+				return fmt.Errorf(
+					"%w: include %q: system.%s.%s is one a host may lack in one place, and not in the other",
+					ErrInvalid,
+					from.Path,
+					system,
+					name,
+				)
+			case lacked:
+				merged.Optional[system][name] = true
 			}
 
 			merged.System[system][name] = file

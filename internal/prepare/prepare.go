@@ -235,7 +235,8 @@ func (p Preparer) prepare(
 		record.Packages[name] = described(lock.Tools[name].Version, asset)
 	}
 
-	if err := system(record, owners, owner.Manifest.System[target.OS()], target); err != nil {
+	programs, optional := owner.Manifest.System[target.OS()], owner.Manifest.Optional[target.OS()]
+	if err := system(record, owners, programs, optional, target); err != nil {
 		return "", err
 	}
 
@@ -253,8 +254,15 @@ func (p Preparer) prepare(
 // system adds to a record each program of the host the project runs by name.
 // One a tool provides the name of, and one the host does not have, are refused:
 // the first would hide a tool, and the second would be found missing by
-// whatever called it.
-func system(record index.Tools, owners, programs map[string]string, target platform.Platform) error {
+// whatever called it. One the manifest says a host may lack is, where it is
+// not there, no name of the record: it is the manifest's word that what calls
+// it is not run on such a host.
+func system(
+	record index.Tools,
+	owners, programs map[string]string,
+	optional map[string]bool,
+	target platform.Platform,
+) error {
 	for _, name := range slices.Sorted(maps.Keys(programs)) {
 		where := "system." + target.OS() + "." + name
 
@@ -265,6 +273,8 @@ func system(record index.Tools, owners, programs map[string]string, target platf
 		info, err := xos.Stat(programs[name])
 
 		switch {
+		case errors.Is(err, fs.ErrNotExist) && optional[name]:
+			continue
 		case err != nil:
 			return fmt.Errorf("%w: %s: %w", ErrSystem, where, err)
 		case !info.Mode().IsRegular():

@@ -16,6 +16,7 @@
 //
 //	[system.darwin]
 //	git = "/usr/bin/git"
+//	gcc = { file = "/usr/bin/gcc", optional = true }
 //
 //	[tools.fmt]
 //	source = "https://example.org/fmt/{tag}/fmt_{version}_{os}_{arch}.{ext}"
@@ -121,6 +122,10 @@ type Manifest struct {
 	// operating system, as Go names it, then by name, the file each is. Nothing
 	// else of the host is on the sealed PATH.
 	System map[string]map[string]string
+	// Optional is the programs of System, by operating system then by name,
+	// that a host may lack: the environment stands without the program there,
+	// where any other the host lacks refuses it.
+	Optional map[string]map[string]bool
 	// Hosts is the hosts the project settles for less than the hybrid key
 	// exchange with, by host as a URL writes it. Every connection to one, for
 	// whatever package, is held to what it says, and to nothing less.
@@ -202,7 +207,7 @@ type file struct {
 	Env       map[string]string            `toml:"env"`
 	PassEnv   []string                     `toml:"pass-env"`
 	Path      []string                     `toml:"path"`
-	System    map[string]map[string]string `toml:"system"`
+	System    map[string]map[string]any    `toml:"system"`
 	OptOut    map[string]map[string]string `toml:"opt-out"`
 	Requires  requires                     `toml:"requires"`
 	Cooldown  map[string]string            `toml:"cooldown"`
@@ -288,7 +293,9 @@ func Parse(content []byte) (Manifest, error) {
 		return Manifest{}, err
 	}
 
-	err = errors.Join(checkEnvironment(read.Env, read.PassEnv), checkPath(read.Path), checkSystem(read.System))
+	system, optional, systemErr := checkSystem(read.System)
+
+	err = errors.Join(checkEnvironment(read.Env, read.PassEnv), checkPath(read.Path), systemErr)
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -303,7 +310,8 @@ func Parse(content []byte) (Manifest, error) {
 		Env:       read.Env,
 		PassEnv:   read.PassEnv,
 		Path:      read.Path,
-		System:    read.System,
+		System:    system,
+		Optional:  optional,
 		Hosts:     hosts,
 		Requires:  read.Requires.Hermetic,
 		Cooldown:  cooldown,
@@ -519,33 +527,86 @@ var windowsProgram = regexp.MustCompile(`^[A-Za-z]:(\\[^\\/:*?"<>|{}]+)+$`)
 
 // checkSystem checks the programs of the host the project runs by name: each
 // is one file, written whole, since a name looked up on the host would run
-// whatever the host has first.
-func checkSystem(read map[string]map[string]string) error {
+// whatever the host has first. A program is written as its file, or as a
+// table of its file and whether a host may lack it.
+func checkSystem(read map[string]map[string]any) (map[string]map[string]string, map[string]map[string]bool, error) {
+	files, optional := map[string]map[string]string{}, map[string]map[string]bool{}
+
 	for system, programs := range read {
 		if system != systemDarwin && system != systemLinux && system != systemWindows {
-			return fmt.Errorf("%w: system.%s: the operating systems are %s, %s and %s",
+			return nil, nil, fmt.Errorf("%w: system.%s: the operating systems are %s, %s and %s",
 				ErrInvalid, system, systemDarwin, systemLinux, systemWindows)
 		}
 
-		for name, file := range programs {
-			where := "system." + system + "." + name
+		files[system], optional[system] = map[string]string{}, map[string]bool{}
 
-			switch {
-			case !providedName.MatchString(name):
-				return fmt.Errorf("%w: %s: %q is not a name a program is run by", ErrInvalid, where, name)
-			case name == "hermetic":
-				return fmt.Errorf("%w: %s: the name is hermetic's own", ErrInvalid, where)
-			case system == systemWindows && !windowsProgram.MatchString(file):
-				return fmt.Errorf("%w: %s = %q is not a file's whole path, from its drive, with backslashes",
-					ErrInvalid, where, file)
-			case system != systemWindows && (!path.IsAbs(file) || path.Clean(file) != file || file == "/" ||
-				strings.ContainsAny(file, "{}")):
-				return fmt.Errorf("%w: %s = %q is not a file's whole path, from /", ErrInvalid, where, file)
+		for name, written := range programs {
+			file, lacked, err := checkProgram(system, name, written)
+			if err != nil {
+				return nil, nil, err
+			}
+
+			files[system][name] = file
+
+			if lacked {
+				optional[system][name] = true
 			}
 		}
 	}
 
-	return nil
+	return files, optional, nil
+}
+
+// The keys of a program of the host written as a table.
+const (
+	programFile     = "file"
+	programOptional = "optional"
+)
+
+// checkProgram checks one program of the host, and returns its file and
+// whether a host may lack it.
+func checkProgram(system, name string, written any) (string, bool, error) {
+	where := "system." + system + "." + name
+
+	file, optional := "", false
+
+	switch said := written.(type) {
+	case string:
+		file = said
+	case map[string]any:
+		for key, value := range said {
+			whole, isPath := value.(string)
+			lacked, isFlag := value.(bool)
+
+			switch {
+			case key == programFile && isPath:
+				file = whole
+			case key == programOptional && isFlag:
+				optional = lacked
+			default:
+				return "", false, fmt.Errorf("%w: %s: %s is not %s, a file's whole path, or %s, true or false",
+					ErrInvalid, where, key, programFile, programOptional)
+			}
+		}
+	default:
+		return "", false, fmt.Errorf("%w: %s is a file's whole path, or a table of %s and %s",
+			ErrInvalid, where, programFile, programOptional)
+	}
+
+	switch {
+	case !providedName.MatchString(name):
+		return "", false, fmt.Errorf("%w: %s: %q is not a name a program is run by", ErrInvalid, where, name)
+	case name == "hermetic":
+		return "", false, fmt.Errorf("%w: %s: the name is hermetic's own", ErrInvalid, where)
+	case system == systemWindows && !windowsProgram.MatchString(file):
+		return "", false, fmt.Errorf("%w: %s = %q is not a file's whole path, from its drive, with backslashes",
+			ErrInvalid, where, file)
+	case system != systemWindows && (!path.IsAbs(file) || path.Clean(file) != file || file == "/" ||
+		strings.ContainsAny(file, "{}")):
+		return "", false, fmt.Errorf("%w: %s = %q is not a file's whole path, from /", ErrInvalid, where, file)
+	}
+
+	return file, optional, nil
 }
 
 // checkPath checks the directories the project adds to PATH: each is under the

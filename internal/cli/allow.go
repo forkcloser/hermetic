@@ -58,8 +58,13 @@ func decided(from manifest.Manifest) []string {
 
 	for _, system := range slices.Sorted(maps.Keys(from.System)) {
 		for _, name := range slices.Sorted(maps.Keys(from.System[system])) {
-			lines = append(lines, fmt.Sprintf("on %s, %s runs the host's %s, which nothing vouches for",
-				system, name, from.System[system][name]))
+			said := fmt.Sprintf("on %s, %s runs the host's %s, which nothing vouches for",
+				system, name, from.System[system][name])
+			if from.Optional[system][name] {
+				said += "; on a host without it the name is not found"
+			}
+
+			lines = append(lines, said)
 		}
 	}
 
@@ -317,6 +322,12 @@ func (a App) included() ([]index.Input, error) {
 		if unit.Include != "" {
 			inputs = append(inputs, index.Look(unit.ManifestPath), index.Look(unit.LockPath))
 		}
+	}
+
+	// A program the host may lack runs from the day the host has its file, and
+	// is not found from the day it does not: the file is what an entry holds.
+	for _, name := range slices.Sorted(maps.Keys(named.Manifest.Optional[runtime.GOOS])) {
+		inputs = append(inputs, index.Look(named.Manifest.System[runtime.GOOS][name]))
 	}
 
 	return inputs, nil
