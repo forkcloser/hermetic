@@ -93,8 +93,8 @@ github.com/dlclark/regexp2 v1.11.0 h1:G/nrcoOa7ZXlpoa/91N3X7mM3r8eIlMBBJZvsz/mxK
 github.com/dlclark/regexp2 v1.11.0/go.mod h1:DHkYz0B9wPfa6wondMfaivmHpzrQ3v9q8cnmRbL6yW8=
 github.com/felixge/httpsnoop v1.1.0 h1:3YtUj32ZZkqZtt3sZZsClsymw/QDuVfpNhoA31zeORc=
 github.com/felixge/httpsnoop v1.1.0/go.mod h1:Zqxgdd+1Rkcz8euOqdr7lqgCRJztwr5hp9vDSi5UZCE=
-github.com/forkcloser/go-compress v0.3.1-0.20261219211730-d0711ce25585 h1:ccUyP9KrTepfVfSY2PK3KbuQrgRMlu6q69GEIYe68BY=
-github.com/forkcloser/go-compress v0.3.1-0.20261219211730-d0711ce25585/go.mod h1:4Qu9VspFnubSIDN6BwtIMsK4y/Cy0jrATix1JHgEGlo=
+github.com/forkcloser/go-compress v0.3.1-0.20261221021726-a6b09bd788d9 h1:g03mc+n5USTQ3HFYFNxPn50fMqIyWF0lQAfKXvF+1MU=
+github.com/forkcloser/go-compress v0.3.1-0.20261221021726-a6b09bd788d9/go.mod h1:4Qu9VspFnubSIDN6BwtIMsK4y/Cy0jrATix1JHgEGlo=
 github.com/forkcloser/go-xos v1.0.0-rc.1 h1:zdqsF6bIjGURgef6ZSY7lJn7XrGs53cKQgXScLFu2xE=
 github.com/forkcloser/go-xos v1.0.0-rc.1/go.mod h1:Q86v1/MuDQPc30BGkLmdH96uyCqM/C6Y+VPzp+dKPnQ=
 github.com/forkcloser/go-xz/v2 v2.0.0-rc.4.0.20261212200438-1704bd62df2c h1:v2JkGI23TMfzJOPKZ6JwFv/SlCG7ByDo5pK1w6egYyA=
