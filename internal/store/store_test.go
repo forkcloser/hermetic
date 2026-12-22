@@ -1511,3 +1511,88 @@ func TestUnpackRefusesLinksThatLeaveTogether(t *testing.T) {
 		t.Errorf("links that stay inside: Unpack = %s, %v", name, err)
 	}
 }
+
+// An archive with two names the disk takes for one is whole only where they
+// are apart: it unpacks there, and elsewhere is refused by saying so.
+func TestUnpackSaysWhenTheDiskTakesTwoNamesForOne(t *testing.T) {
+	t.Parallel()
+
+	probe := t.TempDir()
+	if err := os.WriteFile(filepath.Join(probe, "Name"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, statErr := os.Stat(filepath.Join(probe, "name"))
+	folds := statErr == nil
+
+	// One letter in its two Unicode forms: a disk may fold case and tell these apart.
+	composed, decomposed := "caf\u00e9", "cafe\u0301"
+
+	if err := os.WriteFile(filepath.Join(probe, composed), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, statErr = os.Stat(filepath.Join(probe, decomposed))
+	forms := statErr == nil
+
+	for title, items := range map[string][]item{
+		"two directories":          {{name: "Tool/a", body: "a"}, {name: "tool/b", body: "b"}},
+		"two files":                {{name: "README", body: "a"}, {name: "readme", body: "b"}},
+		"a file under a directory": {{name: "Tool/a", body: "a"}, {name: "tool/a", body: "b"}},
+		"a link and a file":        {{name: "bin/Run", body: "a"}, {name: "bin/run", kind: tar.TypeSymlink, target: "Run"}},
+		"a directory, deeper":      {{name: "a/B/c", body: "a"}, {name: "a/b/d", body: "b"}},
+		"a file, then a directory": {{name: "Tool", body: "a"}, {name: "tool/y", body: "b"}},
+		"a link, then a directory": {{name: "lib", kind: tar.TypeSymlink, target: "x"}, {name: "Lib/x", body: "b"}},
+		"beside a hard link of the name held": {
+			{name: "bin/tool", body: "a"}, {name: "bin/t", kind: tar.TypeLink, target: "bin/tool"}, {name: "bin/Tool", body: "b"},
+		},
+		"two forms of a letter":     {{name: composed, body: "a"}, {name: decomposed, body: "b"}},
+		"the same name, as written": {{name: "Tool/a", body: "a"}, {name: "Tool/b", body: "b"}},
+	} {
+		for format, archive := range map[store.Format]func(*testing.T, ...item) string{
+			store.FormatTarGz: targz, store.FormatZip: zipped,
+		} {
+			held := open(t)
+
+			name, err := held.Unpack(t.Context(), held.put(t, archive(t, items...)), format, "")
+
+			taken := folds
+			if title == "two forms of a letter" {
+				taken = forms
+			}
+
+			if !taken || title == "the same name, as written" {
+				if err != nil {
+					t.Errorf("%s (%s): Unpack = %v; want the tree", title, format, err)
+				}
+
+				continue
+			}
+
+			if !errors.Is(err, store.ErrUnsupported) || !strings.Contains(err.Error(), "\" for one name") {
+				t.Errorf(
+					"%s (%s): Unpack = %s, %v; want it refused, naming the two spellings",
+					title,
+					format,
+					name,
+					err,
+				)
+
+				continue
+			}
+
+			if title == "beside a hard link of the name held" && format == store.FormatTarGz &&
+				!strings.Contains(err.Error(), `"bin/tool"`) {
+				t.Errorf("%s: %v; want the name that differs by case, not its hard link", title, err)
+			}
+
+			if title == "two forms of a letter" && !strings.Contains(err.Error(), `\u0301`) {
+				t.Errorf("%s (%s): %v; want the two forms told apart", title, format, err)
+			}
+
+			if left := held.leftovers(t); len(left) != 0 {
+				t.Errorf("%s (%s): a refused archive left %v behind", title, format, left)
+			}
+		}
+	}
+}

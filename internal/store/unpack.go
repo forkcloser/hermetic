@@ -65,7 +65,107 @@ func unpack(format Format, blob *os.File, into *os.Root, file string, under term
 		return nil, err
 	}
 
+	if err = distinct(into, entries); err != nil {
+		return nil, err
+	}
+
 	return entries, confined(into, entries, under.outside)
+}
+
+// distinct fails when the disk took two names of the archive for one: a
+// directory written as "Tool" and as "tool" is one directory where case is
+// folded, and the tree there is not the one the archive describes. Such an
+// archive is whole only where its names are apart, and is refused elsewhere
+// by saying so, before the tree is held and found not to match its listing.
+func distinct(into *os.Root, entries []entry) error {
+	listed := map[string]map[string]bool{}
+
+	for _, each := range entries {
+		if err := apart(into, each.path, listed); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// apart fails when a directory on the way to name, or name itself, is on the
+// disk under another spelling. listed keeps what each directory was read to
+// hold, by the spelling it was asked under.
+func apart(into *os.Root, name string, listed map[string]map[string]bool) error {
+	parent := "."
+
+	for part := range strings.SplitSeq(name, "/") {
+		names, read := listed[parent]
+		if !read {
+			names = map[string]bool{}
+
+			found, err := fs.ReadDir(into.FS(), parent)
+			if err != nil {
+				return fmt.Errorf("read the tree: %w", err)
+			}
+
+			for _, each := range found {
+				names[each.Name()] = true
+			}
+
+			listed[parent] = names
+		}
+
+		if !names[part] {
+			return fmt.Errorf("%w: this file system takes %+q and %s for one name, and cannot hold the archive: "+
+				"it unpacks where the two are apart",
+				ErrUnsupported, path.Join(parent, part), spelled(into, parent, part, names))
+		}
+
+		parent = path.Join(parent, part)
+	}
+
+	return nil
+}
+
+// spelled is the name, among those a directory holds, that the disk takes for
+// part, quoted; or what to say when none is found to be. A hard link is the
+// same file under a name the disk does tell apart: of the names that are the
+// file, the one that differs by case alone is it, and failing that the only one.
+// Quoted in ASCII: two Unicode forms of a name print alike otherwise.
+func spelled(into *os.Root, parent, part string, names map[string]bool) string {
+	asked, err := into.Lstat(filepath.FromSlash(path.Join(parent, part)))
+	if err != nil {
+		return "another it holds"
+	}
+
+	var same []string
+
+	for held := range names {
+		info, err := into.Lstat(filepath.FromSlash(path.Join(parent, held)))
+		if err != nil || !os.SameFile(asked, info) {
+			continue
+		}
+
+		if strings.EqualFold(held, part) {
+			return fmt.Sprintf("%+q", path.Join(parent, held))
+		}
+
+		same = append(same, held)
+	}
+
+	if len(same) == 1 {
+		return fmt.Sprintf("%+q", path.Join(parent, same[0]))
+	}
+
+	return "another it holds"
+}
+
+// twice is the error for a name the disk already holds as it is written: the
+// archive's own second entry of that name, or another of its names the disk
+// takes for the same.
+func twice(into *os.Root, name string) error {
+	if err := apart(into, name, map[string]map[string]bool{}); err != nil {
+		return err
+	}
+
+	return fmt.Errorf("%w: %q appears twice", ErrUnsupported, name)
 }
 
 // mostLinks is how many links one link is followed through before it is taken
@@ -506,6 +606,10 @@ func makeDirectories(into *os.Root, name string) error {
 		case err != nil:
 			return fmt.Errorf("unpack %q: %w", name, err)
 		case !info.IsDir():
+			if err := apart(into, reached, map[string]map[string]bool{}); err != nil {
+				return err
+			}
+
 			return fmt.Errorf("%w: %q is under %q, which is not a directory", ErrUnsafe, name, reached)
 		}
 	}
@@ -530,7 +634,7 @@ func writeFile(into *os.Root, name string, content io.Reader, executable bool) (
 
 	file, err := into.OpenFile(filepath.FromSlash(name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, writingFileMode)
 	if errors.Is(err, fs.ErrExist) {
-		return entry{}, fmt.Errorf("%w: %q appears twice", ErrUnsupported, name)
+		return entry{}, twice(into, name)
 	}
 
 	if err != nil {
@@ -588,7 +692,7 @@ func writeSame(into *os.Root, name, target string, files map[string]entry) (entr
 
 	err = into.Link(filepath.FromSlash(named), filepath.FromSlash(name))
 	if errors.Is(err, fs.ErrExist) {
-		return entry{}, fmt.Errorf("%w: %q appears twice", ErrUnsupported, name)
+		return entry{}, twice(into, name)
 	}
 
 	if err != nil {
@@ -616,7 +720,7 @@ func writeLink(into *os.Root, name, target string, accepted bool) (entry, error)
 
 	err := into.Symlink(target, filepath.FromSlash(name))
 	if errors.Is(err, fs.ErrExist) {
-		return entry{}, fmt.Errorf("%w: %q appears twice", ErrUnsupported, name)
+		return entry{}, twice(into, name)
 	}
 
 	if err != nil {
