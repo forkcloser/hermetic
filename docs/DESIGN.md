@@ -260,8 +260,8 @@ of hermetic: it is told its root (D3b).
    locked stop here, naming the flag or the manifest line that accepts it (M7,
    V10). `add` does the same before it writes an entry: a file nobody vouches for,
    with no decision to take it so, is never unpacked.
-5. Unpack what was verified. All platforms, from any host: unpacking and inspection
-   are functions of the bytes (D15, D16).
+5. Unpack what was verified. All platforms, from any host whose disk can hold the
+   tree (D16): unpacking and inspection are functions of the bytes (D15).
 6. Write the lock, whole, in canonical form. `add` and `update` also edit the
    manifest, by byte range.
 
@@ -374,7 +374,11 @@ an approved name excepted (R7).
   the listing and the listing against the digest. Paths are confined to the tree;
   an entry that escapes it, or a link that points outside it, alone or through the
   tree's other links, fails the unpack: by the names, on every host, and as the
-  disk follows them, where it takes two names for one.
+  disk follows them, where it takes two names for one. An archive with two names
+  such a disk takes for one (`Tool` and `tool`) is a tree only where they are apart:
+  elsewhere the unpack is refused, naming the two, and the package is locked and
+  installed from a host that tells them apart. A directory's own entry is not
+  looked at: two spellings of one that hold no file apart are one directory.
   An entry may name the links it accepts as they are (`outside-links`, each a
   link's path in the archive): a package that is a snapshot of a system, as Git for
   Windows is of MSYS2, holds links into what that system serves at run time
