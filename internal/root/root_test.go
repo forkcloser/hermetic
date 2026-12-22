@@ -1,0 +1,227 @@
+package root_test
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/forkcloser/hermetic/internal/root"
+)
+
+// nowhere is a platform that gives hermetic no place: a root that is named must
+// never ask it.
+func nowhere() (root.Locations, error) {
+	return root.Locations{}, errNowhere
+}
+
+var errNowhere = errors.New("asked for the platform's locations")
+
+func TestRead(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "home")
+	project := filepath.Join(t.TempDir(), "project")
+
+	settings, err := root.Read([]string{
+		"PATH=/usr/bin",
+		"HERMETICAL=not ours: no underscore",
+		root.HomeVariable + "=" + home + string(filepath.Separator),
+		root.ProjectVariable + "=" + project,
+		root.OfflineVariable + "=1",
+	}, nowhere)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if named, one := settings.Root.Home(); named != home || !one || settings.Root.Config() != home {
+		t.Errorf("root = %q, %v, configuration in %q; want all of it in %q", named, one, settings.Root.Config(), home)
+	}
+
+	if settings.Project != project || !settings.Offline {
+		t.Errorf("project = %q, offline = %v", settings.Project, settings.Offline)
+	}
+}
+
+func TestReadDefaults(t *testing.T) {
+	t.Parallel()
+
+	settings, err := root.Read([]string{root.HomeVariable + "=" + t.TempDir(), root.OfflineVariable + "=0"}, nowhere)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if settings.Project != "" || settings.Offline {
+		t.Errorf("project = %q, offline = %v; want neither", settings.Project, settings.Offline)
+	}
+}
+
+func TestReadRefuses(t *testing.T) {
+	t.Parallel()
+
+	home := root.HomeVariable + "=" + t.TempDir()
+
+	for name, test := range map[string]struct {
+		environ []string
+		want    error
+	}{
+		"an empty root":       {[]string{root.HomeVariable + "="}, root.ErrValue},
+		"a relative root":     {[]string{root.HomeVariable + "=relative/home"}, root.ErrValue},
+		"a relative project":  {[]string{home, root.ProjectVariable + "=project"}, root.ErrValue},
+		"offline, misspelt":   {[]string{home, root.OfflineVariable + "=true"}, root.ErrValue},
+		"an unknown variable": {[]string{home, "HERMETIC_HOMR=/elsewhere"}, root.ErrUnknownVariable},
+		"the old root's name": {[]string{home, "HERMETIC_ROOT_DIR=/elsewhere"}, root.ErrUnknownVariable},
+		"a bare prefix":       {[]string{home, "HERMETIC_=1"}, root.ErrUnknownVariable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if _, err := root.Read(test.environ, nowhere); !errors.Is(err, test.want) {
+				t.Errorf("Read(%q) = %v, want %v", test.environ, err, test.want)
+			}
+		})
+	}
+}
+
+func TestPathsStayUnderTheRoot(t *testing.T) {
+	t.Parallel()
+
+	home := t.TempDir()
+
+	settings, err := root.Read([]string{root.HomeVariable + "=" + home}, nowhere)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	here := settings.Root.Checkout("/repositories/one/.git", "/repositories/one")
+	worktree := settings.Root.Checkout("/repositories/one/.git", "/repositories/one/worktree")
+	other := settings.Root.Checkout("/repositories/two/.git", "/repositories/two")
+
+	if settings.Root.Downloads() != settings.Root.Store() {
+		t.Errorf("a root of one directory keeps its downloads in %q and its store in %q",
+			settings.Root.Downloads(), settings.Root.Store())
+	}
+
+	for _, path := range []string{settings.Root.Store(), settings.Root.Verified(), here, worktree, other} {
+		if !strings.HasPrefix(path, home+string(filepath.Separator)) {
+			t.Errorf("%q is not under the root %q", path, home)
+		}
+	}
+
+	if strings.HasPrefix(settings.Root.Verified(), settings.Root.Store()) {
+		t.Error("the verified records are inside the store, where a restored cache would bring its own")
+	}
+
+	if filepath.Dir(filepath.Dir(here)) != filepath.Dir(filepath.Dir(worktree)) {
+		t.Errorf("two checkouts of one repository do not share its directory:\n%s\n%s", here, worktree)
+	}
+
+	if here == worktree || filepath.Dir(filepath.Dir(here)) == filepath.Dir(filepath.Dir(other)) {
+		t.Errorf("distinct checkouts or repositories share a directory:\n%s\n%s\n%s", here, worktree, other)
+	}
+}
+
+func TestAnUnnamedRootIsAtThePlatformsLocations(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	places := root.Locations{
+		Config: filepath.Join(base, "config") + string(filepath.Separator),
+		Data:   filepath.Join(base, "data"),
+		State:  filepath.Join(base, "state"),
+		Cache:  filepath.Join(base, "cache"),
+	}
+
+	settings, err := root.Read([]string{"PATH=/usr/bin"}, func() (root.Locations, error) { return places, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if named, one := settings.Root.Home(); one {
+		t.Errorf("the root has one directory, %q; want none", named)
+	}
+
+	for path, under := range map[string]string{
+		settings.Root.Config():             filepath.Join(base, "config"),
+		settings.Root.Store():              filepath.Join(base, "data"),
+		settings.Root.Downloads():          filepath.Join(base, "cache"),
+		settings.Root.Verified():           filepath.Join(base, "state"),
+		settings.Root.Checkout("/r", "/r"): filepath.Join(base, "state"),
+	} {
+		if path != under && !strings.HasPrefix(path, under+string(filepath.Separator)) {
+			t.Errorf("%q is not under %q", path, under)
+		}
+	}
+}
+
+func TestAnUnnamedRootRefuses(t *testing.T) {
+	t.Parallel()
+
+	if _, err := root.Read(nil, nowhere); !errors.Is(err, errNowhere) {
+		t.Errorf("a platform with no place: Read = %v, want its error", err)
+	}
+
+	if _, err := root.Read(nil, nil); !errors.Is(err, root.ErrValue) {
+		t.Errorf("no platform at all: Read = %v, want ErrValue", err)
+	}
+
+	relative := func() (root.Locations, error) {
+		return root.Locations{Config: "/config", Data: "data", State: "/state", Cache: "/cache"}, nil
+	}
+
+	if _, err := root.Read(nil, relative); !errors.Is(err, root.ErrValue) {
+		t.Errorf("a relative location: Read = %v, want ErrValue", err)
+	}
+}
+
+func TestARootAnEarlierHermeticKeptIsRefused(t *testing.T) {
+	t.Parallel()
+
+	for _, left := range []string{"hermetic.yaml", "aqua-checksums.json"} {
+		home := filepath.Join(t.TempDir(), "it's here")
+
+		if err := os.MkdirAll(home, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(filepath.Join(home, left), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		_, named := root.Read([]string{root.HomeVariable + "=" + home}, nowhere)
+
+		_, unnamed := root.Read(nil, func() (root.Locations, error) {
+			elsewhere := t.TempDir()
+
+			return root.Locations{Config: elsewhere, Data: home, State: elsewhere, Cache: elsewhere}, nil
+		})
+
+		for _, err := range []error{named, unnamed} {
+			if !errors.Is(err, root.ErrLegacy) {
+				t.Fatalf("with %s in the root: Read = %v, want ErrLegacy", left, err)
+			}
+
+			// What it says to run removes that directory, whatever its name holds.
+			quoted := "'" + strings.ReplaceAll(home, "'", `'\''`) + "'"
+			if runtime.GOOS == "windows" {
+				quoted = "'" + strings.ReplaceAll(home, "'", "''") + "'"
+			}
+
+			if !strings.Contains(err.Error(), quoted) {
+				t.Errorf("with %s in the root: %v does not name %s", left, err, quoted)
+			}
+		}
+	}
+
+	// The new one's own files are no earlier hermetic's.
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "hermetic.toml"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := root.Read([]string{root.HomeVariable + "=" + home}, nowhere); err != nil {
+		t.Errorf("a root with a global manifest: Read = %v", err)
+	}
+}

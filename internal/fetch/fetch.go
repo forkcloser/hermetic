@@ -1,0 +1,348 @@
+// Package fetch is hermetic's one door to the network: nothing else opens a
+// connection.
+//
+// Every connection is HTTPS, at one of three of xhttp's levels. Unless told
+// otherwise it is TLS 1.3 with a post-quantum hybrid key exchange, and a host
+// that offers less is refused. A connection to a host the project settles for
+// less with, by name, is made at the level it names for that host, and no other
+// connection is: [Classical] or [Legacy]. A redirect is followed only to another
+// https URL, and the host it leads to is held to that host's own level.
+package fetch
+
+import (
+	"context"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"time"
+
+	xhttp "go.farcloser.world/xhttp"
+	"go.farcloser.world/xhttp/retry"
+)
+
+var (
+	// ErrOffline is the error for any request while offline.
+	ErrOffline = errors.New("offline")
+	// ErrTransport is the error for a request that could not be made under the
+	// transport's rules.
+	ErrTransport = errors.New("transport refused")
+	// ErrStatus is the error for a request the server did not answer with the
+	// content. One the server says it does not have is [fs.ErrNotExist] as well.
+	ErrStatus = errors.New("unexpected status")
+	// ErrLimited is the error for a request the host refused because the caller
+	// has asked it too much for now. It is an [ErrStatus].
+	ErrLimited = fmt.Errorf("%w: the host's limit is reached", ErrStatus)
+	// ErrTooLong is the error for content longer than its reader accepts.
+	ErrTooLong = errors.New("content too long")
+	// ErrCredential is the error for a token, or the host it is for, that no
+	// request could carry.
+	ErrCredential = errors.New("not a credential")
+)
+
+// Level is what a connection accepts of TLS. The zero value is the strictest,
+// and each one after it gives something up.
+type Level int
+
+const (
+	// Hybrid is TLS 1.3 with a post-quantum hybrid key exchange, and no other.
+	Hybrid Level = iota
+	// Classical is TLS 1.3 with, as well, an exchange on the curve P-384 or
+	// P-521 alone: what is agreed so is read by a quantum computer, whenever
+	// there is one.
+	Classical
+	// Legacy is TLS as Go defaults it: 1.2, and every key exchange Go has, the
+	// curves of 256 bits included.
+	Legacy
+)
+
+// String is the level's name, as the protection a package gives up writes it
+// after "tls-".
+func (l Level) String() string {
+	switch l {
+	case Classical:
+		return "classical"
+	case Legacy:
+		return "legacy"
+	case Hybrid:
+		return "hybrid"
+	default:
+		return "unknown"
+	}
+}
+
+// LevelsOf is the level each host is held to, from the protection given up for
+// it, as a manifest names one: "tls-classical", "tls-legacy". A host given
+// anything else is held to [Hybrid], as one that is not named.
+func LevelsOf(givenUp map[string]string) map[string]Level {
+	levels := make(map[string]Level, len(givenUp))
+
+	for host, protection := range givenUp {
+		for _, level := range []Level{Classical, Legacy} {
+			if protection == "tls-"+level.String() {
+				levels[host] = level
+			}
+		}
+	}
+
+	return levels
+}
+
+const https = "https"
+
+// Options is how a [Client] is made.
+type Options struct {
+	// Offline makes every request fail with [ErrOffline].
+	Offline bool
+	// Roots is the certificate authorities trusted, the system's when nil.
+	Roots *x509.CertPool
+	// Credentials maps a host to the token hermetic presents to it, and to no
+	// other host.
+	Credentials map[string]string
+}
+
+// Client makes requests. [New] makes one; it is safe for use by several
+// goroutines.
+type Client struct {
+	offline bool
+	// known is the hosts a credential is presented to.
+	known map[string]bool
+	// levels has one transport for each [Level], in their order.
+	levels [3]http.RoundTripper
+	// followed is what xhttp's client refuses of a redirect.
+	followed func(request *http.Request, via []*http.Request) error
+	// http is the client that makes the requests: each connection of its own
+	// host's level.
+	http *http.Client
+}
+
+// New returns a client. A credential no request could carry is [ErrCredential],
+// naming the host and never the token.
+func New(options Options) (*Client, error) {
+	credentials := make([]xhttp.Credential, 0, len(options.Credentials))
+
+	for _, host := range slices.Sorted(maps.Keys(options.Credentials)) {
+		credential, err := xhttp.NewCredential("Bearer", options.Credentials[host], host)
+		if err != nil {
+			return nil, fmt.Errorf("%w: for %s: %w", ErrCredential, host, err)
+		}
+
+		credentials = append(credentials, credential)
+	}
+
+	known := make(map[string]bool, len(options.Credentials))
+	for host := range options.Credentials {
+		known[host] = true
+	}
+
+	made := &Client{
+		offline: options.Offline, known: known,
+		// A client of xhttp's for that rule alone: it makes no request.
+		followed: xhttp.NewClient(xhttp.Config{Offline: true}).CheckRedirect,
+	}
+
+	for level, accepted := range map[Level]xhttp.TLSLevel{
+		Hybrid: xhttp.AnyHybrid, Classical: xhttp.Classical, Legacy: xhttp.Legacy,
+	} {
+		// The keys a server is known by are whatever the public web's
+		// authorities issue.
+		made.levels[level] = xhttp.Authorize(xhttp.NewTransport(xhttp.Config{
+			TLS: accepted, Certificates: xhttp.AnyKeys, Roots: options.Roots, Offline: options.Offline,
+		}), credentials...)
+	}
+
+	return made.For(nil), nil
+}
+
+// For is the client that holds each host named to the level named for it, and
+// every other host to [Hybrid]. It makes its connections as c does, and shares
+// them with it.
+func (c *Client) For(levels map[string]Level) *Client {
+	scoped := *c
+
+	scoped.http = &http.Client{
+		Transport: &byHost{levels: c.levels, of: maps.Clone(levels)}, CheckRedirect: c.followed,
+	}
+
+	return &scoped
+}
+
+// HTTP is the client's own HTTP client, for what reads a host itself: it
+// follows the same rules, holds each host to the same level, and presents the
+// same credentials to the same hosts.
+func (c *Client) HTTP() *http.Client {
+	return c.http
+}
+
+// byHost sends each request on the transport of its host's level.
+type byHost struct {
+	levels [3]http.RoundTripper
+	// of is the level of each host held to less than [Hybrid], by the host as
+	// a URL writes it, its port included when it has one.
+	of map[string]Level
+}
+
+func (b *byHost) RoundTrip(request *http.Request) (*http.Response, error) {
+	level := b.of[request.URL.Host]
+
+	response, err := b.levels[level].RoundTrip(request)
+	if err != nil && errors.Is(err, xhttp.ErrHandshakeRefused) {
+		return nil, &refusal{host: request.URL.Host, level: level, err: err}
+	}
+
+	return response, err //nolint:wrapcheck // the transport's own error: the client names the request.
+}
+
+// refusal is a handshake a host refused at the level it is held to. A host
+// that offers nothing the level accepts is the most common cause: the error
+// says what the manifest can do about it, when it can do something.
+type refusal struct {
+	host  string
+	level Level
+	err   error
+}
+
+func (r *refusal) Error() string {
+	const settle = "a project settles for less with a host in its manifest"
+
+	switch r.level {
+	case Hybrid:
+		return fmt.Sprintf("%s: %s refused TLS 1.3 with a post-quantum hybrid key exchange (%s); %s, under "+
+			"[opt-out.tls-classical] (TLS 1.3, the curve P-384 or P-521 alone) or [opt-out.tls-legacy] "+
+			"(whatever the host has): %q = \"<why>\"", ErrTransport, r.host, r.err, settle, r.host)
+	case Classical:
+		return fmt.Sprintf("%s: %s refused TLS 1.3 with a hybrid key exchange, and with one on the curve "+
+			"P-384 or P-521 alone (%s); %s, for whatever the host has, under [opt-out.tls-legacy]: %q = \"<why>\"",
+			ErrTransport, r.host, r.err, settle, r.host)
+	case Legacy:
+	}
+
+	return fmt.Sprintf("%s: %s", ErrTransport, r.err)
+}
+
+func (r *refusal) Unwrap() []error {
+	return []error{ErrTransport, r.err}
+}
+
+// Get requests what is at address, an https URL, and returns its content, which
+// the caller closes. Each connection, the first and any a redirect leads to, is
+// at its own host's level.
+func (c *Client) Get(ctx context.Context, address string) (io.ReadCloser, error) {
+	if c.offline {
+		return nil, fmt.Errorf("%w: %s was needed", ErrOffline, address)
+	}
+
+	parsed, err := url.Parse(address)
+	if err != nil || parsed.Scheme != https || parsed.Host == "" {
+		return nil, fmt.Errorf("%w: %q is not an https URL", ErrTransport, address)
+	}
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, http.NoBody)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %q: %w", ErrTransport, address, err)
+	}
+
+	response, err := c.http.Do(request)
+	if err != nil {
+		return nil, explain(err, parsed.Host)
+	}
+
+	switch response.StatusCode {
+	case http.StatusOK:
+		return response.Body, nil
+	case http.StatusNotFound:
+		_ = response.Body.Close()
+
+		return nil, fmt.Errorf("%w: %s answered %s (%w)", ErrStatus, address, response.Status, fs.ErrNotExist)
+	default:
+		_ = response.Body.Close()
+
+		if until, limited := limit(response); limited {
+			return nil, fmt.Errorf("%w: %s answered %s: %s%s",
+				ErrLimited, address, response.Status, until, presented(c.known, parsed.Host))
+		}
+
+		return nil, fmt.Errorf("%w: %s answered %s", ErrStatus, address, response.Status)
+	}
+}
+
+// limit says whether a response refuses a caller that asked too much, and when
+// the host says it answers again. A 403 is a limit only when the host says so:
+// GitHub answers 403 with nothing left, and 403 as well for what is forbidden.
+func limit(response *http.Response) (until string, limited bool) {
+	const none = "0"
+
+	switch {
+	case response.StatusCode == http.StatusTooManyRequests:
+	case response.StatusCode == http.StatusForbidden && response.Header.Get("Retry-After") != "":
+	case response.StatusCode == http.StatusForbidden && response.Header.Get("X-Ratelimit-Remaining") == none:
+	default:
+		return "", false
+	}
+
+	if seconds, err := strconv.ParseInt(response.Header.Get("X-Ratelimit-Reset"), 10, 64); err == nil {
+		return "it answers again at " + time.Unix(seconds, 0).UTC().Format(time.RFC3339), true
+	}
+
+	if wait, asked := retry.After(response.Header); asked {
+		return fmt.Sprintf("it answers again in %d seconds", int64(wait.Round(time.Second)/time.Second)), true
+	}
+
+	return "it does not say until when", true
+}
+
+// presented says, of a host that limits its callers, whether it was told who
+// hermetic is: a host allows more to a caller it knows.
+func presented(known map[string]bool, host string) string {
+	if known[host] {
+		return ""
+	}
+
+	return ", and hermetic presented no credential to it"
+}
+
+// Read is [Client.Get] for content held in memory: what is at address, whole,
+// when it is no longer than limit bytes, and [ErrTooLong] otherwise.
+func (c *Client) Read(ctx context.Context, address string, limit int64) ([]byte, error) {
+	body, err := c.Get(ctx, address)
+	if err != nil {
+		return nil, err
+	}
+
+	content, err := io.ReadAll(io.LimitReader(body, limit+1))
+
+	if closed := body.Close(); err == nil {
+		err = closed
+	}
+
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("get %s: %w", address, err)
+	case int64(len(content)) > limit:
+		return nil, fmt.Errorf("%w: %s holds more than %d bytes", ErrTooLong, address, limit)
+	default:
+		return content, nil
+	}
+}
+
+// explain is the error of a request that was not answered.
+func explain(err error, host string) error {
+	var refused *refusal
+
+	switch {
+	case errors.As(err, &refused):
+		return refused
+	case errors.Is(err, xhttp.ErrRedirect), errors.Is(err, xhttp.ErrCleartext):
+		return fmt.Errorf("%w: %w", ErrTransport, err)
+	case errors.Is(err, xhttp.ErrOffline):
+		return fmt.Errorf("%w: %w", ErrOffline, err)
+	default:
+		return fmt.Errorf("get from %s: %w", host, err)
+	}
+}

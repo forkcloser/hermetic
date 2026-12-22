@@ -1,0 +1,221 @@
+package cli_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"go.farcloser.world/trust/minisign/minisigntest"
+
+	"github.com/forkcloser/hermetic/internal/cli"
+	"github.com/forkcloser/hermetic/internal/platform"
+	"github.com/forkcloser/hermetic/internal/releasetest"
+)
+
+const unsigned = "authenticity=a test's file, signed by nobody"
+
+// servedRig is a project with no tool, and a publisher that lists nothing: it
+// serves greet 1.2.0 as an archive for the host and for another platform, each
+// named as publishers do and not as hermetic does, and a corpus. It returns
+// the address of the host's archive, and its content.
+func servedRig(t *testing.T) (rigged rig, address string, archive []byte) {
+	t.Helper()
+
+	rigged, _ = unaddedRig(t)
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	spelt := map[string]string{
+		"darwin": "macOS", "linux": "Linux", "windows": "Windows", "amd64": "x86_64", "arm64": "aarch64",
+	}
+
+	for _, target := range []platform.Platform{host, other(t, host)} {
+		file := "/dl/v1.2.0/greet_1.2.0_" + spelt[target.OS()] + "_" + spelt[target.Arch()] + ".tar.gz"
+		content := releasetest.TarGz(t, releasetest.File{
+			Name:       "greet-1.2.0/bin/greet" + exe(target),
+			Body:       program(t, target, "#!/bin/sh\necho greet 1.2.0\n"),
+			Executable: true,
+		})
+		rigged.publisher.Set(file, content)
+
+		if target == host {
+			address, archive = rigged.publisher.URL+file, content
+		}
+	}
+
+	rigged.publisher.Set("/data/corpus-2026.10.tar.gz", releasetest.TarGz(t,
+		releasetest.File{Name: "corpus/a.txt", Body: "first"},
+		releasetest.File{Name: "corpus/run", Body: "#!/bin/sh\n", Executable: true}))
+
+	return rigged, address, archive
+}
+
+func TestAddTakesAToolFromTheAddressOfItsFile(t *testing.T) {
+	t.Parallel()
+
+	rigged, address, _ := servedRig(t)
+
+	added := rigged.hermetic(rigged.environ(), "add", address, "--version", "1.2.0", "--opt-out", unsigned)
+	if added.status != 0 {
+		t.Fatalf("add: %+v", added)
+	}
+
+	// The file of the other platform was found beside the one given, and the
+	// entry names both by one address.
+	written := rigged.manifestText()
+	for _, line := range []string{
+		"[tools.greet]\n",
+		`source = "` + rigged.publisher.URL + `/dl/v{version}/greet_{version}_{os}_{arch}.tar.gz"` + "\n",
+		`version = "1.2.0"` + "\n",
+		`provides = { greet = "greet-{version}/bin/greet` + placed() + `" }` + "\n",
+	} {
+		if !strings.Contains(written, line) {
+			t.Errorf("the manifest has no %q:\n%s", line, written)
+		}
+	}
+
+	if !strings.Contains(added.stdout, "greet 1.2.0\n") || !strings.Contains(added.stdout, "provides  greet\n") {
+		t.Errorf("add said %q", added.stdout)
+	}
+
+	if ran := rigged.child(rigged.environ(), "exec", "--", "greet"); ran.status != 0 || ran.stdout != "greet 1.2.0\n" {
+		t.Errorf("greet: %+v", ran)
+	}
+
+	if locked := rigged.read(
+		filepath.Join(rigged.project, ".hermetic", "hermetic.lock"),
+	); strings.Count(
+		locked,
+		"greet_1.2.0_",
+	) != 2 {
+		t.Errorf("the lock does not hold the file of both platforms:\n%s", locked)
+	}
+}
+
+func TestAddHoldsAFileAtAnAddressToTheEvidenceNamed(t *testing.T) {
+	t.Parallel()
+
+	rigged, address, archive := servedRig(t)
+	publisher, stranger := minisigntest.New(t), minisigntest.New(t)
+
+	// One platform's file is signed: the other is not asked for.
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rigged.publisher.Set(strings.TrimPrefix(address, rigged.publisher.URL)+".minisig", publisher.Sign(archive))
+
+	arguments := []string{
+		"add", address, "--version", "1.2.0", "--exclude", other(t, host).String() + "=not signed",
+		"--minisign-signature", address + ".minisig", "--minisign-key",
+	}
+
+	refused := rigged.hermetic(rigged.environ(), append(arguments, stranger.Key())...)
+	if refused.status != cli.ExitUnverified || strings.Contains(rigged.manifestText(), "greet") {
+		t.Errorf("add under another's key: %+v\n%s", refused, rigged.manifestText())
+	}
+
+	if added := rigged.hermetic(rigged.environ(), append(arguments, publisher.Key())...); added.status != 0 ||
+		!strings.Contains(added.stdout, "minisign  verified") {
+		t.Fatalf("add: %+v", added)
+	}
+
+	// The signature follows the file, whatever the platform.
+	if written := rigged.manifestText(); !strings.Contains(written, `signature = "{url}.minisig"`+"\n") {
+		t.Errorf("the manifest does not name the signature by the file's address:\n%s", written)
+	}
+
+	if listed := rigged.must("list"); !strings.Contains(listed, "vouched for by minisign") {
+		t.Errorf("list: %q", listed)
+	}
+}
+
+func TestAddTakesAnArtifactFromItsAddress(t *testing.T) {
+	t.Parallel()
+
+	rigged, _, _ := servedRig(t)
+	address := rigged.publisher.URL + "/data/corpus-2026.10.tar.gz"
+
+	rigged.must("add", address, "--artifact", "--name", "corpus", "--version", "2026.10", "--opt-out", unsigned)
+	rigged.must("add", address, "--artifact", "--name", "unpacked", "--extract", "--opt-out", unsigned)
+
+	written := rigged.manifestText()
+	for _, entry := range []string{
+		"[artifacts.corpus]\nsource = \"" + rigged.publisher.URL + "/data/corpus-{version}.tar.gz\"\n" +
+			"version = \"2026.10\"\nopt-out.authenticity",
+		"[artifacts.unpacked]\nsource = \"" + address + "\"\nextract = true\nopt-out.authenticity",
+	} {
+		if !strings.Contains(written, entry) {
+			t.Errorf("the manifest has no %q:\n%s", entry, written)
+		}
+	}
+
+	// One is the file, the other its tree; neither gives the project a name.
+	kept := strings.TrimSpace(rigged.must("path", "corpus"))
+	if held, err := os.Stat(kept); err != nil || held.IsDir() || !strings.HasSuffix(kept, "corpus-2026.10.tar.gz") {
+		t.Errorf("path corpus is %s: %v", kept, err)
+	}
+
+	tree := strings.TrimSpace(rigged.must("path", "unpacked"))
+	if read, err := os.ReadFile(tree + "/corpus/a.txt"); err != nil || string(read) != "first" {
+		t.Errorf("path unpacked is %s, where corpus/a.txt holds %q, %v", tree, read, err)
+	}
+
+	if ran := rigged.hermetic(rigged.environ(), "exec", "--", "run"); ran.status != cli.ExitNotFound {
+		t.Errorf("a program of an artifact ran: %+v", ran)
+	}
+}
+
+func TestAddAtAnAddressRefusesWhatNobodyDecided(t *testing.T) {
+	t.Parallel()
+
+	rigged, address, _ := servedRig(t)
+	written := rigged.manifestText()
+
+	for name, args := range map[string][]string{
+		"nothing vouching, and nothing given up": {"add", address, "--version", "1.2.0"},
+		"a tool with no version":                 {"add", address, "--opt-out", unsigned},
+		"a version the address does not write":   {"add", address, "--version", "3.0.0", "--opt-out", unsigned},
+		"an artifact with no name":               {"add", address, "--artifact", "--opt-out", unsigned},
+		"a tool extracted":                       {"add", address, "--version", "1.2.0", "--extract", "--opt-out", unsigned},
+		"a signer":                               {"add", address, "--version", "1.2.0", "--signer", "a/b/c", "--opt-out", unsigned},
+		"an address with a query":                {"add", address + "?token=1", "--version", "1.2.0", "--opt-out", unsigned},
+		"a repository with a version flag":       {"add", greetRepository, "--version", "1.2.0", "--opt-out", unsigned},
+	} {
+		if got := rigged.hermetic(rigged.environ(), args...); got.status != cli.ExitUsage {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+
+	// A platform the publisher serves no file for is said, with the way out.
+	rigged.publisher.Set("/alone/tool_1.2.0_"+strings.ToLower(hostNamed(t))+".tar.gz", releasetest.TarGz(t,
+		releasetest.File{Name: "bin/tool", Body: "#!/bin/sh\n", Executable: true}))
+
+	alone := rigged.hermetic(rigged.environ(), "add",
+		rigged.publisher.URL+"/alone/tool_1.2.0_"+strings.ToLower(hostNamed(t))+".tar.gz",
+		"--version", "1.2.0", "--opt-out", unsigned)
+	if alone.status != cli.ExitFailure || !strings.Contains(alone.stderr, "--exclude") {
+		t.Errorf("a tool with no file for a platform: %+v", alone)
+	}
+
+	if now := rigged.manifestText(); now != written {
+		t.Errorf("a refused add changed the manifest:\n%s", now)
+	}
+}
+
+// hostNamed is the host as a file's name says it: its system and architecture.
+func hostNamed(t *testing.T) string {
+	t.Helper()
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return host.OS() + "_" + host.Arch()
+}

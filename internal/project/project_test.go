@@ -1,0 +1,282 @@
+package project_test
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/forkcloser/hermetic/internal/lockfile"
+	"github.com/forkcloser/hermetic/internal/manifest"
+	"github.com/forkcloser/hermetic/internal/project"
+)
+
+const minimal = "schema = 1\nplatforms = [\"linux/amd64\"]\n"
+
+// tree is a directory tree under test; its paths are physical, as the package
+// returns them.
+type tree struct {
+	t    *testing.T
+	root string
+}
+
+func newTree(t *testing.T) tree {
+	t.Helper()
+
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return tree{t: t, root: root}
+}
+
+func (tr tree) path(parts ...string) string {
+	return filepath.Join(append([]string{tr.root}, parts...)...)
+}
+
+func (tr tree) write(content string, parts ...string) {
+	tr.t.Helper()
+
+	path := tr.path(parts...)
+
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		tr.t.Fatal(err)
+	}
+
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		tr.t.Fatal(err)
+	}
+}
+
+func (tr tree) directory(parts ...string) string {
+	tr.t.Helper()
+
+	if err := os.MkdirAll(tr.path(parts...), 0o755); err != nil {
+		tr.t.Fatal(err)
+	}
+
+	return tr.path(parts...)
+}
+
+func (tr tree) manifest(parts ...string) {
+	tr.t.Helper()
+	tr.write(minimal, append(parts, manifest.Directory, manifest.File)...)
+}
+
+func TestFindTheNearestManifestInTheRepository(t *testing.T) {
+	t.Parallel()
+
+	files := newTree(t)
+	files.directory("repo", ".git")
+	files.manifest("repo")
+	files.manifest("repo", "services", "api")
+	deep := files.directory("repo", "services", "api", "internal", "db")
+	beside := files.directory("repo", "docs")
+
+	for start, want := range map[string]string{
+		deep:                                  files.path("repo", "services", "api"),
+		files.path("repo", "services", "api"): files.path("repo", "services", "api"),
+		files.path("repo", "services"):        files.path("repo"),
+		beside:                                files.path("repo"),
+		files.path("repo"):                    files.path("repo"),
+	} {
+		found, err := project.Find(start, "")
+		if err != nil || found.Dir != want {
+			t.Errorf("Find(%s) = %q, %v; want %q", start, found.Dir, err, want)
+		}
+
+		if found.Repository != files.path("repo", ".git") {
+			t.Errorf("Find(%s): bound to %q, want the repository's git directory", start, found.Repository)
+		}
+	}
+}
+
+func TestFindStopsAtTheRepository(t *testing.T) {
+	t.Parallel()
+
+	files := newTree(t)
+	files.directory("outer", ".git")
+	files.manifest("outer")
+
+	// A clone nested in a repository, and a worktree of it, neither with a
+	// manifest: the outer repository's is not theirs.
+	nested := files.directory("outer", "vendor", "clone", "src")
+	files.directory("outer", "vendor", "clone", ".git")
+
+	worktree := files.directory("outer", ".worktrees", "feature", "src")
+	files.write("gitdir: ../../.git/worktrees/feature\n", "outer", ".worktrees", "feature", ".git")
+
+	for _, start := range []string{nested, worktree} {
+		if found, err := project.Find(start, ""); !errors.Is(err, project.ErrNone) {
+			t.Errorf("Find(%s) = %q, %v; want ErrNone", start, found.Dir, err)
+		}
+	}
+
+	if found, err := project.Find(files.directory("nowhere", "at", "all"), ""); !errors.Is(err, project.ErrNone) {
+		t.Errorf("outside any repository, with no manifest: Find = %q, %v; want ErrNone", found.Dir, err)
+	}
+}
+
+func TestAWorktreeIsBoundToItsRepository(t *testing.T) {
+	t.Parallel()
+
+	files := newTree(t)
+	files.directory("repo", ".git", "worktrees", "feature")
+	files.write("../..\n", "repo", ".git", "worktrees", "feature", "commondir")
+	files.write(files.path("elsewhere", "feature", ".git")+"\n", "repo", ".git", "worktrees", "feature", "gitdir")
+	files.manifest("repo")
+
+	files.manifest("elsewhere", "feature")
+	files.write("gitdir: "+files.path("repo", ".git", "worktrees", "feature")+"\n", "elsewhere", "feature", ".git")
+
+	files.directory("repo", ".git", "modules", "sub")
+	files.write("[core]\n\tbare = false\n\tworktree = ../../../sub\n[remote \"origin\"]\n\turl = x\n",
+		"repo", ".git", "modules", "sub", "config")
+	files.manifest("repo", "sub")
+	files.write("gitdir: ../.git/modules/sub\n", "repo", "sub", ".git")
+
+	files.manifest("loose")
+
+	for dir, want := range map[string]string{
+		files.path("repo"):                 files.path("repo", ".git"),
+		files.path("elsewhere", "feature"): files.path("repo", ".git"),
+		files.path("repo", "sub"):          files.path("repo", ".git", "modules", "sub"),
+		files.path("loose"):                files.path("loose"),
+	} {
+		found, err := project.Find(dir, "")
+		if err != nil || found.Repository != want {
+			t.Errorf("Find(%s): bound to %q, %v; want %q", dir, found.Repository, err, want)
+		}
+	}
+}
+
+// A ".git" file is the working tree's, written by whoever wrote the tree: one
+// that names a repository of the machine binds nothing to it unless that
+// repository's git directory names the tree back.
+func TestAGitFileIsTakenOnlyWhenNamedBack(t *testing.T) {
+	t.Parallel()
+
+	files := newTree(t)
+	files.directory("repo", ".git", "worktrees", "feature")
+	files.write("../..\n", "repo", ".git", "worktrees", "feature", "commondir")
+	files.write(files.path("elsewhere", "feature", ".git")+"\n", "repo", ".git", "worktrees", "feature", "gitdir")
+	files.write("[core]\n\tbare = false\n", "repo", ".git", "config")
+	files.directory("repo", ".git", "modules", "sub")
+	files.write("[core]\n\tworktree = ../../../sub\n", "repo", ".git", "modules", "sub", "config")
+	files.manifest("repo")
+	files.manifest("elsewhere", "feature")
+	files.write("gitdir: "+files.path("repo", ".git", "worktrees", "feature")+"\n", "elsewhere", "feature", ".git")
+
+	// A git directory the tree brings itself names what its author likes:
+	// what it says it shares is not taken from it.
+	for _, back := range []string{"gitdir", "config"} {
+		files.manifest("brought", back)
+		files.write("gitdir: .fake\n", "brought", back, ".git")
+		files.write(files.path("repo", ".git")+"\n", "brought", back, ".fake", "commondir")
+	}
+
+	files.write("../.git\n", "brought", "gitdir", ".fake", "gitdir")
+	files.write("[core]\n\tworktree = ..\n", "brought", "config", ".fake", "config")
+
+	for title, tree := range map[string][]string{
+		"the repository's git directory":       {files.path("repo", ".git")},
+		"a worktree's git directory":           {files.path("repo", ".git", "worktrees", "feature")},
+		"a submodule's git directory":          {files.path("repo", ".git", "modules", "sub")},
+		"a git directory that is not there":    {files.path("repo", ".git", "worktrees", "gone")},
+		"a directory that is no git directory": {files.path("repo")},
+		"its own, said to be a worktree's":     {"", "brought", "gitdir"},
+		"its own, said to share another's":     {"", "brought", "config"},
+	} {
+		at := tree[1:]
+		if tree[0] != "" {
+			at = []string{"unpacked", title}
+
+			files.manifest(at...)
+			files.write("gitdir: "+tree[0]+"\n", append(slices.Clone(at), ".git")...)
+		}
+
+		found, err := project.Find(files.path(at...), "")
+		if err == nil && !strings.HasPrefix(found.Repository, files.path(at...)) {
+			t.Errorf("a .git file naming %s: bound to %q; want it refused, or bound to its own directory",
+				title, found.Repository)
+		}
+	}
+
+	// A git directory kept apart names no working tree: the tree is a
+	// project, bound to its own directory.
+	files.directory("apart.git")
+	files.write("[core]\n\tbare = false\n", "apart.git", "config")
+	files.manifest("apart")
+	files.write("gitdir: "+files.path("apart.git")+"\n", "apart", ".git")
+
+	if found, err := project.Find(files.path("apart"), ""); err != nil || found.Repository != files.path("apart") {
+		t.Errorf("a git directory kept apart: bound to %q, %v; want its own directory", found.Repository, err)
+	}
+
+	// The worktree the git directory names is still its own.
+	found, err := project.Find(files.path("elsewhere", "feature"), "")
+	if err != nil || found.Repository != files.path("repo", ".git") {
+		t.Errorf("the worktree: bound to %q, %v", found.Repository, err)
+	}
+}
+
+func TestFindTheProjectNamed(t *testing.T) {
+	t.Parallel()
+
+	files := newTree(t)
+	files.manifest("named")
+	files.manifest("here")
+
+	found, err := project.Find(files.path("here"), files.path("named"))
+	if err != nil || found.Dir != files.path("named") {
+		t.Errorf("Find = %q, %v; want the project named", found.Dir, err)
+	}
+
+	if found, err := project.Find(files.path("here"), files.path("missing")); !errors.Is(err, project.ErrNone) {
+		t.Errorf("a named directory that is not a project: Find = %q, %v; want ErrNone", found.Dir, err)
+	}
+
+	files.write("schema = 2\n", "newer", manifest.Directory, manifest.File)
+
+	if _, err := project.Find(files.path("newer"), ""); !errors.Is(err, manifest.ErrNewer) {
+		t.Errorf("a manifest of a newer schema: Find = %v, want ErrNewer", err)
+	}
+}
+
+func TestLock(t *testing.T) {
+	t.Parallel()
+
+	files := newTree(t)
+	files.manifest("project")
+
+	found, err := project.Find(files.path("project"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := found.Lock(); !errors.Is(err, project.ErrNotLocked) {
+		t.Errorf("with no lock: Lock = %v, want ErrNotLocked", err)
+	}
+
+	files.write("schema = 1\n", "project", manifest.Directory, lockfile.File)
+
+	if lock, err := found.Lock(); err != nil || len(lock.Tools) != 0 {
+		t.Errorf("with an empty lock for an empty manifest: Lock = %v, %v", lock, err)
+	}
+
+	files.write("schema = 1\n\n[tools.gone]\nversion = \"v1\"\ndecision = \"sha256:"+
+		"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"\n", "project", manifest.Directory, lockfile.File)
+
+	if _, err := found.Lock(); !errors.Is(err, lockfile.ErrStale) {
+		t.Errorf("with a lock for another manifest: Lock = %v, want ErrStale", err)
+	}
+
+	files.write("not a lock", "project", manifest.Directory, lockfile.File)
+
+	if _, err := found.Lock(); !errors.Is(err, lockfile.ErrInvalid) {
+		t.Errorf("with a lock that is not one: Lock = %v, want ErrInvalid", err)
+	}
+}

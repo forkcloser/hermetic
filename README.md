@@ -1,12 +1,440 @@
 # hermetic
 
-The toolset's own aqua: aqua as a Go library behind one binary, `hermetic`, with
-one root of its own, a project directory of its own (`.hermetic/`), a controlled
-environment for the library and the verifiers it runs, and a `bin` of links to
-itself that dispatch to the tools it installs. A shell's aqua, if it has one, is
-never shared with the toolset.
+A project declares every binary and archive it needs in one manifest; hermetic
+provides exactly those, pinned by digest and authenticated against the publisher the
+manifest names, and runs the project's commands with them and nothing else.
 
-The design, the environment the binary exposes and the migration from the
-installer's aqua are in [docs/design.md](docs/design.md). The binary is installed
-by [limen-install](https://github.com/farcloser/limen-install) and run by
-[limen](https://github.com/farcloser/limen)'s recipes.
+This branch is the next generation, designed from scratch and not built on aqua. The
+released hermetic, built on aqua, lives on `main`.
+
+- [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md): what hermetic is for and what a user
+  can rely on.
+- [docs/DESIGN.md](docs/DESIGN.md): how it is built, and in what order.
+
+## What runs today
+
+The design's first slice, and the heart of its second: a manifest is resolved into
+a lock, every piece of evidence it names is verified against the identity it
+names, the lock is installed by digest, and a command runs sealed.
+
+It was run on macOS: a copy of this repository, with Go, just, golangci-lint and
+limen pinned in a manifest, builds, passes its whole test suite and lints under
+`hermetic exec`. On Linux (arm64) the test suite passes, and a manifest locks, installs
+and runs its tools sealed. Windows is built and linted for, and was not run.
+
+```
+hermetic init --platforms <list> [--system default|none]
+                                   make this directory a project, for those platforms
+hermetic add <owner>/<repo>[@<v>]  describe a tool from its release on GitHub, and lock it
+hermetic add <https address> --version <v>
+                                   describe a tool from the file of one platform, and lock it
+hermetic add <https address> --artifact --name <name>
+                                   a file the project uses and never runs, and lock it
+hermetic remove <tool>             take a tool out of the manifest and the lock
+hermetic lock                      resolve the manifest into the lock, verifying
+hermetic update [<tool>[@<v>]…]    take the latest version past the cooldown, or the one named
+hermetic outdated                  what update would take, and changes nothing
+hermetic install                   fetch what the lock names for this host
+hermetic exec [--explain] -- …     run a command in the sealed environment
+hermetic list                      the project's tools: what each gives up, what vouches for it;
+                                   and the host's programs it runs by name
+hermetic show <tool>               everything the manifest and the lock say of one
+hermetic which <name>              the file a name runs
+hermetic path <tool>               the directory a tool is unpacked in
+hermetic root                      where hermetic keeps its files
+hermetic version
+```
+
+```toml
+# .hermetic/hermetic.toml
+schema = 1
+platforms = ["darwin/arm64", "linux/amd64", "windows/amd64"]
+path = ["{project}/.build/bin"]
+env = { GOFLAGS = "-mod=readonly" }
+pass-env = ["TMPDIR"]
+requires = { hermetic = ">= 0.3.0" }
+
+# A host that has less than the hybrid key exchange: said once, for every
+# package, with why. No other host is held to less.
+[opt-out.tls-legacy]
+"github.com" = "it has neither a hybrid key exchange nor a long curve"
+"api.github.com" = "it has neither a hybrid key exchange nor a long curve"
+
+# Signed: the entry says what the publisher offers, and whom it must be from.
+[tools.curl]
+source = "https://github.com/packcloser/curl/releases/download/{tag}/curl_{version}_{os}_{arch}.{ext}"
+version = "8.23.0.5"
+tag = "v{version}"
+ext = { default = "tar.gz" }
+provides = { curl = "curl_{version}_{os}_{arch}/curl{exe}" }
+
+[tools.curl.authenticity.attestation]
+source = { repository = "packcloser/curl", id = 1368697612, owner-id = 361740014, ref = "refs/tags/{tag}" }
+signer = { workflow = "farcloser/limen/.github/workflows/limen-release-matrix.yaml" }
+
+[tools.curl.authenticity.sigstore]
+bundle = "https://github.com/packcloser/curl/releases/download/{tag}/checksums.txt.sigstore.json"
+checksums = "https://github.com/packcloser/curl/releases/download/{tag}/checksums.txt"
+source = { repository = "packcloser/curl", id = 1368697612, owner-id = 361740014, ref = "refs/tags/{tag}" }
+signer = { workflow = "farcloser/limen/.github/workflows/limen-release-matrix.yaml" }
+
+# Unsigned: the entry says so, and why.
+[tools.just]
+source = "https://github.com/casey/just/releases/download/{version}/just-{version}-{arch}-{os}.tar.gz"
+version = "1.59.0"
+unpack = "tar.gz"
+provides = { just = "just" }
+names.os = { darwin = "apple-darwin", linux = "unknown-linux-musl" }
+names.arch = { arm64 = "aarch64", amd64 = "x86_64" }
+opt-out.authenticity = "just publishes checksums and no signature"
+
+# What differs for one platform.
+[tools.just.platform."windows/amd64"]
+source = "https://github.com/casey/just/releases/download/{version}/just-{version}-x86_64-pc-windows-msvc.zip"
+unpack = "zip"
+provides = { just = "just.exe" }
+
+# A tool that is not for a platform of the project says which, and why: there,
+# it is not locked, and nothing answers to its names.
+# exclude = { "darwin/arm64" = "macOS ships its own" }
+```
+
+`HERMETIC_HOME` names one directory for everything hermetic keeps. Unset, hermetic
+uses the operating system's own places for an application's configuration, data
+and state. `HERMETIC_GITHUB_TOKEN` is the token hermetic presents to GitHub's
+API, and to nothing else; without one, GitHub answers a few dozen requests an
+hour, and a host that answers no more is said to, with when it will again.
+
+What is there, and holds:
+
+- A lock records, per tool and platform, the URL, digest, size, the digest of the
+  unpacked tree and the path of each name; per tool, the kinds of evidence that
+  were verified and whether they say how it was built. Installing and running
+  compute nothing.
+- **Evidence is verified when the lock is written**, for every platform, before a
+  file is unpacked. Two kinds, both sigstore bundles: the attestation GitHub holds
+  for the file, and a bundle the publisher serves over the file or over a file of
+  checksums that lists it. A bundle holds when its signature does, its certificate
+  comes from sigstore's authority and is logged, and its signature is in the
+  transparency log.
+- **A minisign signature is evidence of who released a file**, and of nothing
+  about how it was built: `authenticity.minisign = { signature = "{url}.minisig",
+  key = "RW…" }`, over the file or over a file of checksums that lists it
+  (`checksums`). The key is the entry's, written by whoever writes the manifest,
+  and says which signature it reads: an Ed25519 key (`RW…`) a `.minisig`, an
+  SLH-DSA key (`U0…`, minisign 2) a `.minisig2`.
+- **An OpenPGP signature is the same kind of evidence**, by a key the entry pins
+  by its whole fingerprint: `authenticity.openpgp = { signature = "{url}.asc",
+  key = "https://…", fingerprint = "<40 hexadecimal digits>" }`. The signature is
+  detached, of the file or of a file of checksums that lists it (`checksums`);
+  with `checksums` and no `signature`, the checksums are clearsigned, and only
+  the text signed is read. `key` is where a key block is, and is transport: a
+  block from anywhere serves when it holds the key pinned, and a signature by
+  any other key in it is refused. Keys and signatures are version 4, RSA or
+  Ed25519, with a SHA-2 digest; expiry and revocation are not read, the pin is
+  the decision.
+- **A CMS signature is evidence too**, the detached `.sig` a vendor signs with a
+  code-signing certificate: `authenticity.cms = { signature = "{url}.sig",
+  organization = "…", common-name = "…", fingerprint = "<SHA-256 of the root>" }`.
+  The signer's certificate must be for code signing, valid on the day of the
+  lock, chain to the root pinned, and name that organization and that name
+  exactly: a public authority's root vouches for all its customers, so the
+  subject is who signed. `root` is where the root certificate is, when the
+  signature does not carry it, and is transport as a key block is. The system's
+  certificate store is never read. A certificate lasts a year or three: with
+  `timestamp = { fingerprint = "<SHA-256 of the timestamp authority's root>" }`
+  (and its `root`, when the timestamp does not carry it), the certificate is
+  held to the time that authority says the signature was made (RFC 3161)
+  instead of the day of the lock, and a signature it did not date is refused.
+- **GitHub's own word for a release is evidence**, where the publisher signs
+  nothing and holds its releases immutable: `authenticity.release = {
+  repository = "uutils/coreutils", id = 11847500, owner-id = 5148717 }`. GitHub
+  states, under its own authority and not the public sigstore's, which files a
+  release holds; hermetic requires that statement to list the file, for that
+  repository by GitHub's numbers, at the entry's tag. It says where the file
+  was published, and nothing of how it was built. `add` finds it.
+- **An identity is a source and a signer**, each matched against its own field of
+  the certificate: the repository by name and by GitHub's numbers for it and its
+  owner, the ref it was built from, the signing workflow, hosted runners. The
+  signer may be another repository's workflow, a release lane several share: the
+  source's ref is what ties its signature to this release. A refusal names each
+  field that differs, with both values.
+- **A new signer of the same source is accepted by name.** When a publisher moves
+  its release to another workflow, `update` refuses the release and names
+  `--accept-signer`; with it, `update` finds the workflow whose signature holds
+  for the same repository, by GitHub's numbers, at the ref the entry names, says
+  the old and the new, and writes the new in the manifest. Another repository is
+  never a change of signer.
+- **`hermetic verify` resolves again from the sources**, every platform, every
+  piece of evidence, and holds the result to the lock: a publisher that replaced
+  a released file, or a signature that no longer holds, fails it. It writes
+  nothing. `--no-opt-outs` fails on any protection a package gives up, and any
+  the project gives up with a host, naming each with its reason.
+- **`hermetic store prune` removes what nothing runs from.** Each prepared
+  working tree records when, and which trees; a pruning spares those recorded
+  within the window (`--unused-for`, thirty days), and whatever was committed in
+  the last hour. Downloads go: a tree needs none. An entry leaves by one rename,
+  and what was removed is fetched again at its next use. `--dry-run` says what
+  would go.
+- **A version is taken once it has been published for the cooldown**, three days
+  unless the manifest says (`cooldown = { default = "7d", "github:acme/*" = "0" }`,
+  by origin: `github:<owner>/<repository>` or `https://<host>`), and never one
+  older than the version locked. `update` takes the latest version for general
+  use that is past the cooldown, rewrites `version` in the manifest by its bytes,
+  and locks; it says which later version waits, and from when. `lock` never makes
+  the decision: of a `version` edited by hand or by a bot it refuses one inside
+  the cooldown or older, naming the command that takes it
+  (`hermetic update <tool>@<version>`, `--allow-downgrade`); versions that wait
+  are refused together, with the one command that takes them. A release is as young
+  as the last file replaced in it.
+- **A file replaced at the version locked is a decision.** A lock written again
+  for a version it already holds must find the bytes it recorded; other bytes,
+  evidence or not, are refused with the two digests, and taken by name alone
+  (`hermetic update --allow-replaced <tool>@<version>`).
+- **`add` writes an entry from a release**: the latest version past the cooldown
+  or the one named, the file of each platform recognised by its name, what each
+  provides read from what it unpacks to, and the evidence found: an attestation
+  GitHub holds, GitHub's word for an immutable release, or a sigstore bundle
+  among the files. Whom the evidence is from is
+  the repository named, with GitHub's numbers for it, which `add` shows: a
+  signature that holds from another repository or ref is refused, and a signing
+  workflow outside the repository is trusted only when named (`--signer`), as is
+  a release built from a branch (`--ref`). A tool with no evidence is refused
+  until `--opt-out authenticity="<why>"`, and a release with no file for one of
+  the project's platforms until `--exclude <platform>="<why>"`. A file that is
+  the program itself is run by the tool's name. The entry is written after what the
+  manifest holds, every byte of which stays; `remove` takes an entry out with
+  its sections and leaves the rest.
+- **`add` takes the address of a file, for a publisher that lists nothing**:
+  `hermetic add https://… --version <v>` describes a tool from the file of one
+  platform. The files of the project's other platforms are looked for beside
+  it, under the names publishers give a system and an architecture, and one
+  that is not found is refused until `--exclude`. With `--artifact --name
+  <name>` the file is an artifact, kept as it is or, with `--extract`, unpacked,
+  and never run. Nothing says who published such a file but its owner: the
+  evidence is named (`--minisign-signature` or `--minisign-checksums` with
+  `--minisign-key`; `--openpgp-signature` or `--openpgp-checksums` with
+  `--openpgp-key` and `--fingerprint`) or given up (`--opt-out
+  authenticity="<why>"`), and the file is held to it before anything is
+  written. Naming the version takes it: nothing says when it was published, so
+  the cooldown is not asked. Sigstore and CMS evidence for such a file is
+  written in the manifest by hand.
+- **A manifest includes others of the same project**, each with its own lock
+  beside it: `[[include]]` with `path = ".limen/hermetic.toml"`, whose lock is
+  `.limen/hermetic.lock`. The project has every package of what it includes,
+  but those the include leaves out (`exclude = ["<name>"]`). A name two
+  packages have is an error, never settled by order: an entry of the project
+  that takes the place of an include's says `overrides = "<path>"`, and a
+  program name both provide is then its own. The environment an include sets
+  is the project's too: its `env` and `pass-env` are added to the project's,
+  a variable two manifests set to different values being an error, and what
+  it adds to `path` comes after what the project adds, in the order of the
+  includes, `{project}` being the project that includes. An include the
+  project does not own, a baseline kept the same in many projects, is included
+  `frozen = true`: `update` with no name leaves its packages, `update` and
+  `remove` of one refuse and say whose it is, `outdated` still says what is
+  behind, and `lock` never writes its lock, which comes with the file. An
+  entry of the project's own that `overrides` it is how one of its packages is
+  replaced. An include that is
+  outside the project, or that includes what includes it, is refused. Each lock is
+  resolved for its own manifest and platforms, so the lock of a baseline is the
+  same in every project that carries it, and a project that needs a platform
+  the include is not for is refused. A tool of an include that is for none of
+  the project's platforms is not the project's. `lock` writes each lock;
+  `update` and `remove` change the manifest that has the package, which `list`
+  and `show` name (`from`); a lock of an include that is stale makes the
+  project stale.
+- **An artifact is a file the project uses and hermetic never runs**: a test
+  corpus, a source archive, a model. `[artifacts.<name>]` names its `source`, an
+  https URL that may write `{version}`, `{major}` and `{tag}`, and whether to
+  `extract` it;
+  it is the same file on every platform, held to the same evidence as a tool,
+  locked by digest and installed with the tools. Nothing it holds is a name of
+  the environment. `update`, `outdated`, `show` and `remove` take it by its
+  name as they take a tool, its versions listed the same way (`versions = {
+  github-tags = "…" }` when its file is not a release of GitHub's); one with no
+  version is one file, which nothing updates. `hermetic path <name>` prints where it is, the directory of
+  an extracted one and the file itself otherwise, and a variable of the project
+  refers to it, or to a tool's directory, as `{path:<name>}`.
+- A tool with no evidence says so: `opt-out.authenticity`, with a reason. `list`
+  shows what each tool gives up before what vouches for it, and evidence named and
+  not yet verified vouches for nothing.
+- A file is held to its digest and size; a tree to its digest. A store restored
+  from elsewhere is checked against its names before use.
+- An entry of the store is on disk before the store records it, and an archive
+  unpacks within a size and a count of entries.
+- Of several processes that want one missing tool, one fetches it. What a killed
+  one leaves is removed the next time nobody is writing.
+- `hermetic` is a name in the environment it builds, for the same root and
+  project: a recipe run under `exec` calls `hermetic which`, `path` or `lock`.
+- A stale or missing lock stops `install` and `exec`, naming the tool and the
+  command that resolves it.
+- **A name is typed once its project is allowed.** `hermetic allow` shows what the
+  manifest decides (each tool with its source, what it gives up and whom its
+  evidence must be from, the programs of the host named, the variables set and
+  asked for, the additions to `PATH`),
+  records it for the repository, and links each name the tools provide in the
+  root's `bin`, the one directory to put on `PATH`. A link is the launcher,
+  `hermetic-launch`: it runs the name as the project of the current directory
+  provides it, sealed as under `exec`, from what hermetic last prepared, and asks
+  hermetic when the manifest, the lock, the approval or the host configuration
+  changed since. It links the standard library, with `xos` and `filesystem`
+  at most, and reads no manifest.
+- An approval covers every working tree of the repository, and a later version of
+  what was allowed. A changed source, signer, opt-out, variable or `PATH`
+  addition, or an earlier version, is not covered: the names then run what comes
+  next on `PATH`, and hermetic says so at each call. So do they outside any project, and
+  after `hermetic disallow`. `exec` needs no approval.
+- A name is linked as soon as a command works on its project (`add`, `lock`,
+  `update`, `install`), before anyone allows it: a link decides nothing, and a
+  shell remembers where it first found a name. One typed before its link existed
+  stays the host's in that shell until `hash -r`
+  (https://github.com/forkcloser/hermetic/issues/128).
+- The environment of a command is built, not inherited, from five layers: what a
+  process needs on its system; what the host configuration passes
+  (`config.toml` in the root: `pass-env`); what a job of GitHub Actions is, when
+  the caller is one (the variables GitHub sets by default, none a credential); the
+  project's `pass-env`; the project's `env`. `exec --explain` lists each variable
+  and its layer, without the values taken from the caller.
+- `PATH` is the project's tools, then the directories of the project its manifest
+  adds, and nothing of the operating system. A program of the host a project runs
+  is named in its manifest with the one file it is, by operating system
+  (`[system.darwin]`, `git = "/usr/bin/git"`), and is then a name among its tools;
+  nothing vouches for it, and `allow` says so. It is sealed as a tool is: typed
+  in an allowed project, `git` or `bash` is the host's file run with the
+  project's environment, not the caller's, and a variable it needs
+  (`SSH_AUTH_SOCK`, a token) is one the project passes (`pass-env`). A job of
+  CI therefore leaves the directory of names off its `PATH`, where a step's own
+  shell would be the project's, without the step's variables, and runs a tool
+  with `hermetic exec -- <tool>`. One the host does not have there
+  refuses the environment. `init` writes a default set (a shell, `sed`, `grep`,
+  `awk`, `diff`, `cmp`, `git`, and on macOS what signs), or none with
+  `--system none`. With the default set it also writes GitHub's two hosts under
+  `[opt-out.tls-legacy]`, so that a first `add` from GitHub works; with
+  `--system none` it writes no host, and the project settles for less with
+  none until its manifest says so. A directory outside the project cannot be added.
+- A description says what a release's files are called without a template
+  language: `{version}`, `{major}` (the version's first number), `{tag}`, `{os}`,
+  `{arch}`, `{ext}`, `{exe}`, the publisher's names for systems and
+  architectures, an extension by system, and a table for the platform that
+  differs.
+- A manifest that says `requires.hermetic` is refused by an earlier hermetic, which
+  names the release to install.
+- Every connection is TLS 1.3 with the post-quantum hybrid key exchange. A
+  project settles for less with one host at a time, by name and with a reason:
+  `[opt-out.tls-classical]` (TLS 1.3, the curve P-384 or P-521 alone) or
+  `[opt-out.tls-legacy]` (whatever the host has), each a table of
+  `"<host>" = "<why>"`. The level is the host's, for every package and for no
+  other host: a redirect to another host is held to that host's own. An include
+  may say it; `list`, `allow` and `verify --no-opt-outs` show it, and a change
+  of it asks for `allow` again.
+- An unknown `HERMETIC_` variable, an unknown manifest key, an archive entry that
+  leaves its tree: refused.
+- Everything under the root is its principal's alone: directories `0700`, files
+  `0600`, a store entry read-only for its owner and unreadable by anyone else.
+- hermetic's own failures exit with a status per kind: 10 not locked or stale, 11
+  not verified, 12 offline, 13 network, 14 no such project, tool or name.
+
+What is not there:
+
+- Evidence: no sigstore signature that is not a bundle. A minisign signature of the file itself (minisign before 0.10) is
+  refused: only one over the file's digest is read. `add` finds no minisign
+  signature: the key is not the release's to give. GitHub's own trust root is read for what GitHub
+  states of a release, and not for the attestations of a private repository's
+  workflows, which it also signs. Bundles are not kept, so nothing is verified
+  again offline: `verify` always reads the sources (`--refetch`, in the
+  requirements' words), has no `--offline`, and no `--changed <base>`.
+- The refresh of the trust root over TUF has no test of its own; it was run
+  against sigstore's repository.
+- `add` takes a repository of GitHub and nothing else: no URL, no registry, no
+  artifact. It recognises files named by an operating system, an architecture
+  and an extension; a release named otherwise, a tool with two programs of one
+  name, a signer that is an account or a runner GitHub does not host are entries
+  written by hand. It fetches every platform's file, and locking fetches them
+  again.
+- Versions are listed from the releases of GitHub the source is in, or from the
+  tags of a repository the entry names (`versions = { github-tags = "golang/go" }`,
+  read through `tag`: `tag = "go{version}"`); a source elsewhere with neither is
+  updated only by name. Only a release of GitHub is dated. A tag is not, so a
+  version from tags is taken by `update` when its origin's cooldown is `"0"`, and
+  otherwise named and left; `lock` takes a new undated version on the same
+  condition. Tags are read through GitHub's API, which has neither a
+  hybrid key exchange nor a long curve: the project settles for `tls-legacy`
+  with `api.github.com`, and with no other host for it. Versions are
+  ordered when they are numbers and dots, with a pre-release after a dash. One
+  with a word among its numbers (`2.56.1.windows.1`) is ordered against those
+  with the same word at the same place, and moves among them alone; any other
+  is taken only by name. No `prefix`, and nothing says which tags are
+  versions beyond `tag`.
+- `update` does not re-read a description: a release that renames its files is an
+  edit of the entry. `--accept-signer` reads the signer from the first platform's
+  file; locking then holds every platform to it.
+- An artifact is written by hand: `add` knows tools alone. `{path:<name>}` is
+  read in `env`, and nowhere else.
+- The launcher: no tool has an environment of its own or runs unsealed
+  (`unsealed`), nothing makes a project's names fail instead of standing aside
+  (`fallthrough = "never"`). A link nothing provides any more stays. `allow` asks
+  nothing: running it is the approval.
+- No registries: `source` is an https URL pattern. Its file's name may hold
+  `*`, any run of characters, for a release of GitHub whose file is not named
+  from its version alone (`Git-*-64-bit.tar.bz2`): the name is found among the
+  release's files, exactly one answering, and the lock records it.
+- `tar.gz`, `tar.xz`, `tar.bz2`, `tar.zst`, `zip` and single-file assets unpack;
+  nothing else does. A hard link in a tar archive is a file with the content of
+  the one it names. A symbolic link that points out of what it unpacks to, alone or
+  through the other links of the archive, is refused, unless the entry names it (`outside-links = ["dev/fd", "etc/mtab"]`,
+  each the link's path in the archive): it is then kept as written, its target
+  part of the tree's digest, and nothing is ever run through it. Unpacking is bounded in
+  bytes written and in entries, not in memory: an xz or zstd archive makes its
+  reader allocate the window it declares.
+- No host requirements are recorded, and no SBOM.
+- One file answers to the names `provides` lists, each at its path, or the path
+  once with its names (`provides = { "bin/coreutils" = ["cat", "ls"] }`). A platform
+  that runs another's build says so as its own `source`, under `platform`:
+  nothing records that it is emulated.
+- No locations, policy, mirrors or global manifest. A directory a
+  variable names (`TMPDIR`) is not made by hermetic.
+- An include is of the project's own files: nothing fetches a manifest from
+  another repository. `lock` refuses the versions that wait one manifest at a
+  time, and `add` writes the project's own manifest alone.
+- A `lock` that fails writes nothing, and fetches every file of the stale tools
+  again the next time.
+- One `hermetic lock` writes at a time; one that waits does not say for whom.
+- `store prune` counts a use when a project is prepared (`install`, `exec`, a
+  typed name's first call after a change), not each time a launcher replays: a
+  project typed daily and never changed is pruned after the window, and fetched
+  again at its next call. It spares no download on purpose, holds nothing a
+  running command uses, and leaves the directories of working trees it emptied.
+- On Windows, an entry restored from elsewhere is checked, then recorded as
+  checked, without being flushed to disk first: a read-only file cannot be.
+- Windows: the tests run on it, with programs built for them as tools; no
+  published tool was run there. Every name is the launcher, which starts the
+  tool from where its file is: one more process at each call.
+
+## Layout
+
+```
+cmd/hermetic         the executable
+cmd/hermetic-launch  the launcher every link points at; little beyond the standard library
+internal/cli         the command line; the only package that prints
+internal/prepare     a lock and a host to a directory of tools
+internal/resolve     a manifest to a lock, authenticated
+internal/verify      evidence against an identity; the trust root
+internal/github      the attestations GitHub holds for a file
+internal/project     a directory's project, with its manifest and lock
+internal/approval    what was allowed for a repository, and whether it still covers
+internal/run         hand the process over to a command
+internal/fetch       the one door to the network
+internal/lockfile    the lock: read, write, stale or not
+internal/manifest    the manifest: read, strictly
+internal/store       blobs and trees by digest
+internal/host        the host configuration
+internal/root        hermetic's variables, and every path under the root
+internal/index       what a name runs in a working tree, for the launcher to replay
+internal/seal        the sealed environment, a pure function
+internal/locate      the project and the repository a directory is in
+internal/platform    what a package is built for
+internal/digest      how content is named
+```
+
+Each package imports only those below it in this list.
