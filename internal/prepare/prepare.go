@@ -172,6 +172,7 @@ func (p Preparer) Held(ctx context.Context, tools, name string) (string, error) 
 
 	asset := lockfile.Asset{
 		URL: described.URL, Digest: blob, Size: described.Size, Unpack: store.Format(described.Unpack), Tree: tree,
+		OutsideLinks: described.OutsideLinks,
 	}
 
 	if err = p.settling(record.GivesUp).hold(ctx, named.Package, described.Version, asset, host); err != nil {
@@ -281,7 +282,7 @@ func system(record index.Tools, owners, programs map[string]string, target platf
 func described(version string, asset lockfile.Asset) index.Package {
 	return index.Package{
 		Version: version, URL: asset.URL, Digest: asset.Digest.String(), Size: asset.Size,
-		Unpack: string(asset.Unpack), Tree: asset.Tree.String(),
+		Unpack: string(asset.Unpack), Tree: asset.Tree.String(), OutsideLinks: asset.OutsideLinks,
 	}
 }
 
