@@ -115,8 +115,13 @@ func TestFindStopsAtTheRepository(t *testing.T) {
 		}
 	}
 
-	if found, err := project.Find(files.directory("nowhere", "at", "all"), ""); !errors.Is(err, project.ErrNone) {
-		t.Errorf("outside any repository, with no manifest: Find = %q, %v; want ErrNone", found.Dir, err)
+	// Outside any repository the search goes up to the file system's root, past
+	// this test's own tree: what it finds there, a project the temporary
+	// directory is inside, is not this test's to say. Nothing is found below.
+	found, err := project.Find(files.directory("nowhere", "at", "all"), "")
+	if !errors.Is(err, project.ErrNone) && (err != nil || strings.HasPrefix(found.Dir, files.root)) {
+		t.Errorf("outside any repository, with no manifest: Find = %q, %v; want ErrNone, or a project above %s",
+			found.Dir, err, files.root)
 	}
 }
 
