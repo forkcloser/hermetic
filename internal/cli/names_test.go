@@ -112,13 +112,8 @@ func TestANameIsTheProjectsInAnyCase(t *testing.T) {
 			elsewhere := t.TempDir()
 
 			for _, spelled := range []string{"greet", "Greet", "GREET"} {
-				if err := os.WriteFile(
-					filepath.Join(elsewhere, spelled+tooltest.Exe()),
-					tooltest.Program(t, "#!/bin/sh\necho elsewhere\n"),
-					0o755,
-				); err != nil {
-					t.Fatal(err)
-				}
+				tooltest.Write(t, filepath.Join(elsewhere, spelled+tooltest.Exe()),
+					tooltest.Program(t, "#!/bin/sh\necho elsewhere\n"))
 			}
 
 			path := "PATH=" + links + string(os.PathListSeparator) + elsewhere + basePath()
@@ -175,22 +170,14 @@ func TestANameOfAProjectNotAllowedIsLookedForAsItWasCalled(t *testing.T) {
 	elsewhere := t.TempDir()
 	asCalled := filepath.Join(elsewhere, "greet"+tooltest.Exe())
 
-	if err := os.WriteFile(asCalled, tooltest.Program(t, "#!/bin/sh\necho as called\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	tooltest.Write(t, asCalled, tooltest.Program(t, "#!/bin/sh\necho as called\n"))
 
 	asWritten := filepath.Join(elsewhere, "Greet"+tooltest.Exe())
 	if _, err := os.Lstat(asWritten); err == nil {
 		t.Skip("this volume holds one file for both spellings")
 	}
 
-	if err := os.WriteFile(
-		asWritten,
-		tooltest.Program(t, "#!/bin/sh\necho as the project writes it\n"),
-		0o755,
-	); err != nil {
-		t.Fatal(err)
-	}
+	tooltest.Write(t, asWritten, tooltest.Program(t, "#!/bin/sh\necho as the project writes it\n"))
 
 	path := "PATH=" + links + string(os.PathListSeparator) + elsewhere + basePath()
 	caller := rigged.environ(path)

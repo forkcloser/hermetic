@@ -66,28 +66,21 @@ func TestAProgramWrittenIsStartedAtOnce(t *testing.T) {
 
 	dir := t.TempDir()
 	program := tooltest.Program(t, "#!/bin/sh\nexit 0\n")
-	failed := make(chan error, writers)
 
+	// A writer is a test of its own, so that one whose write fails ends, and
+	// says so, on its own goroutine.
 	for writer := range writers {
-		go func() {
+		t.Run(fmt.Sprintf("writer-%d", writer), func(t *testing.T) {
+			t.Parallel()
+
 			for round := range rounds {
 				file := filepath.Join(dir, fmt.Sprintf("program-%d-%d%s", writer, round, tooltest.Exe()))
 				tooltest.Write(t, file, program)
 
 				if err := exec.CommandContext(t.Context(), file).Run(); err != nil {
-					failed <- fmt.Errorf("%s: %w", filepath.Base(file), err)
-
-					return
+					t.Fatalf("%s: %v", filepath.Base(file), err)
 				}
 			}
-
-			failed <- nil
-		}()
-	}
-
-	for range writers {
-		if err := <-failed; err != nil {
-			t.Error(err)
-		}
+		})
 	}
 }

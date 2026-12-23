@@ -20,13 +20,7 @@ func TestACommandThatHandlesAnInterruptIsWaitedFor(t *testing.T) {
 	t.Parallel()
 
 	program := filepath.Join(t.TempDir(), "patient.exe")
-	if err := os.WriteFile(
-		program,
-		tooltest.Compiled(t, "await ready\necho interrupted\nexit 3\n"),
-		0o755,
-	); err != nil {
-		t.Fatal(err)
-	}
+	tooltest.Write(t, program, tooltest.Compiled(t, "await ready\necho interrupted\nexit 3\n"))
 
 	command := exec.CommandContext(t.Context(), os.Args[0], program)
 

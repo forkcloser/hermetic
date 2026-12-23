@@ -343,10 +343,8 @@ func TestATypedNameFollowsWhatTheProjectIncludes(t *testing.T) {
 	typed := filepath.Join(links, "greet"+tooltest.Exe())
 
 	elsewhere := t.TempDir()
-	if err := os.WriteFile(filepath.Join(elsewhere, "greet"+tooltest.Exe()),
-		tooltest.Program(t, "#!/bin/sh\necho elsewhere\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	tooltest.Write(t, filepath.Join(elsewhere, "greet"+tooltest.Exe()),
+		tooltest.Program(t, "#!/bin/sh\necho elsewhere\n"))
 
 	caller := rigged.environ("PATH=" + links + string(os.PathListSeparator) + elsewhere + basePath())
 	asked := append([]string{asHermetic + "=1"}, caller...)
