@@ -377,15 +377,26 @@ func (a App) launch(ctx context.Context, arguments []string) error {
 	provided := names(opened.project.Manifest)
 	refused := allowed(settings.Root, opened.project)
 
-	if refused == nil && slices.Contains(provided, name) {
-		return a.sealed(ctx, opened, command, inputs, filepath.Dir(where), provided)
+	spelling, mine := spelled(provided, name)
+
+	// The project's spelling is for its own tool alone: what comes next on
+	// PATH is started as it was called, by hermetic as by the launcher after.
+	if refused == nil && mine {
+		return a.sealed(
+			ctx,
+			opened,
+			append([]string{spelling}, command[1:]...),
+			inputs,
+			filepath.Dir(where),
+			provided,
+		)
 	}
 
 	// Said at each call, by hermetic now and by the launcher from then on: a
 	// name that ran something else without a word would pass for the project's.
 	says := ""
 
-	if refused != nil && slices.Contains(provided, name) {
+	if refused != nil && mine {
 		says = fmt.Sprintf(
 			"hermetic: %s: %v, so its names run what comes next on PATH; to see what it decides and allow it: hermetic allow",
 			opened.project.Dir,
@@ -395,11 +406,23 @@ func (a App) launch(ctx context.Context, arguments []string) error {
 		fmt.Fprintln(a.Stderr, says)
 	}
 
-	if err := record(where, index.Entry{Inputs: inputs, Through: true, Says: says}); err != nil {
+	if err := record(where, index.Entry{Inputs: inputs, Through: true, Says: says, Name: name}); err != nil {
 		return err
 	}
 
 	return a.next(settings.Root, command)
+}
+
+// spelled is the name the project writes for the one a caller called, which
+// may be in another case, and whether the project provides it at all: its
+// tool is started under the project's spelling. A name that is not the
+// project's is left as it was called.
+func spelled(provided []string, called string) (string, bool) {
+	if name, mine := index.Called(slices.Values(provided), called); mine {
+		return name, true
+	}
+
+	return called, false
 }
 
 // fetched is what a launcher asks from inside a tools directory, for a name
@@ -483,7 +506,10 @@ func (a App) sealed(
 	rules.Offline = false
 
 	for _, each := range provided {
-		if err := record(filepath.Join(entries, each), index.Entry{Inputs: inputs, Rules: rules}); err != nil {
+		if err := record(
+			filepath.Join(entries, each),
+			index.Entry{Inputs: inputs, Rules: rules, Name: each},
+		); err != nil {
 			return err
 		}
 	}

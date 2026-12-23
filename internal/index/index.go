@@ -13,8 +13,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	xos "go.farcloser.world/xos"
 
@@ -70,12 +72,47 @@ type Entry struct {
 	// Rules is the sealed environment the name runs in. Whether hermetic runs
 	// offline is not among them: the caller's environment says it at each run.
 	Rules seal.Rules `json:"rules"`
+	// Name is the name the entry is for: as the project writes it for one the
+	// project provides, which its tool is started under, since a caller may
+	// have spelled it in another case, and as it was called for any other.
+	Name string `json:"name"`
 }
 
-// Fresh reports whether every file the entry was computed from looks as it did,
-// and the name is still where the rules say. It is a shortcut and no authority:
-// what it replays was decided from content.
+// Called is the name a caller means by the one it called, among names: that
+// name itself, and otherwise the one that differs from it by case alone.
+//
+// On every system, and not only where the volume is known to ignore case: a
+// name reaches a launcher through a directory of links, and is recorded in
+// another, and either may ignore case whatever the system is. A rule that
+// followed one of them would let a name written in another case pass for one
+// the project does not provide, and run what comes next on PATH.
+func Called(names iter.Seq[string], called string) (string, bool) {
+	folded, found := "", false
+
+	for name := range names {
+		if name == called {
+			return name, true
+		}
+
+		if !found && strings.EqualFold(name, called) {
+			folded, found = name, true
+		}
+	}
+
+	return folded, found
+}
+
+// Fresh reports whether the entry is the one of a name, every file it was
+// computed from looks as it did, and the name is still where the rules say. It
+// is a shortcut and no authority: what it replays was decided from content.
 func (e Entry) Fresh(name string) bool {
+	// A volume finds a file under names this package does not take for the
+	// same ([Called]), by rules of its own: the entry read for a name may be
+	// the one written for another, and what that one runs is not this one's.
+	if !strings.EqualFold(e.Name, name) {
+		return false
+	}
+
 	for _, input := range e.Inputs {
 		if Look(input.Path) != input {
 			return false
@@ -88,9 +125,9 @@ func (e Entry) Fresh(name string) bool {
 
 	// A name that is a link leads into the store, which a prune may have
 	// emptied. On Windows a name is a file with an extension.
-	names := []string{name}
+	names := []string{e.Name}
 	if runtime.GOOS == "windows" {
-		names = append(names, name+".exe")
+		names = append(names, e.Name+".exe")
 	}
 
 	for _, link := range names {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -29,6 +30,7 @@ func TestAnEntryIsFreshWhileItsFilesLookAsTheyDid(t *testing.T) {
 	entry := index.Entry{
 		Inputs: []index.Input{index.Look(manifest), index.Look(absent)},
 		Rules:  seal.Rules{Tools: tools},
+		Name:   "fmt",
 	}
 
 	path, err := index.Path(dir, "/repository", "/checkout", "fmt")
@@ -54,13 +56,32 @@ func TestAnEntryIsFreshWhileItsFilesLookAsTheyDid(t *testing.T) {
 		t.Error("an entry whose files did not change is not fresh")
 	}
 
-	if read.Fresh("other") {
+	if !read.Fresh("FMT") {
+		t.Error("an entry is not fresh for its name called in another case")
+	}
+
+	// What a volume hands back for a name may be the entry of another, which
+	// the volume takes for the same by a rule of its own.
+	for _, other := range []string{"other", "fm\u0131", ""} {
+		if read.Fresh(other) {
+			t.Errorf("an entry of fmt is fresh for %q", other)
+		}
+	}
+
+	held := read
+	held.Name = "other"
+
+	if held.Fresh("other") {
 		t.Error("an entry is fresh for a name its tools do not hold")
 	}
 
-	through := index.Entry{Inputs: read.Inputs, Through: true}
+	through := index.Entry{Inputs: read.Inputs, Through: true, Name: "other"}
 	if !through.Fresh("other") {
 		t.Error("an entry that stands aside needs no tool")
+	}
+
+	if through.Fresh("fmt") {
+		t.Error("an entry that stands aside for a name is fresh for another")
 	}
 
 	// Same size, another time: the content may be another.
@@ -111,6 +132,32 @@ func TestWhatIsNotAnEntryIsNotRead(t *testing.T) {
 	for _, name := range []string{"", ".", "..", "a/b"} {
 		if _, err := index.Path(dir, "/r", "/c", name); !errors.Is(err, index.ErrUnusable) {
 			t.Errorf("the entry of %q: %v; want unusable", name, err)
+		}
+	}
+}
+
+func TestANameIsCalledInAnyCase(t *testing.T) {
+	t.Parallel()
+
+	names := []string{"Rscript", "awk", "python3.12"}
+
+	for called, want := range map[string]struct {
+		name  string
+		known bool
+	}{
+		"awk":        {"awk", true},
+		"Rscript":    {"Rscript", true},
+		"rscript":    {"Rscript", true},
+		"RSCRIPT":    {"Rscript", true},
+		"AWK":        {"awk", true},
+		"Python3.12": {"python3.12", true},
+		"awk.exe":    {"", false},
+		"sed":        {"", false},
+		"":           {"", false},
+	} {
+		name, known := index.Called(slices.Values(names), called)
+		if known != want.known || (known && name != want.name) {
+			t.Errorf("Called(%q) = %q, %v; want %q, %v", called, name, known, want.name, want.known)
 		}
 	}
 }

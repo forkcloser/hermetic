@@ -543,6 +543,13 @@ func TestToolsRefuses(t *testing.T) {
 			asset.Provides = map[string]string{"hermetic": "query-linux-amd64"}
 			rigged.lock.Tools["query"].Assets[rigged.linux] = asset
 		}, prepare.ErrConflict},
+		"two names that differ by case alone": {func(t *testing.T, rigged *rig) {
+			t.Helper()
+
+			asset := rigged.lock.Tools["query"].Assets[rigged.linux]
+			asset.Provides = map[string]string{"Fmt": "query-linux-amd64"}
+			rigged.lock.Tools["query"].Assets[rigged.linux] = asset
+		}, prepare.ErrConflict},
 	} {
 		t.Run(title, func(t *testing.T) {
 			t.Parallel()
