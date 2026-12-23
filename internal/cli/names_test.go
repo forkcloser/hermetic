@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -67,7 +66,7 @@ func providing(t *testing.T, rigged rig, name string) {
 
 // startedAs is a tool that says how it was started, after what it sees of the
 // environment: a script's $0 is the file the system found for the name it was
-// looked for by. A compiled program has none.
+// looked for by, and a compiled program's is what its launcher started it as.
 const startedAs = `#!/bin/sh
 echo "MODE=$MODE AS=$0"
 `
@@ -102,7 +101,7 @@ func TestANameIsTheProjectsInAnyCase(t *testing.T) {
 					return false
 				}
 
-				return runtime.GOOS == "windows" || filepath.Base(as) == provided
+				return filepath.Base(as) == provided
 			}
 
 			hermetic := installed(t)

@@ -141,3 +141,36 @@ func TestAfter(t *testing.T) {
 		t.Errorf("nothing after the directory: After = %q, %v; want ErrNotFound", found, err)
 	}
 }
+
+func TestUnder(t *testing.T) {
+	t.Parallel()
+
+	dir := filepath.Join(t.TempDir(), "opt", "bin")
+	file := filepath.Join(dir, tool("gcc"))
+
+	tests := map[string]struct {
+		name string
+		want string
+	}{
+		"the file's own name":              {"gcc", file},
+		"a name the file also answers to":  {"cc", filepath.Join(dir, "cc")},
+		"a name the file's only starts as": {"gc", filepath.Join(dir, "gc")},
+	}
+
+	if runtime.GOOS == "windows" {
+		tests["the file's own name, with what it ends with"] = struct{ name, want string }{"gcc.exe", file}
+		tests["the file's own name, in another case"] = struct{ name, want string }{"GCC", file}
+	} else {
+		tests["the file's own name, in another case"] = struct{ name, want string }{"GCC", filepath.Join(dir, "GCC")}
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := run.Under(file, test.name); got != test.want {
+				t.Errorf("Under(%q, %q) = %q; want %q", file, test.name, got, test.want)
+			}
+		})
+	}
+}

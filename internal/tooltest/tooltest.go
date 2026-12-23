@@ -1,9 +1,10 @@
 // Package tooltest makes the programs tests publish as tools. A test writes one
 // as a shell script; where no shell runs it, the program is one that does what
 // the script says, which sets what a script may say: lines of echo and exit,
-// with variables as $NAME and ${NAME:-default}. A compiled program reads one
-// line more, which no shell does: await says its line, then waits for the
-// console's interrupt.
+// with variables as $NAME and ${NAME:-default}. A compiled program reads two
+// things as no shell does: await says its line, then waits for the console's
+// interrupt, and $0 is what the program was started as, its argv[0], where a
+// script's is its file.
 package tooltest
 
 import (
@@ -15,6 +16,7 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"syscall"
 	"testing"
 )
 
@@ -24,6 +26,9 @@ const Magic = "tooltest"
 
 const windows = "windows"
 
+// executableMode is the mode of a program a test writes.
+const executableMode = 0o755
+
 // Exe is what the name of a program's file ends with on this system.
 func Exe() string {
 	if runtime.GOOS == windows {
@@ -31,6 +36,24 @@ func Exe() string {
 	}
 
 	return ""
+}
+
+// Write puts a program in a file a test may start at once.
+//
+// No child of this process is started while the file is open for writing: one
+// started then holds the file open until it becomes its own program, and Linux
+// refuses to run a file that anyone has open for writing ("text file busy").
+// os.WriteFile alone leaves that to the other tests of the process.
+func Write(tb testing.TB, file string, program []byte) {
+	tb.Helper()
+
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+
+	// #nosec G306 -- a program: it is there to be run.
+	if err := os.WriteFile(file, program, executableMode); err != nil {
+		tb.Fatal(err)
+	}
 }
 
 // Program is the bytes of a file this system runs, that does what script, a
