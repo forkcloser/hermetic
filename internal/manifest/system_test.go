@@ -2,6 +2,7 @@ package manifest_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/forkcloser/hermetic/internal/manifest"
@@ -58,6 +59,8 @@ func TestSystemRefusesWhatIsNotOneFile(t *testing.T) {
 		"a placeholder":               "[system.linux]\ngit = \"{project}/git\"\n",
 		"a name with a slash":         "[system.linux]\n\"bin/git\" = \"/usr/bin/git\"\n",
 		"hermetic's own name":         "[system.linux]\nhermetic = \"/usr/bin/hermetic\"\n",
+		"hermetic's name in capitals": "[system.linux]\nHermetic = \"/usr/bin/hermetic\"\n",
+		"two names but for case":      "[system.linux]\ngit = \"/usr/bin/git\"\nGit = \"/opt/bin/git\"\n",
 		"Windows, a Unix path":        "[system.windows]\ngit = \"/usr/bin/git\"\n",
 		"Windows, forward slashes":    "[system.windows]\ncmd = \"C:/Windows/System32/cmd.exe\"\n",
 		"Windows, no drive":           "[system.windows]\ncmd = 'Windows\\System32\\cmd.exe'\n",
@@ -146,6 +149,32 @@ func TestAnIncludeNamesProgramsOfTheHost(t *testing.T) {
 		manifest.ErrInvalid,
 	) {
 		t.Errorf("a program named two ways: %v, want %v", err, manifest.ErrInvalid)
+	}
+
+	// A name that is another's but for its case is one name twice, whichever
+	// files the two are in: the project's and an include's, or two includes'.
+	cased := parse(including + "\n[system.linux]\nSH = \"/bin/sh\"\n")
+	if _, err = cased.Merge(
+		[]manifest.Included{{Path: "base.toml", Manifest: base}},
+	); !errors.Is(err, manifest.ErrInvalid) || !strings.Contains(err.Error(), "SH and sh differ by case alone") {
+		t.Errorf("a program an include names in another case: %v", err)
+	}
+
+	two := parse(header + "\n[[include]]\npath = \"base.toml\"\n\n[[include]]\npath = \"more.toml\"\n")
+	more := parse(header + "\n[system.linux]\nGit = \"/usr/bin/git\"\n")
+
+	if _, err = two.Merge([]manifest.Included{
+		{Path: "base.toml", Manifest: base},
+		{Path: "more.toml", Manifest: more},
+	}); !errors.Is(err, manifest.ErrInvalid) || !strings.Contains(err.Error(), `include "more.toml"`) ||
+		!strings.Contains(err.Error(), "Git and git differ by case alone") {
+		t.Errorf("a program two includes name in two cases: %v", err)
+	}
+
+	// The same name on another system is another name.
+	elsewhere := parse(including + "\n[system.darwin]\nSH = \"/bin/sh\"\n")
+	if _, err = elsewhere.Merge([]manifest.Included{{Path: "base.toml", Manifest: base}}); err != nil {
+		t.Errorf("a name in another case on another system: %v", err)
 	}
 }
 

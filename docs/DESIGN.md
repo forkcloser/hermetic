@@ -375,7 +375,9 @@ an approved name excepted (R7).
   the links and the records, either may ignore case on any system, and a rule
   that asked one of them would be wrong for the other. Two names of one
   project that differ by case alone are refused, on every system: they are one
-  file where the volume ignores case, and one name everywhere else. The price
+  file where the volume ignores case, and one name everywhere else. They are
+  refused as the manifest is read, with a name that is hermetic's own in any
+  case, so no lock is written for a project in which nothing could run. The price
   is paid where the volume tells cases apart: in the project of `greet`, a
   program `Greet` later on PATH is out of reach by that spelling once any
   project links `Greet`, and a name called in another case asks hermetic at

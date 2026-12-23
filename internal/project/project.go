@@ -93,6 +93,12 @@ func Find(start, named string) (Project, error) {
 		return Project{}, err
 	}
 
+	// Of the project whole, with what it includes: a name two of its packages
+	// provide is refused by whatever reads it, before a lock is written for it.
+	if err = found.Manifest.Clash(); err != nil {
+		return Project{}, fmt.Errorf("%s: %w", own.ManifestPath, err)
+	}
+
 	found.Units = slices.Concat(read.units, []Unit{own})
 
 	if found.Repository, err = locate.Repository(dir); err != nil {

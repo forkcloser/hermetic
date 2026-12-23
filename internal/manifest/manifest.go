@@ -540,6 +540,10 @@ func checkSystem(read map[string]map[string]any) (map[string]map[string]string, 
 
 		files[system], optional[system] = map[string]string{}, map[string]bool{}
 
+		if err := oneCase("system."+system, slices.Collect(maps.Keys(programs))); err != nil {
+			return nil, nil, err
+		}
+
 		for name, written := range programs {
 			file, lacked, err := checkProgram(system, name, written)
 			if err != nil {
@@ -596,7 +600,7 @@ func checkProgram(system, name string, written any) (string, bool, error) {
 	switch {
 	case !providedName.MatchString(name):
 		return "", false, fmt.Errorf("%w: %s: %q is not a name a program is run by", ErrInvalid, where, name)
-	case name == "hermetic":
+	case strings.EqualFold(name, SelfName):
 		return "", false, fmt.Errorf("%w: %s: the name is hermetic's own", ErrInvalid, where)
 	case system == systemWindows && !windowsProgram.MatchString(file):
 		return "", false, fmt.Errorf("%w: %s = %q is not a file's whole path, from its drive, with backslashes",
@@ -729,7 +733,38 @@ func checkProvides(table string, written map[string]any) (map[string]string, err
 		}
 	}
 
-	return provides, nil
+	return provides, oneCase(table+".provides", slices.Collect(maps.Keys(provides)))
+}
+
+// SelfName is the name hermetic itself is run by wherever a project's names
+// are: no package provides it and no program of the host is run by it.
+const SelfName = "hermetic"
+
+// oneCase refuses names of which two differ by case alone. They are one name
+// on a system whose files are named without regard to case, and a manifest is
+// every system's: it holds none that only some can tell apart.
+func oneCase(where string, names []string) error {
+	slices.Sort(names)
+
+	spelled := make(map[string]string, len(names))
+
+	for _, name := range names {
+		folded := strings.ToLower(name)
+
+		if other, twice := spelled[folded]; twice {
+			return fmt.Errorf(
+				"%w: %s: %s and %s differ by case alone, and are one name",
+				ErrInvalid,
+				where,
+				other,
+				name,
+			)
+		}
+
+		spelled[folded] = name
+	}
+
+	return nil
 }
 
 // providedBy reads one key of provides and its value: the names, and the path
@@ -792,6 +827,8 @@ func checkProvided(table, name, target string) error {
 	switch {
 	case !providedName.MatchString(name):
 		return fmt.Errorf("%w: %s.provides: %q is not a command's name", ErrInvalid, table, name)
+	case strings.EqualFold(name, SelfName):
+		return fmt.Errorf("%w: %s.provides.%s: the name is hermetic's own", ErrInvalid, table, name)
 	case target == "" || strings.Contains(target, `\`) || path.IsAbs(target) || path.Clean(target) != target ||
 		target == ".." || strings.HasPrefix(target, "../"):
 		return fmt.Errorf("%w: %s.provides.%s = %q is not a path inside the package", ErrInvalid, table, name, target)

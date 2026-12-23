@@ -133,6 +133,7 @@ opt-out.authenticity = "not signed"
 
 // Two packages that provide one name on a platform, and a package that provides
 // the name of a program of the host, leave nobody to decide whose the name is.
+// Two names that differ by case alone are one.
 func TestAManifestWhoseNamesClash(t *testing.T) {
 	t.Parallel()
 
@@ -161,7 +162,14 @@ func TestAManifestWhoseNamesClash(t *testing.T) {
 		"names of its own":                 {header + including + tool("lint", "lint", ""), false},
 		"a name of the include's":          {header + including + tool("format", "fmt", ""), true},
 		"a name it takes from the include": {header + including + tool("format", "fmt", "overrides = \"base.toml\"\n"), false},
-		"a name of the host's":             {header + including + tool("shell", "sh", "") + "\n[system.linux]\nsh = \"/bin/sh\"\n", true},
+		"a name it takes from the include, but for case": {
+			header + including + tool("format", "FMT", "overrides = \"base.toml\"\n"), true,
+		},
+		"a name of the host's":                 {header + including + tool("shell", "sh", "") + "\n[system.linux]\nsh = \"/bin/sh\"\n", true},
+		"a name of the include's but for case": {header + including + tool("format", "FMT", ""), true},
+		"a name of the host's but for case": {
+			header + including + tool("shell", "SH", "") + "\n[system.linux]\nsh = \"/bin/sh\"\n", true,
+		},
 		"a name of the host's elsewhere": {
 			header + including + tool("shell", "sh", "exclude = { \"linux/amd64\" = \"the host's\" }\n") +
 				"\n[system.linux]\nsh = \"/bin/sh\"\n", false,
