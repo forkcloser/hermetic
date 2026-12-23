@@ -192,8 +192,13 @@ func (b *byHost) RoundTrip(request *http.Request) (*http.Response, error) {
 	level := b.of[request.URL.Host]
 
 	response, err := b.levels[level].RoundTrip(request)
-	if err != nil && errors.Is(err, xhttp.ErrHandshakeRefused) {
+
+	switch {
+	case err == nil:
+	case errors.Is(err, xhttp.ErrHandshakeRefused):
 		return nil, &refusal{host: request.URL.Host, level: level, err: err}
+	case errors.Is(err, xhttp.ErrHandshakeInterrupted) && level != Legacy:
+		return nil, &interruption{host: request.URL.Host, level: level, err: err}
 	}
 
 	return response, err //nolint:wrapcheck // the transport's own error: the client names the request.
@@ -209,25 +214,59 @@ type refusal struct {
 }
 
 func (r *refusal) Error() string {
-	const settle = "a project settles for less with a host in its manifest"
-
 	switch r.level {
 	case Hybrid:
-		return fmt.Sprintf("%s: %s refused TLS 1.3 with a post-quantum hybrid key exchange (%s); %s, under "+
-			"[opt-out.tls-classical] (TLS 1.3, the curve P-384 or P-521 alone) or [opt-out.tls-legacy] "+
-			"(whatever the host has): %q = \"<why>\"", ErrTransport, r.host, r.err, settle, r.host)
+		return fmt.Sprintf("%s: %s refused TLS 1.3 with a post-quantum hybrid key exchange (%s); %s",
+			ErrTransport, r.host, r.err, lesser(r.level, r.host))
 	case Classical:
 		return fmt.Sprintf("%s: %s refused TLS 1.3 with a hybrid key exchange, and with one on the curve "+
-			"P-384 or P-521 alone (%s); %s, for whatever the host has, under [opt-out.tls-legacy]: %q = \"<why>\"",
-			ErrTransport, r.host, r.err, settle, r.host)
+			"P-384 or P-521 alone (%s); %s", ErrTransport, r.host, r.err, lesser(r.level, r.host))
 	case Legacy:
 	}
 
 	return fmt.Sprintf("%s: %s", ErrTransport, r.err)
 }
 
+// lesser is what a manifest writes for a host that a level does not reach:
+// nothing at the one that takes whatever a host has.
+func lesser(level Level, host string) string {
+	const settle = "a project settles for less with a host in its manifest"
+
+	switch level {
+	case Hybrid:
+		return fmt.Sprintf("%s, under [opt-out.tls-classical] (TLS 1.3, the curve P-384 or P-521 alone) or "+
+			"[opt-out.tls-legacy] (whatever the host has): %q = \"<why>\"", settle, host)
+	case Classical:
+		return fmt.Sprintf("%s, for whatever the host has, under [opt-out.tls-legacy]: %q = \"<why>\"", settle, host)
+	case Legacy:
+	}
+
+	return ""
+}
+
 func (r *refusal) Unwrap() []error {
 	return []error{ErrTransport, r.err}
+}
+
+// interruption is a handshake the connection ended, with a host held to a
+// level that does not take whatever a host has. Nothing says whose doing it
+// was, so it stays the failure of the network it may be, and is no
+// [ErrTransport]: but a host that offers nothing the level accepts may hang up
+// where another refuses, and the error says what the manifest can do then.
+type interruption struct {
+	host  string
+	level Level
+	err   error
+}
+
+func (i *interruption) Error() string {
+	return fmt.Sprintf("the connection to %s ended during the TLS handshake (%s); when it does at every attempt, "+
+		"the host may have nothing the level it is held to (%s) accepts: %s",
+		i.host, i.err, i.level, lesser(i.level, i.host))
+}
+
+func (i *interruption) Unwrap() error {
+	return i.err
 }
 
 // Get requests what is at address, an https URL, and returns its content, which
@@ -333,11 +372,16 @@ func (c *Client) Read(ctx context.Context, address string, limit int64) ([]byte,
 
 // explain is the error of a request that was not answered.
 func explain(err error, host string) error {
-	var refused *refusal
+	var (
+		refused     *refusal
+		interrupted *interruption
+	)
 
 	switch {
 	case errors.As(err, &refused):
 		return refused
+	case errors.As(err, &interrupted):
+		return interrupted
 	case errors.Is(err, xhttp.ErrRedirect), errors.Is(err, xhttp.ErrCleartext):
 		return fmt.Errorf("%w: %w", ErrTransport, err)
 	case errors.Is(err, xhttp.ErrOffline):

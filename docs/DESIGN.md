@@ -484,7 +484,11 @@ an approved name excepted (R7).
   with TLS 1.3 and nothing but X25519 or P-256 is a legacy host. A level is a
   transport's, for every connection it makes, so `fetch` keeps one transport for
   each and picks by the host of each request, the one a redirect leads to
-  included; no request falls back. The level is the host's and not a package's:
+  included; no request falls back. A host that refuses a handshake at its level
+  is named with the line a manifest writes for it. So is one whose connection
+  ended during the handshake, since a host with nothing the level accepts may
+  hang up where another refuses; that failure stays the network's, which it may
+  be, and is not counted a refusal. The level is the host's and not a package's:
   a package's files, its evidence and its versions come from several hosts, and
   a weakness one of them has is no reason to accept it of the others. The trust
   root is read at the hybrid level whatever a project says. The
