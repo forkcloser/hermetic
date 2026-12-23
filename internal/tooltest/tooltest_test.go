@@ -3,7 +3,7 @@ package tooltest_test
 import (
 	"bytes"
 	"errors"
-	"os"
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -21,9 +21,7 @@ func TestACompiledProgramDoesWhatItsScriptSays(t *testing.T) {
 	t.Parallel()
 
 	program := filepath.Join(t.TempDir(), "greet"+tooltest.Exe())
-	if err := os.WriteFile(program, tooltest.Compiled(t, script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	tooltest.Write(t, program, tooltest.Compiled(t, script))
 
 	command := exec.CommandContext(t.Context(), program)
 	command.Env = []string{"MODE=plain", "EMPTY=", "STATUS=7"}
@@ -41,5 +39,55 @@ func TestACompiledProgramDoesWhatItsScriptSays(t *testing.T) {
 
 	if other := tooltest.Compiled(t, "#!/bin/sh\n"); bytes.Equal(other, tooltest.Compiled(t, script)) {
 		t.Error("two scripts made one file")
+	}
+}
+
+func TestACompiledProgramSaysWhatItWasStartedAs(t *testing.T) {
+	t.Parallel()
+
+	program := filepath.Join(t.TempDir(), "show"+tooltest.Exe())
+	tooltest.Write(t, program, tooltest.Compiled(t, "#!/bin/sh\necho \"$0\"\n"))
+
+	command := &exec.Cmd{Path: program, Args: []string{"another"}}
+
+	said, err := command.Output()
+	if err != nil || string(said) != "another\n" {
+		t.Errorf("the program, started as another, said %q (%v)", said, err)
+	}
+}
+
+// Linux refuses to run a file that is open for writing, and a child started
+// by another test while this one writes holds the file open: many tests write
+// and start at once here, as the tests of a package do.
+func TestAProgramWrittenIsStartedAtOnce(t *testing.T) {
+	t.Parallel()
+
+	const writers, rounds = 8, 25
+
+	dir := t.TempDir()
+	program := tooltest.Program(t, "#!/bin/sh\nexit 0\n")
+	failed := make(chan error, writers)
+
+	for writer := range writers {
+		go func() {
+			for round := range rounds {
+				file := filepath.Join(dir, fmt.Sprintf("program-%d-%d%s", writer, round, tooltest.Exe()))
+				tooltest.Write(t, file, program)
+
+				if err := exec.CommandContext(t.Context(), file).Run(); err != nil {
+					failed <- fmt.Errorf("%s: %w", filepath.Base(file), err)
+
+					return
+				}
+			}
+
+			failed <- nil
+		}()
+	}
+
+	for range writers {
+		if err := <-failed; err != nil {
+			t.Error(err)
+		}
 	}
 }

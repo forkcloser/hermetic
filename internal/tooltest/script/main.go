@@ -91,10 +91,15 @@ func appended() (string, error) {
 var variable = regexp.MustCompile(`\$\{(\w+)(?::-([^}]*))?\}|\$(\w+)`)
 
 // expand writes the variables of a line as a shell does: one that is unset or
-// empty is its default, or nothing.
+// empty is its default, or nothing. Not a shell's: $0 is what this program was
+// started as, where a script's is its file.
 func expand(line string) string {
 	return variable.ReplaceAllStringFunc(line, func(written string) string {
 		named := variable.FindStringSubmatch(written)
+
+		if named[3] == "0" {
+			return os.Args[0]
+		}
 
 		if value := os.Getenv(named[1] + named[3]); value != "" {
 			return value

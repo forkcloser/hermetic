@@ -445,7 +445,7 @@ func (a App) fetched(ctx context.Context, tools string, command []string) error 
 		return err
 	}
 
-	return run.File(file, command, a.Environ)
+	return run.File(file, byPath(file, command), a.Environ)
 }
 
 // shipped is the launcher that ships beside this hermetic, and nothing when
@@ -482,7 +482,13 @@ func (a App) next(kept root.Root, command []string) error {
 		return err
 	}
 
-	return run.File(file, command, a.Environ)
+	return run.File(file, byPath(file, command), a.Environ)
+}
+
+// byPath is a command as its file is started for it when the command's name
+// is a launcher's on PATH: by a path ([run.Under]).
+func byPath(file string, command []string) []string {
+	return append([]string{run.Under(file, command[0])}, command[1:]...)
 }
 
 // sealed runs a command the project provides in its sealed environment, having

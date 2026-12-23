@@ -80,6 +80,32 @@ func After(name, dir string, environ []string) (string, error) {
 	return "", fmt.Errorf("%w: %s", ErrNotFound, name)
 }
 
+// Under is what a file is started as, its argv[0], for a name that stands on
+// PATH for another file, which then starts this one: a path, never the name
+// alone. A program given a bare name takes itself for what the name finds on
+// PATH (GCC's driver looks for its installation from there), and that is the
+// other file. The path is the file's own when the name is its file's, and
+// otherwise the name in the file's directory: a program that answers to
+// several names reads the last element, and one that looks for what it ships
+// with reads the directory.
+func Under(file, name string) string {
+	if own(filepath.Base(file), name) {
+		return file
+	}
+
+	return filepath.Join(filepath.Dir(file), name)
+}
+
+// own reports whether a name is a file's: on Windows whatever its case, and
+// with or without what the file's name ends with.
+func own(base, name string) bool {
+	if runtime.GOOS != windows {
+		return base == name
+	}
+
+	return strings.EqualFold(base, name) || strings.EqualFold(strings.TrimSuffix(base, filepath.Ext(base)), name)
+}
+
 // same reports whether two paths name one directory, by whatever links.
 func same(one, other string) bool {
 	if filepath.Clean(one) == filepath.Clean(other) {

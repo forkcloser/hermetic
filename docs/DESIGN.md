@@ -357,6 +357,14 @@ an approved name excepted (R7).
   written where another name's launcher is.
 - A tool is started with `argv[0]` set to the name it was called by, whatever its
   file is called: a multi-call executable (`coreutils` as `cat`) depends on it.
+  Through a symbolic link that is the caller's doing, and the name is as the
+  caller wrote it. What a launcher starts, it starts by a path: the tool's file
+  when the name is the file's own, and otherwise the name in the directory of
+  the file. A program handed a bare name looks for itself on `PATH` (GCC's
+  driver finds its installation that way), where the name is the launcher: it
+  would take the launcher's directory for its own. The path keeps what programs
+  read of `argv[0]`, its last element and its directory; a tool that prints
+  `argv[0]` in its messages prints the path.
   A name is matched to the project's without regard to case, on every system,
   in the launcher and in what the launcher asks hermetic, and the tool is
   started under the name as the project writes it. Windows and the default

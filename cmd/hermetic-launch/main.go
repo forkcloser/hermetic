@@ -88,6 +88,8 @@ func launch(argv, environ []string) int {
 			return status(err)
 		}
 
+		command[0] = run.Under(next, name)
+
 		return status(run.File(next, command, environ))
 	default:
 		asked := append([]string{"hermetic", "launch", name, "--"}, argv[1:]...)
@@ -126,9 +128,10 @@ func provided(tools string, record index.Tools, name string, argv, environ []str
 	}
 
 	named := record.Names[name]
-	command := append([]string{name}, argv[1:]...)
 
 	if _, err := os.Stat(named.File); err == nil {
+		command := append([]string{run.Under(named.File, name)}, argv[1:]...)
+
 		return status(run.File(named.File, command, environ))
 	}
 
