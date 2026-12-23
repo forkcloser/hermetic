@@ -334,6 +334,27 @@ an approved name excepted (R7).
   the directory keeps, so the launcher finds the record from its own file, with
   no variable and no argument; it runs the tool in the environment of whoever
   called the name, which is sealed already.
+- **D14c. On Windows a name the store holds is two files: the launcher, and a
+  link of the MSYS runtime.** The runtime of MSYS and of Cygwin (the `bash` of
+  Git for Windows, and what it ships beside it) rewrites the arguments of any
+  program it starts that is not one of its own: what looks like a POSIX path
+  becomes a Windows one. The launcher is such a program, so `awk '/^total:/ …'`
+  called from that `bash` through the launcher reaches `awk` as a path into
+  its tree. Two programs of the runtime keep their arguments only with nothing
+  between them. So beside `<name>.exe` the directory holds `<name>`, with no
+  extension: a file in the runtime's own link format (the `!<symlink>` cookie,
+  the target in UTF-16, the `system` attribute), whose target is the tool's
+  file as Windows knows it. A program of the runtime looks for the bare name
+  before the one that ends in `.exe`, follows the link itself, and starts the
+  file as it would without hermetic: unchanged when the file is one of its
+  own, rewritten as ever when it is not. A program of Windows never sees the
+  bare file, and takes the launcher. Each preparing writes the link of a name
+  whose file the store holds, with its attribute when what brought the
+  directory back kept none, and removes the link of a name whose file it does
+  not hold: one that led nowhere would hide the launcher. A prune leaves a
+  link leading nowhere until the directory is prepared again, as it leaves an
+  entry on Unix. A name that itself ends in `.exe` has none: it would be
+  written where another name's launcher is.
 - A tool is started with `argv[0]` set to the name it was called by, whatever its
   file is called: a multi-call executable (`coreutils` as `cat`) depends on it.
 - **D14b. An entry whose package is not in the store is the launcher.** Its first
@@ -346,7 +367,14 @@ an approved name excepted (R7).
   leaves no such entry. An entry is never a link that leads nowhere, which would
   leave the name to the next directory of `PATH`: each preparing makes the
   launcher of any whose file a prune took. A hermetic with no launcher beside it
-  holds every tool first, and prepares nothing on Windows.
+  holds every tool first, and prepares nothing on Windows. On Windows there is
+  no cold path for a command: `exec` and a typed name hold every tool of the
+  project before anything runs, since a program of the MSYS runtime that
+  called a name not yet held would reach the launcher, with its arguments
+  rewritten (D14c). The cold path is left there for a name whose file a prune
+  took, called by a program that no preparing came before: the launcher asks
+  hermetic, which fetches the tool and prepares the directory, its links
+  included.
 - The tool directory also holds `hermetic` (R17).
 - The environment a process gets is `seal`'s output from: the built-in OS list; the
   host's pass-list and detected profiles; the project's `pass-env`; the manifest's

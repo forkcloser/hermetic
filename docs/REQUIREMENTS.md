@@ -312,11 +312,16 @@ already implies, asked before any typed name resolves to the project.
   `NODE_OPTIONS`, `GIT_CONFIG_*` and kin) are not forbidden; `allow` and `show` mark
   them, and a policy can forbid the known ones.
 - **R14** On Windows a launcher runs the tool as a child process and exits with its
-  code. A project whose recipes need `bash` there declares it.
+  code. A project whose recipes need `bash` there declares it. A program of the
+  MSYS runtime (that `bash`, and what Git for Windows ships beside it) that calls
+  a name of the project reaches the name's file as it would with no launcher:
+  one of its own receives its arguments as they were written.
 - **R15** When `allow` cannot write a launcher, it keeps the approval, names each one
   it could not create and why, and exits non-zero.
 - **R16** A package is fetched at its first use. `install` fetches everything the
-  platform needs at once.
+  platform needs at once. On Windows a command fetches everything first too: what
+  R14 says of a program of the MSYS runtime holds only for a package the store
+  holds.
 - **R17** `hermetic` itself is always a name in the sealed environment, with the
   root and the project it runs for. Its forge credential does not pass: a recipe
   that needs hermetic to reach a forge names the variable in `pass-env`, where
