@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -1431,6 +1432,91 @@ func TestPrune(t *testing.T) {
 	}
 }
 
+// An entry the system will not let go of stays as it was, checked, and the
+// pruning removes the rest: it does not stop there with the store half pruned.
+func TestPruneLeavesWhatTheSystemHolds(t *testing.T) {
+	t.Parallel()
+
+	held := open(t)
+
+	var (
+		names [2]digest.Digest
+		paths [2]string
+	)
+
+	for index, body := range []string{"#!/bin/sh\necho one\n", "#!/bin/sh\necho two\n"} {
+		archive := held.put(t, targz(t, item{name: "tool/bin/tool", mode: 0o755, body: body}))
+
+		name, err := held.Unpack(t.Context(), archive, store.FormatTarGz, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		path, _, err := held.Tree(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		names[index], paths[index] = name, filepath.Dir(path)
+	}
+
+	// The one a pruning comes to first, so that the other is past it.
+	stays, goes := 0, 1
+	if paths[1] < paths[0] {
+		stays, goes = 1, 0
+	}
+
+	before, err := os.Lstat(paths[stays])
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	release := storetest.Hold(t, paths[stays])
+	later := time.Now().Add(time.Hour)
+
+	removed, err := held.Prune(t.Context(), nil, later, false)
+	if !errors.Is(err, store.ErrLeft) || !strings.Contains(err.Error(), names[stays].String()) {
+		t.Errorf("Prune with a tree the system holds: %v; want %v, naming %s", err, store.ErrLeft, names[stays])
+	}
+
+	if removed.Trees != 1 || removed.Blobs != 2 || removed.Bytes == 0 {
+		t.Errorf("Prune with a tree the system holds removed %+v; want the other tree and both downloads", removed)
+	}
+
+	release()
+
+	if _, found, failed := held.Tree(names[goes]); found || failed != nil {
+		t.Errorf("the tree nothing held, after pruning: held %v, %v", found, failed)
+	}
+
+	if after, failed := os.Lstat(paths[stays]); failed != nil || after.Mode() != before.Mode() {
+		t.Errorf("the tree the system held is not as it was: %v, %v; want %v", after, failed, before.Mode())
+	}
+
+	if left := held.leftovers(t); len(left) != 0 {
+		t.Errorf("pruning left %v behind", left)
+	}
+
+	// Still recorded as checked: the store does not read it again, and so does
+	// not see it altered.
+	file := filepath.Join(paths[stays], "tree", "tool", "bin", "tool")
+	if err = errors.Join(
+		os.Chmod(filepath.Dir(file), 0o755), os.Chmod(file, 0o644), os.WriteFile(file, []byte("other bytes"), 0o644),
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, found, failed := held.Tree(names[stays]); !found || failed != nil {
+		t.Errorf("the tree left, which the store had checked, was checked again: held %v, %v", found, failed)
+	}
+
+	// Let go of, it is removed like any other.
+	removed, err = held.Prune(t.Context(), nil, later, false)
+	if err != nil || removed.Trees != 1 || removed.Blobs != 0 {
+		t.Errorf("Prune once the system let go = %+v, %v; want the tree", removed, err)
+	}
+}
+
 // Links that each read as inside the tree are followed together: one that
 // leaves through another is refused, like one that leaves by itself.
 func TestUnpackRefusesLinksThatLeaveTogether(t *testing.T) {
@@ -1592,6 +1678,64 @@ func TestUnpackSaysWhenTheDiskTakesTwoNamesForOne(t *testing.T) {
 
 			if left := held.leftovers(t); len(left) != 0 {
 				t.Errorf("%s (%s): a refused archive left %v behind", title, format, left)
+			}
+		}
+	}
+}
+
+// Of two prunings at once each entry is one's to remove: the other neither
+// counts it, nor calls it left, nor says again that it was checked. A record
+// with no entry would vouch for whatever is put at its place next, which is
+// what a restored cache does.
+func TestPruningsAtOnceLeaveNoRecordOfWhatIsGone(t *testing.T) {
+	t.Parallel()
+
+	later := time.Now().Add(time.Hour)
+
+	for round := range 3 {
+		held := open(t)
+		paths := map[digest.Digest]string{}
+
+		for index := range 60 {
+			name := held.put(t, fmt.Sprintf("round %d, blob %d", round, index))
+
+			path, found, err := held.Blob(name)
+			if !found || err != nil {
+				t.Fatalf("a blob just put: held %v, %v", found, err)
+			}
+
+			paths[name] = path
+		}
+
+		var (
+			group   sync.WaitGroup
+			removed [2]store.Pruned
+			failed  [2]error
+		)
+
+		for index, pruning := range []rig{held, reopen(t, held.dir, held.verified)} {
+			group.Go(func() {
+				removed[index], failed[index] = pruning.Prune(t.Context(), nil, later, false)
+			})
+		}
+
+		group.Wait()
+
+		if err := errors.Join(failed[:]...); err != nil || removed[0].Blobs+removed[1].Blobs != len(paths) {
+			t.Fatalf("two prunings at once removed %d and %d of %d blobs: %v",
+				removed[0].Blobs, removed[1].Blobs, len(paths), err)
+		}
+
+		for name, path := range paths {
+			if err := errors.Join(
+				os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte("other bytes"), 0o644),
+			); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, found, err := held.Blob(name); found || !errors.Is(err, store.ErrCorrupt) {
+				t.Fatalf("other bytes at the place of a blob that was pruned: held %v, %v; want %v",
+					found, err, store.ErrCorrupt)
 			}
 		}
 	}

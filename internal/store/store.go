@@ -111,7 +111,7 @@ func Open(places Places, limits Limits) (*Store, error) {
 	}
 
 	for _, kind := range []string{blobs, trees} {
-		if err := lockFile(opened.writers(kind)); err != nil {
+		if err := errors.Join(lockFile(opened.writers(kind)), lockFile(opened.pruners(kind))); err != nil {
 			return nil, fmt.Errorf("create the store: %w", err)
 		}
 

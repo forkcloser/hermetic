@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"time"
@@ -73,9 +74,10 @@ func (a App) storeCommand(ctx context.Context, arguments []string) error {
 
 	// What was committed a moment ago may be a project's that has not finished
 	// being prepared.
-	removed, err := held.Prune(ctx, used, now.Add(-min(period, settling)), dry)
-	if err != nil {
-		return err
+	// What the system would not let go of is said after what was removed.
+	removed, left := held.Prune(ctx, used, now.Add(-min(period, settling)), dry)
+	if left != nil && !errors.Is(left, store.ErrLeft) {
+		return left
 	}
 
 	verb := "removed"
@@ -83,7 +85,7 @@ func (a App) storeCommand(ctx context.Context, arguments []string) error {
 		verb = "would remove"
 	}
 
-	return a.write(
+	return errors.Join(a.write(
 		asJSON,
 		pruneReport{
 			Schema:  reportSchema,
@@ -94,5 +96,5 @@ func (a App) storeCommand(ctx context.Context, arguments []string) error {
 		},
 		fmt.Sprintf("%s %d trees and %d downloads, %d bytes: what no project prepared within %s runs from",
 			verb, removed.Trees, removed.Blobs, removed.Bytes, resolve.Period(period)),
-	)
+	), left)
 }

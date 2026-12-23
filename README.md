@@ -430,6 +430,9 @@ What is not there:
   project typed daily and never changed is pruned after the window, and fetched
   again at its next call. It spares no download on purpose, holds nothing a
   running command uses, and leaves the directories of working trees it emptied.
+  Windows holds what hermetic does not: there the tree a running program was
+  started from cannot be moved, so a pruning leaves it as it was, removes the
+  rest, names what it left and fails.
 - On Windows, an entry restored from elsewhere is checked, then recorded as
   checked, without being flushed to disk first: a read-only file cannot be.
 - Windows: the tests run on it, with programs built for them as tools; no
