@@ -20,6 +20,7 @@ import (
 	"github.com/forkcloser/hermetic/internal/lockfile"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
+	"github.com/forkcloser/hermetic/internal/prepare"
 	"github.com/forkcloser/hermetic/internal/project"
 	"github.com/forkcloser/hermetic/internal/root"
 	"github.com/forkcloser/hermetic/internal/store"
@@ -737,25 +738,18 @@ func (a App) which(ctx context.Context, arguments []string) error {
 		return a.write(asJSON, report, report.Path)
 	}
 
-	for _, name := range slices.Sorted(maps.Keys(tools)) {
-		if _, provided := tools[name].Assets[host].Provides[report.Name]; !provided {
-			continue
-		}
-
-		// A name an include's tool provides too is the tool's whose entry
-		// overrides that include.
-		if include, included := from.From[name]; included && report.Tool != "" &&
-			from.Tools[report.Tool].Overrides == include {
-			continue
-		}
-
-		report.Tool, report.Version = name, tools[name].Version
+	// The name is the project's all the same, and is not looked for anywhere
+	// else: not a name the project does not know.
+	if file, named := from.System[host.OS()][report.Name]; named {
+		return fmt.Errorf("%w: system.%s.%s, which a host may lack, is %s",
+			prepare.ErrSystem, host.OS(), report.Name, file)
 	}
 
-	if report.Tool == "" {
+	if report.Tool = provider(from, tools, host, report.Name); report.Tool == "" {
 		return fmt.Errorf("%w: no tool provides the name %q", ErrUnknown, report.Name)
 	}
 
+	report.Version = tools[report.Tool].Version
 	asset := tools[report.Tool].Assets[host]
 
 	report.Path, err = opened.store.Executable(asset.Tree, asset.Provides[report.Name])
@@ -764,6 +758,28 @@ func (a App) which(ctx context.Context, arguments []string) error {
 	}
 
 	return a.write(asJSON, report, report.Path)
+}
+
+// provider is the tool of a lock that provides a name on a platform, and empty
+// when none does.
+func provider(from manifest.Manifest, tools map[string]lockfile.Tool, host platform.Platform, provided string) string {
+	tool := ""
+
+	for _, name := range slices.Sorted(maps.Keys(tools)) {
+		if _, provides := tools[name].Assets[host].Provides[provided]; !provides {
+			continue
+		}
+
+		// A name an include's tool provides too is the tool's whose entry
+		// overrides that include.
+		if include, included := from.From[name]; included && tool != "" && from.Tools[tool].Overrides == include {
+			continue
+		}
+
+		tool = name
+	}
+
+	return tool
 }
 
 type pathReport struct {

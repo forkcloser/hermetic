@@ -172,8 +172,17 @@ func TestAProgramAHostMayLackIsANameWhereItIsThere(t *testing.T) {
 		t.Errorf("exec of a program the host may lack, and does: %+v", missing)
 	}
 
-	if found := rigged.hermetic(rigged.environ(), "which", "gone"); found.status == 0 {
-		t.Errorf("which of a program the host lacks: %+v", found)
+	// The name is the project's, and the answer says so, with what is wrong: a
+	// name the project does not know is another answer, and another status.
+	found := rigged.hermetic(rigged.environ(), "which", "gone")
+	if found.status != cli.ExitFailure || found.stdout != "" ||
+		!strings.Contains(found.stderr, "system."+runtime.GOOS+".gone") || !strings.Contains(found.stderr, gone) ||
+		strings.Contains(found.stderr, "no tool provides") {
+		t.Errorf("which of a program the host may lack, and does: %+v", found)
+	}
+
+	if unknown := rigged.hermetic(rigged.environ(), "which", "nobody"); unknown.status != cli.ExitUnknown {
+		t.Errorf("which of a name the project does not know: %+v", unknown)
 	}
 
 	listed := rigged.must("list")
