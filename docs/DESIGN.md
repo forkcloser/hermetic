@@ -297,12 +297,18 @@ over. No approval is involved (R9).
 5. Not fresh, or absent: run `hermetic launch <name> -- <args>`, which prepares,
    writes the entry of every name the project provides, and runs the tool. For a
    project that is not allowed, or a name it does not provide, it writes an entry
-   that says the name stands aside, says once that the project is not allowed
-   (R8), and runs the next `PATH` entry after the links directory. The launcher
-   replays that entry too: a name typed in a project not allowed starts hermetic
-   once, not every time.
-6. No project: the same against the global manifest's index, then the next `PATH`
-   entry after the links directory.
+   that says the name stands aside, says that the project is not allowed (R8),
+   and goes on as where there is no project (6). The launcher replays that entry
+   too: a name typed in a project not allowed starts hermetic once, not every
+   time.
+6. No project runs the name: the same against the global manifest's index, then
+   the next `PATH` entry after the links directory (R4). The names the global
+   manifest runs when typed are its tools' alone: a program of the host it names
+   is there for what its tools call, and typed, stays the caller's. Nobody
+   allows the global manifest, which is the root's own: who can write it can
+   write an approval. Its sealed environment names no project. A process that
+   names its project (`HERMETIC_PROJECT`, which every sealed environment sets)
+   skips this step: nothing of the global manifest is under `exec` (R11).
 
 Freshness by `stat` is a shortcut, not the authority: `hermetic` decides from
 content, compares the decisions with the approval, and only then writes an index.

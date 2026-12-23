@@ -12,6 +12,7 @@ import (
 	"github.com/forkcloser/hermetic/internal/lockfile"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
+	"github.com/forkcloser/hermetic/internal/tooltest"
 )
 
 // globalFiles is where the global manifest of a rig's root and its lock are:
@@ -30,7 +31,8 @@ func noProject(t *testing.T, rigged rig) rig {
 }
 
 // saluting makes the global manifest of a rig's root, with the rig's tool
-// under a name of its own, salute, and returns the manifest's text.
+// under a name of its own, salute, a variable it sets and the host's shell,
+// and returns the manifest's text.
 func saluting(t *testing.T, rigged rig) string {
 	t.Helper()
 
@@ -53,6 +55,7 @@ func saluting(t *testing.T, rigged rig) string {
 	}
 
 	content := string(started) + `cooldown = { default = "0" }
+env = { MODE = "global" }
 
 [tools.salute]
 source = "` + rigged.publisher.URL + `/greet/{version}/greet-{os}-{arch}{exe}"
@@ -60,7 +63,7 @@ version = "v1.0.0"
 unpack = "none"
 provides = { salute = "greet-{os}-{arch}{exe}" }
 opt-out.authenticity = "a test's tool, signed by nobody"
-`
+` + hostShell()
 
 	if err = os.WriteFile(written, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
@@ -261,5 +264,97 @@ opt-out.authenticity = "a test's tool, signed by nobody"
 
 	if _, err := os.Lstat(lock); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a refused lock left a lock: %v", err)
+	}
+}
+
+// A name of the global manifest's tools is run where no project runs it:
+// outside any project, and in a project that does not provide it. It runs
+// sealed as the global manifest says, and nobody allows it. A program of the
+// host the manifest names is not typed, and a process that names its project
+// sees nothing of the global manifest.
+func TestANameOfTheGlobalManifestIsRunWhereNoProjectRunsIt(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	outside := noProject(t, rigged)
+
+	links := filepath.Join(rigged.home, "bin")
+	salute := filepath.Join(links, "salute"+tooltest.Exe())
+	greet := filepath.Join(links, "greet"+tooltest.Exe())
+
+	// What the names mean when hermetic stands aside.
+	elsewhere := t.TempDir()
+	for _, name := range []string{"salute", "greet"} {
+		tooltest.Write(
+			t,
+			filepath.Join(elsewhere, name+tooltest.Exe()),
+			tooltest.Program(t, "#!/bin/sh\necho elsewhere\n"),
+		)
+	}
+
+	path := "PATH=" + links + string(os.PathListSeparator) + elsewhere + basePath()
+	caller := rigged.environ("TOKEN=secret", "GOFLAGS=-mod=mod", path)
+	asked := append([]string{asHermetic + "=1"}, caller...)
+	stood := outcome{0, "elsewhere\n", ""}
+
+	saluting(t, rigged)
+	rigged.must("lock", "--global")
+
+	if _, err := os.Lstat(salute); err != nil {
+		t.Fatalf("lock --global did not link the name of its tool: %v", err)
+	}
+
+	for _, host := range []string{"sh", "cmd" + tooltest.Exe()} {
+		if _, err := os.Lstat(filepath.Join(links, host)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("lock --global linked %s, a program of the host: %v", host, err)
+		}
+	}
+
+	// The project's names are linked too: greet, which the global manifest
+	// does not provide.
+	rigged.must("lock")
+
+	sealed := outcome{0, "MODE=global WHERE= GOFLAGS=unset TOKEN=unset SECRET=unset\n", ""}
+
+	// The first call has nothing to replay, and asks hermetic.
+	if first := run(t, outside.project, asked, salute); first != sealed {
+		t.Errorf("the name, typed outside any project: %+v; want %+v", first, sealed)
+	}
+
+	// The next has: with nothing to make this binary be hermetic, a call that
+	// reached it would run the tests instead.
+	if next := run(t, outside.project, caller, salute); next != sealed {
+		t.Errorf("the name, typed again: %+v; want %+v", next, sealed)
+	}
+
+	// In a project that does not provide it, allowed or not.
+	if first := run(t, rigged.project, asked, salute); first != sealed {
+		t.Errorf("the name, typed in a project that does not provide it: %+v; want %+v", first, sealed)
+	}
+
+	if next := run(t, rigged.project, caller, salute); next != sealed {
+		t.Errorf("the name, typed there again: %+v; want %+v", next, sealed)
+	}
+
+	// A name of a project's alone is nobody's outside it.
+	if first := run(t, outside.project, asked, greet); first != stood {
+		t.Errorf("a name of a project's alone, typed outside it: %+v; want %+v", first, stood)
+	}
+
+	if next := run(t, outside.project, caller, greet); next != stood {
+		t.Errorf("a name of a project's alone, typed outside it again: %+v; want %+v", next, stood)
+	}
+
+	// A process that names its project resolves by that project alone.
+	naming := append([]string{"HERMETIC_PROJECT=" + rigged.project}, asked...)
+	if named := run(t, outside.project, naming, salute); named != stood {
+		t.Errorf("the name, typed by a process that names a project: %+v; want %+v", named, stood)
+	}
+
+	// Once the global manifest provides it no more, the name stands aside.
+	rigged.must("remove", "--global", "salute")
+
+	if gone := run(t, outside.project, asked, salute); gone != stood {
+		t.Errorf("the name, once removed from the global manifest: %+v; want %+v", gone, stood)
 	}
 }
