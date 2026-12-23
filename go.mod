@@ -3,14 +3,14 @@ module github.com/forkcloser/hermetic
 go 1.27.3
 
 require (
-	github.com/forkcloser/go-compress v0.3.1-0.20261221021726-a6b09bd788d9
+	github.com/forkcloser/go-compress v0.3.1-0.20261223041007-078c478b460f
 	github.com/klauspost/compress v1.21.0
 	go.farcloser.world/filesystem v0.0.0-20261221025635-c320308c7e17
 	go.farcloser.world/integrity v0.0.0-20261221013456-0a39156ab8e9
 	go.farcloser.world/toml v0.0.0-20261221070842-637f51fefcb1
 	go.farcloser.world/trust v0.0.0-20261221071750-173b3ed94edb
 	go.farcloser.world/xhttp v0.0.0-20261223013743-af09ead96bf5
-	go.farcloser.world/xos v1.0.0-rc.1.0.20261219211101-e1e11aa9e593
+	go.farcloser.world/xos v1.0.0-rc.1.0.20261221044438-49066e2b8be1
 )
 
 require (
@@ -52,7 +52,7 @@ require (
 	github.com/oklog/ulid/v2 v2.1.2 // indirect
 	github.com/opencontainers/go-digest v1.0.0 // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
-	github.com/pierrec/lz4/v4 v4.1.35 // indirect
+	github.com/pierrec/lz4/v4 v4.2.0 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 // indirect
 	github.com/secure-systems-lab/go-securesystemslib v0.11.1 // indirect
