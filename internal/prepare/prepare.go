@@ -107,6 +107,9 @@ func (p Preparer) Tools(
 // to hold the tools named, the artifacts, and nothing else it does not hold
 // already. A name whose tool is not held is the launcher's, which has hermetic
 // fetch it when the name is first called. With no launcher, every tool is held.
+// On Windows too: a program of the MSYS runtime that calls a name reaches the
+// launcher with its arguments rewritten, and only a tool that is held has the
+// link such a program follows instead.
 func (p Preparer) Environment(
 	ctx context.Context,
 	owner project.Project,
@@ -114,7 +117,7 @@ func (p Preparer) Environment(
 	target platform.Platform,
 	needed []string,
 ) (string, error) {
-	if p.Launcher == "" {
+	if p.Launcher == "" || runtime.GOOS == windows {
 		return p.Tools(ctx, owner, lock, target)
 	}
 
@@ -533,16 +536,15 @@ func (p Preparer) link(owner project.Project, record index.Tools) (string, error
 // a name is never one that leads nowhere and lets the next directory of PATH
 // answer for it. On Windows every name is the launcher: a program reached
 // through a link there loses the libraries beside its file, and making the link
-// takes a privilege.
+// takes a privilege. A name the store holds has there, beside the launcher,
+// the link a program of the MSYS runtime follows instead ([beside]).
 func (p Preparer) settle(dir string, record index.Tools) error {
 	for _, name := range slices.Sorted(maps.Keys(record.Names)) {
 		entry := filepath.Join(dir, binName, name+exe())
-		direct := false
 
-		if runtime.GOOS != windows {
-			_, err := xos.Stat(record.Names[name].File)
-			direct = err == nil
-		}
+		_, absent := xos.Stat(record.Names[name].File)
+		held := absent == nil
+		direct := held && runtime.GOOS != windows
 
 		missing, linked := true, false
 
@@ -557,6 +559,10 @@ func (p Preparer) settle(dir string, record index.Tools) error {
 			err = replace(dir, entry, func(aside string) error { return os.Symlink(record.Names[name].File, aside) })
 		case !direct && (missing || linked):
 			err = p.launched(dir, entry)
+		}
+
+		if err == nil && runtime.GOOS == windows {
+			err = beside(dir, name, record.Names[name].File, held)
 		}
 
 		if err != nil {

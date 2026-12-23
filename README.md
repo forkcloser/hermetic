@@ -319,6 +319,18 @@ What is there, and holds:
   `[opt-out.tls-legacy]`, so that a first `add` from GitHub works; with
   `--system none` it writes no host, and the project settles for less with
   none until its manifest says so. A directory outside the project cannot be added.
+- On Windows, a shell of the MSYS runtime (the `bash` of Git for Windows)
+  rewrites the arguments of any program it starts that is not of that runtime:
+  what looks like a POSIX path becomes a Windows one, an `awk` or `sed`
+  pattern that starts with `/` included. In a project's environment a program
+  of the runtime that calls a name of the project reaches the name's file
+  directly, so one of its own (`awk`, `sed`, `grep` from the same Git for
+  Windows) receives its arguments as written, and a command there fetches
+  every tool of the project before it runs. What is typed in a shell of the
+  runtime outside the environment is that shell's to rewrite: `hermetic` and
+  the names in the directory of links are programs of Windows, so
+  `hermetic exec -- awk '/x/'` typed in Git Bash reaches `awk` rewritten
+  unless the shell is told not to (`MSYS_NO_PATHCONV=1`).
 - A description says what a release's files are called without a template
   language: `{version}`, `{major}` (the version's first number), `{tag}`, `{os}`,
   `{arch}`, `{ext}`, `{exe}`, the publisher's names for systems and

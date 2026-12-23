@@ -1,12 +1,17 @@
 package prepare_test
 
 import (
+	"bytes"
+	"encoding/binary"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sync"
 	"testing"
+	"time"
+	"unicode/utf16"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/fetch"
@@ -157,6 +162,34 @@ func recorded(t *testing.T, tools, name string) string {
 	return record.Names[name].File
 }
 
+// followed is the file a program of the MSYS runtime reaches by a name of a
+// tools directory on Windows: the target of the link beside the launcher, in
+// the runtime's own format.
+func followed(t *testing.T, tools, name string) string {
+	t.Helper()
+
+	read, err := os.ReadFile(filepath.Join(tools, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	target, linked := bytes.CutPrefix(read, []byte("!<symlink>\xff\xfe"))
+	if !linked || len(target)%2 != 0 {
+		t.Fatalf("%s is no link of the MSYS runtime: %q", name, read)
+	}
+
+	units := make([]uint16, len(target)/2)
+	for unit := range units {
+		units[unit] = binary.LittleEndian.Uint16(target[2*unit:])
+	}
+
+	if len(units) == 0 || units[len(units)-1] != 0 {
+		t.Fatalf("the link %s does not end its target: %q", name, read)
+	}
+
+	return string(utf16.Decode(units[:len(units)-1]))
+}
+
 func openStore(t *testing.T) *store.Store {
 	t.Helper()
 
@@ -203,8 +236,22 @@ func TestTools(t *testing.T) {
 		}
 	}
 
-	if items, listErr := os.ReadDir(tools); listErr != nil || len(items) != 2 {
-		t.Errorf("the tools directory holds %d entries, %v; want the two names", len(items), listErr)
+	// On Windows each name has, beside the launcher, the link a program of the
+	// MSYS runtime follows to the tool's file.
+	entries := 2
+
+	if runtime.GOOS == "windows" {
+		entries = 4
+
+		for _, name := range []string{"fmt", "query"} {
+			if got, want := followed(t, tools, name), recorded(t, tools, name); got != want {
+				t.Errorf("the link beside %s leads to %q; want %q", name, got, want)
+			}
+		}
+	}
+
+	if items, listErr := os.ReadDir(tools); listErr != nil || len(items) != entries {
+		t.Errorf("the tools directory holds %d entries, %v; want %d", len(items), listErr, entries)
 	}
 
 	again, err := rigged.preparer.Tools(t.Context(), rigged.project, rigged.lock, rigged.linux)
@@ -220,10 +267,43 @@ func TestTools(t *testing.T) {
 	}
 }
 
+// On Windows a command about to run holds every tool: a program of the MSYS
+// runtime reaches a name's file by the link beside the launcher, which is
+// there only for a tool the store holds.
+func TestEnvironmentOnWindowsHoldsEveryTool(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS != "windows" {
+		t.Skip("elsewhere a tool is fetched when its name is first called")
+	}
+
+	rigged := newRig(t)
+
+	tools, err := rigged.preparer.Environment(t.Context(), rigged.project, rigged.lock, rigged.linux, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, path := range map[string]string{"fmt": fmtAsset, "query": queryAsset} {
+		// Once for the lock, and once for the directory.
+		if got := rigged.publisher.Requests(path); got != 2 {
+			t.Errorf("%s was fetched %d times, want 2", path, got)
+		}
+
+		if got, want := followed(t, tools, name), recorded(t, tools, name); got != want {
+			t.Errorf("the link beside %s leads to %q; want %q", name, got, want)
+		}
+	}
+}
+
 // A command about to run fetches nothing its variables do not refer to: a name
 // is the launcher's until it is called, and its tool's once that was fetched.
 func TestEnvironmentFetchesAToolWhenItsNameIsCalled(t *testing.T) {
 	t.Parallel()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("on Windows a command holds every tool before it runs")
+	}
 
 	rigged := newRig(t)
 
@@ -286,6 +366,66 @@ func TestEnvironmentFetchesAToolWhenItsNameIsCalled(t *testing.T) {
 		if got := named(t, tools, "query"); got != "query for linux" {
 			t.Errorf("with every tool held, query holds %q; want its tool", got)
 		}
+	}
+}
+
+// A name whose tool a prune took is fetched again when it is called, and the
+// directory is then as the store is: the name called has its tool, and the
+// other, whose tool is gone still, is the launcher and nothing else.
+func TestANameIsFetchedAgainAfterAPrune(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+
+	tools, err := rigged.preparer.Tools(t.Context(), rigged.project, rigged.lock, rigged.linux)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	removed, err := rigged.preparer.Store.Prune(t.Context(), nil, time.Now().Add(time.Hour), false)
+	if err != nil || removed.Trees != 2 {
+		t.Fatalf("Prune = %+v, %v; want the two trees removed", removed, err)
+	}
+
+	file, err := rigged.preparer.Held(t.Context(), tools, "fmt")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if read, readErr := os.ReadFile(
+		file,
+	); readErr != nil || string(read) != "fmt for linux" ||
+		file != recorded(t, tools, "fmt") {
+		t.Errorf("fmt, called after the prune, is %s, which holds %q, %v", file, read, readErr)
+	}
+
+	// Once for the lock, once for the directory, and once more for fmt alone.
+	if fetched, spared := rigged.publisher.Requests(fmtAsset), rigged.publisher.Requests(queryAsset); fetched != 3 ||
+		spared != 2 {
+		t.Errorf("after fmt was called, fmt was fetched %d times and query %d; want 3 and 2", fetched, spared)
+	}
+
+	if got := named(t, tools, "query"); got != launched {
+		t.Errorf("query, whose tool is gone, holds %q; want the launcher", got)
+	}
+
+	if runtime.GOOS != "windows" {
+		if got := named(t, tools, "fmt"); got != "fmt for linux" {
+			t.Errorf("after its call, fmt holds %q; want its tool", got)
+		}
+
+		return
+	}
+
+	// On Windows the link of the MSYS runtime follows the tool: back beside
+	// fmt, and gone from beside query, where it would lead nowhere and hide
+	// the launcher.
+	if got, want := followed(t, tools, "fmt"), recorded(t, tools, "fmt"); got != want {
+		t.Errorf("the link beside fmt leads to %q; want %q", got, want)
+	}
+
+	if _, err = os.Lstat(filepath.Join(tools, "query")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the link beside query, whose tool is gone: %v; want none", err)
 	}
 }
 
