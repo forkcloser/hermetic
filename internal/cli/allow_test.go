@@ -33,10 +33,8 @@ func installed(t *testing.T) string {
 
 // itself puts this test binary in dir under hermetic's name, and returns where.
 //
-// It is linked, not written: a file this process has open for writing while
-// another test starts a child is open in that child too, and running it then
-// fails with "text file busy". A copy is what is left where the two
-// directories are not on one file system.
+// It is linked where the two directories are on one file system, and copied
+// where they are not.
 func itself(t *testing.T, dir string) string {
 	t.Helper()
 
@@ -50,9 +48,7 @@ func itself(t *testing.T, dir string) string {
 		t.Fatal(err)
 	}
 
-	if err = os.WriteFile(placed, self, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	tooltest.Write(t, placed, self)
 
 	return placed
 }
@@ -104,13 +100,8 @@ func TestATypedNameRunsSealedOnceTheProjectIsAllowed(t *testing.T) {
 
 	// What the name means when hermetic stands aside.
 	elsewhere := t.TempDir()
-	if err := os.WriteFile(
-		filepath.Join(elsewhere, "greet"+tooltest.Exe()),
-		tooltest.Program(t, "#!/bin/sh\necho elsewhere\n"),
-		0o755,
-	); err != nil {
-		t.Fatal(err)
-	}
+	tooltest.Write(t, filepath.Join(elsewhere, "greet"+tooltest.Exe()),
+		tooltest.Program(t, "#!/bin/sh\necho elsewhere\n"))
 
 	within := filepath.Join(rigged.project, "deep", "inside")
 	if err := os.MkdirAll(within, 0o755); err != nil {
@@ -214,13 +205,8 @@ func TestANameIsLinkedBeforeTheProjectIsAllowed(t *testing.T) {
 	typed := filepath.Join(links, "greet"+tooltest.Exe())
 
 	elsewhere := t.TempDir()
-	if err := os.WriteFile(
-		filepath.Join(elsewhere, "greet"+tooltest.Exe()),
-		tooltest.Program(t, "#!/bin/sh\necho elsewhere\n"),
-		0o755,
-	); err != nil {
-		t.Fatal(err)
-	}
+	tooltest.Write(t, filepath.Join(elsewhere, "greet"+tooltest.Exe()),
+		tooltest.Program(t, "#!/bin/sh\necho elsewhere\n"))
 
 	path := "PATH=" + links + string(os.PathListSeparator) + elsewhere + basePath()
 	caller := rigged.environ(path)

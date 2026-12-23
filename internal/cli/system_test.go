@@ -218,13 +218,8 @@ func TestAProgramAHostMayLackIsFoundFromTheDayItIsThere(t *testing.T) {
 	links := filepath.Join(rigged.home, "bin")
 
 	elsewhere := t.TempDir()
-	if err := os.WriteFile(
-		filepath.Join(elsewhere, "maybe"+tooltest.Exe()),
-		tooltest.Program(t, "#!/bin/sh\necho elsewhere\n"),
-		0o755,
-	); err != nil {
-		t.Fatal(err)
-	}
+	tooltest.Write(t, filepath.Join(elsewhere, "maybe"+tooltest.Exe()),
+		tooltest.Program(t, "#!/bin/sh\necho elsewhere\n"))
 
 	path := "PATH=" + links + string(os.PathListSeparator) + elsewhere + basePath()
 	asked := append([]string{asHermetic + "=1"}, rigged.environ(path)...)
@@ -256,9 +251,7 @@ func TestAProgramAHostMayLackIsFoundFromTheDayItIsThere(t *testing.T) {
 
 	lacked("on a host that lacks it")
 
-	if err := os.WriteFile(maybe, tooltest.Program(t, "#!/bin/sh\necho here\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	tooltest.Write(t, maybe, tooltest.Program(t, "#!/bin/sh\necho here\n"))
 
 	for range 2 {
 		for called, ran := range map[string]outcome{
