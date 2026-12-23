@@ -56,6 +56,9 @@ requires = { hermetic = ">= 0.3.0" }
 
 # A host that has less than the hybrid key exchange: said once, for every
 # package, with why. No other host is held to less.
+[opt-out.tls-classical]
+"tmaproduction.blob.core.windows.net" = "it has no hybrid key exchange"
+
 [opt-out.tls-legacy]
 "github.com" = "it has neither a hybrid key exchange nor a long curve"
 "api.github.com" = "it has neither a hybrid key exchange nor a long curve"
@@ -315,10 +318,14 @@ What is there, and holds:
   project's. It runs from the day the host has the file. `allow` and `list` say
   which those are. `init` writes a default set (a shell, `sed`, `grep`,
   `awk`, `diff`, `cmp`, `git`, and on macOS what signs), or none with
-  `--system none`. With the default set it also writes GitHub's two hosts under
-  `[opt-out.tls-legacy]`, so that a first `add` from GitHub works; with
-  `--system none` it writes no host, and the project settles for less with
-  none until its manifest says so. A directory outside the project cannot be added.
+  `--system none`. With the default set it also writes GitHub's hosts that
+  have no hybrid key exchange, each held to the most it has, so that a first
+  `add` from GitHub works: `github.com` and `api.github.com` under
+  `[opt-out.tls-legacy]`, and under `[opt-out.tls-classical]` the host GitHub
+  serves attestations from when it does not answer with them itself
+  (`tmaproduction.blob.core.windows.net`). With `--system none` it writes no
+  host, and the project settles for less with none until its manifest says so.
+  A directory outside the project cannot be added.
 - On Windows, a shell of the MSYS runtime (the `bash` of Git for Windows)
   rewrites the arguments of any program it starts that is not of that runtime:
   what looks like a POSIX path becomes a Windows one, an `awk` or `sed`
