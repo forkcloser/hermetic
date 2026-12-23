@@ -675,7 +675,18 @@ opt-out. None of them changes a requirement (principle 12).
   else, no hybrid and no long curve, which is below xhttp's classical level.
   Until GitHub offers better, a project that takes anything from GitHub names
   the two under `[opt-out.tls-legacy]`, once, and `list` says so; the hosts
-  that serve the files themselves stay at the hybrid level.
+  that serve the files themselves stay at the hybrid level. A third host has
+  no hybrid either: `tmaproduction.blob.core.windows.net`, which the API names
+  as where an attestation's bundle is when it does not answer with the bundle
+  itself. Tried on 2026-12-23 with hermetic's own client, a request at each
+  level: at the hybrid level the host ends the connection during the
+  handshake, with no alert; at the classical level, whose hello offers the
+  three hybrids, P-384 and P-521, the handshake ends on P-384 under TLS 1.3
+  and the host answers. Offered one exchange at a time, it takes P-384 and
+  P-256 and ends the connection on each hybrid, on P-521 and on X25519: that
+  says what the host has, and the request at the level says the level reaches
+  it. So the project names it under `[opt-out.tls-classical]`. `init` writes
+  the three.
 - **A forge credential in every recipe's environment.** Passed only where the
   project asks (R17).
 

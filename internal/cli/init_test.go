@@ -100,11 +100,14 @@ func TestInitMakesADirectoryAProject(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The platforms as listed, GitHub's two hosts held to what they have, then
-	// a shell, the text tools, git and what signs on macOS, for each operating
-	// system that has them.
+	// The platforms as listed, GitHub's hosts with no hybrid key exchange, each
+	// held to the most it has, then a shell, the text tools, git and what signs
+	// on macOS, for each operating system that has them.
 	want := `schema = 1
 platforms = ["linux/amd64", "darwin/arm64"]
+
+[opt-out.tls-classical]
+"tmaproduction.blob.core.windows.net" = "it has no hybrid key exchange"
 
 [opt-out.tls-legacy]
 "api.github.com" = "it has neither a hybrid key exchange nor a long curve"
@@ -145,7 +148,8 @@ sh = "/bin/sh"
 		listed = "git\t/usr/bin/git\tthe host's\tvouched for by nothing\n"
 	}
 
-	hosts := "api.github.com\ta host\tgives up tls-legacy\ngithub.com\ta host\tgives up tls-legacy\n"
+	hosts := "api.github.com\ta host\tgives up tls-legacy\ngithub.com\ta host\tgives up tls-legacy\n" +
+		"tmaproduction.blob.core.windows.net\ta host\tgives up tls-classical\n"
 
 	if ran := made.run(made.dir, nil, "list"); ran.status != 0 || ran.stderr != "" ||
 		!strings.Contains(ran.stdout, listed) || !strings.HasSuffix(ran.stdout, hosts) ||
@@ -156,6 +160,9 @@ sh = "/bin/sh"
 
 // githubHosts is the table init writes for GitHub's hosts.
 const githubHosts = `
+[opt-out.tls-classical]
+"tmaproduction.blob.core.windows.net" = "it has no hybrid key exchange"
+
 [opt-out.tls-legacy]
 "api.github.com" = "it has neither a hybrid key exchange nor a long curve"
 "github.com" = "it has neither a hybrid key exchange nor a long curve"

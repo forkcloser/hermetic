@@ -119,26 +119,33 @@ func (a App) unclaimed(named string) (string, error) {
 // with.
 const (
 	// systemDefault is a shell, the text tools a script takes for granted, git,
-	// and on macOS what signs and packages; and GitHub's two hosts, held to
-	// what they have.
+	// and on macOS what signs and packages; and GitHub's hosts that have no
+	// hybrid key exchange, each held to the most it has.
 	systemDefault = "default"
 	// systemNone is none: the project runs what it pins and nothing else, and
 	// settles for less with no host.
 	systemNone = "none"
 )
 
-// settledHosts is the manifest's table for the hosts a project takes a
-// release from that have no hybrid key exchange: GitHub's own, and its API's.
-// The hosts that serve the files have one, and are not named.
+// settledHosts is the manifest's tables for the hosts a project takes a
+// release from that have no hybrid key exchange, each held to the most it has:
+// where GitHub serves the attestations it does not answer itself, which has a
+// long curve; GitHub's own and its API's, which have none. The hosts that
+// serve the files have a hybrid, and are not named.
 func settledHosts(profile string) string {
 	if profile != systemDefault {
 		return ""
 	}
 
-	const why = `it has neither a hybrid key exchange nor a long curve`
+	const (
+		long  = `it has no hybrid key exchange`
+		short = `it has neither a hybrid key exchange nor a long curve`
+	)
 
-	return "\n[opt-out." + manifest.OptOutTLSLegacy + "]\n" +
-		`"api.github.com" = "` + why + "\"\n" + `"github.com" = "` + why + "\"\n"
+	return "\n[opt-out." + manifest.OptOutTLSClassical + "]\n" +
+		`"tmaproduction.blob.core.windows.net" = "` + long + "\"\n" +
+		"\n[opt-out." + manifest.OptOutTLSLegacy + "]\n" +
+		`"api.github.com" = "` + short + "\"\n" + `"github.com" = "` + short + "\"\n"
 }
 
 // hostPrograms is the default set, by operating system: the files as the
