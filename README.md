@@ -36,6 +36,7 @@ hermetic update [<tool>[@<v>]…]    take the latest version past the cooldown, 
 hermetic outdated                  what update would take, and changes nothing
 hermetic install                   fetch what the lock names for this host
 hermetic exec [--explain] -- …     run a command in the sealed environment
+hermetic env                       what makes the shell that evaluates it sealed
 hermetic list                      the project's tools: what each gives up, what vouches for it;
                                    and the host's programs it runs by name
 hermetic show <tool>               everything the manifest and the lock say of one
@@ -339,6 +340,14 @@ What is there, and holds:
   the caller is one (the variables GitHub sets by default, none a credential); the
   project's `pass-env`; the project's `env`. `exec --explain` lists each variable
   and its layer, without the values taken from the caller.
+- `hermetic env` writes what turns the environment of the POSIX shell that
+  evaluates it into the sealed one (`eval "$(hermetic env)"`, in a shell started
+  for it): each variable to unset, each to set, and nothing of what the seal
+  passes, which stays as it is and whose value is never written. `--json` gives
+  an editor, or any other shell, the same as `set`, `pass` and `unset`. A
+  variable a shell has no way to name stays, and `env` says which. On Windows
+  `env` writes with `--json` alone: a POSIX shell there keeps a `PATH` of its
+  own form, and nothing is written yet for PowerShell.
 - `PATH` is the project's tools, then the directories of the project its manifest
   adds, and nothing of the operating system. A program of the host a project runs
   is named in its manifest with the one file it is, by operating system

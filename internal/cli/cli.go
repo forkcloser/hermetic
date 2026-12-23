@@ -112,6 +112,11 @@ const usage = `usage:
   hermetic install [--offline]     fetch what the lock names for this host
   hermetic exec [--offline] [--explain] -- <command> [<argument>…]
                                    run a command in the sealed environment
+  hermetic env [--offline] [--json]
+                                   what turns the environment of the shell that
+                                   evaluates it into the sealed one: what to
+                                   unset and what to set, and no value of the
+                                   caller's
   hermetic allow                   show what the manifest decides for the names it
                                    provides, and let them be typed: each runs
                                    sealed, as under exec, wherever in the project
@@ -334,6 +339,8 @@ func (a App) dispatch(ctx context.Context) error {
 		return a.linking(a.install(ctx, arguments))
 	case "exec":
 		return a.exec(ctx, arguments)
+	case "env":
+		return a.env(ctx, arguments)
 	case "list":
 		return a.list(arguments)
 	case "show":

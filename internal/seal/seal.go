@@ -130,6 +130,30 @@ func Environment(rules Rules, caller []string, goos string) []Variable {
 	return variables
 }
 
+// Dropped is the names of the caller's variables a sealed environment does not
+// hold, sorted, each once: what a caller unsets to make its own environment
+// that one.
+func Dropped(sealed []Variable, caller []string, goos string) []string {
+	same := sameName(goos)
+
+	var dropped []string
+
+	for _, entry := range caller {
+		name, _, found := strings.Cut(entry, "=")
+		if !found || name == "" {
+			continue
+		}
+
+		if !slices.ContainsFunc(sealed, func(kept Variable) bool { return same(kept.Name, name) }) {
+			dropped = append(dropped, name)
+		}
+	}
+
+	slices.Sort(dropped)
+
+	return slices.Compact(dropped)
+}
+
 // Unsealed is the caller's environment, in the form of [os.Environ], with the
 // variables the rules set on top: what a tool that serves its caller, and not a
 // build, runs in. Nothing else of the rules applies: every variable of the
