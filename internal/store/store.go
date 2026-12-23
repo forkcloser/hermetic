@@ -58,6 +58,9 @@ var (
 	// ErrTooLarge is the error for an archive that unpacks to more than the
 	// store's [Limits] allow.
 	ErrTooLarge = errors.New("archive too large")
+	// ErrPlace is the error for a place of the store that something other than
+	// a directory is at.
+	ErrPlace = errors.New("not a place for a store")
 )
 
 const (
@@ -101,10 +104,7 @@ type Places struct {
 func Open(places Places, limits Limits) (*Store, error) {
 	opened := &Store{places: places, limits: limits.orDefaults()}
 
-	for _, each := range []string{
-		opened.kind(blobs), opened.kind(trees), opened.temporary(blobs), opened.temporary(trees),
-		filepath.Join(places.Verified, blobs), filepath.Join(places.Verified, trees),
-	} {
+	for _, each := range opened.directories() {
 		if err := os.MkdirAll(each, directoryMode); err != nil {
 			return nil, fmt.Errorf("create the store: %w", err)
 		}
@@ -121,6 +121,36 @@ func Open(places Places, limits Limits) (*Store, error) {
 	}
 
 	return opened, nil
+}
+
+// directories is every directory a store keeps its entries, its temporary
+// files and its records in.
+func (s *Store) directories() []string {
+	return []string{
+		s.kind(blobs), s.kind(trees), s.temporary(blobs), s.temporary(trees),
+		filepath.Join(s.places.Verified, blobs), filepath.Join(s.places.Verified, trees),
+	}
+}
+
+// Check looks at where a store is, and makes and changes nothing: what is
+// there of its directories is a directory. One that is not there is not wrong,
+// [Open] makes it.
+func Check(places Places) error {
+	looked := &Store{places: places}
+
+	for _, each := range looked.directories() {
+		found, err := os.Lstat(each)
+
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return fmt.Errorf("look at the store: %w", err)
+		case !found.IsDir():
+			return fmt.Errorf("%w: %s is not a directory", ErrPlace, each)
+		}
+	}
+
+	return nil
 }
 
 // base is the directory given for the blobs or for the trees.

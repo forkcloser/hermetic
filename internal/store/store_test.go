@@ -1798,3 +1798,48 @@ func TestPruningsAtOnceLeaveNoRecordOfWhatIsGone(t *testing.T) {
 		}
 	}
 }
+
+// Check looks and makes nothing: a store not made yet is not wrong, and is not
+// there afterwards either; a place of it that a file is at is refused.
+func TestCheckLooksAtAStoreWithoutMakingIt(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	places := store.Places{
+		Trees: filepath.Join(
+			dir,
+			"store",
+		),
+		Blobs:    filepath.Join(dir, "store"),
+		Verified: filepath.Join(dir, "verified"),
+	}
+
+	if err := store.Check(places); err != nil {
+		t.Errorf("Check of a store not made yet = %v", err)
+	}
+
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+		t.Errorf("Check left %v, %v; want nothing made", left, err)
+	}
+
+	if _, err := store.Open(places, store.Limits{}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.Check(places); err != nil {
+		t.Errorf("Check of a store that opened = %v", err)
+	}
+
+	taken := store.Places{Trees: filepath.Join(dir, "taken"), Blobs: places.Blobs, Verified: places.Verified}
+
+	if err := errors.Join(
+		os.MkdirAll(taken.Trees, 0o755),
+		os.WriteFile(filepath.Join(taken.Trees, "trees"), []byte("a file"), 0o600),
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.Check(taken); !errors.Is(err, store.ErrPlace) {
+		t.Errorf("Check, with a file where the trees are kept = %v, want %v", err, store.ErrPlace)
+	}
+}

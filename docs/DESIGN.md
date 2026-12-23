@@ -426,7 +426,8 @@ an approved name excepted (R7).
   tool.
 - Links in `$HERMETIC_HOME/bin` are symbolic links to `libexec/hermetic-launch`, hard
   links on Windows. `prepare` adds a link when an allowed project or the global
-  manifest first provides a name; `doctor` removes those nothing provides.
+  manifest first provides a name; `doctor` removes those nothing provides
+  (not built: the root keeps no record of which project a link was made for).
 
 ## Store
 

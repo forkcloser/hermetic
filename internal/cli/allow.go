@@ -31,6 +31,8 @@ var ErrLinks = errors.New("allowed, and not every name could be linked")
 
 const (
 	launcherName = "hermetic-launch"
+	// windows is Windows as the Go toolchain names it.
+	windows = "windows"
 	// windowsExe is what the name of a program's file ends with on Windows.
 	windowsExe     = ".exe"
 	executableMode = 0o700
@@ -175,7 +177,7 @@ func (a App) allow(arguments []string) error {
 
 	failed := a.link(settings.Root, names(found.Manifest))
 	if len(failed) == 0 {
-		a.onPath(settings.Root.Links())
+		a.offPath(settings.Root.Links())
 
 		return nil
 	}
@@ -188,16 +190,11 @@ func (a App) allow(arguments []string) error {
 	return fmt.Errorf("%w: %d of them; hermetic exec runs them all the same", ErrLinks, len(failed))
 }
 
-// onPath says where the links are when the caller's PATH does not hold them.
-func (a App) onPath(links string) {
-	for _, entry := range a.Environ {
-		if value, isPath := strings.CutPrefix(entry, "PATH="); isPath &&
-			slices.Contains(filepath.SplitList(value), links) {
-			return
-		}
+// offPath says where the links are when the caller's PATH does not hold them.
+func (a App) offPath(links string) {
+	if !onPath(a.Environ, links) {
+		fmt.Fprintf(a.Stderr, "the names are linked in %s, which is not on PATH\n", links)
 	}
-
-	fmt.Fprintf(a.Stderr, "the names are linked in %s, which is not on PATH\n", links)
 }
 
 // link installs the launcher in the root and links each name to it, and returns
@@ -235,19 +232,13 @@ func (a App) launcher(kept root.Root) (string, error) {
 		return "", fmt.Errorf("install the launcher: %w", err)
 	}
 
-	file := launcherName
-	if runtime.GOOS == "windows" {
-		file += windowsExe
-	}
-
-	shipped := filepath.Join(filepath.Dir(self), file)
+	installed := installedLauncher(kept)
+	shipped := filepath.Join(filepath.Dir(self), filepath.Base(installed))
 
 	content, err := xos.ReadFile(shipped) // #nosec G304 -- the launcher installed beside this executable.
 	if err != nil {
 		return "", fmt.Errorf("install the launcher, which ships beside hermetic: %w", err)
 	}
-
-	installed := filepath.Join(kept.Launcher(), file)
 
 	if err = write(installed, content, executableMode); err != nil {
 		return "", err
@@ -570,7 +561,7 @@ func (a App) shipped() string {
 	}
 
 	file := launcherName
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == windows {
 		file += windowsExe
 	}
 

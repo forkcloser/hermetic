@@ -46,3 +46,33 @@ func linkName(launcher, path string) error {
 
 	return nil
 }
+
+// linkedNames is the names of the links directory hermetic made: its symbolic
+// links. Any other file there is somebody's.
+func linkedNames(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("read the links directory: %w", err)
+	}
+
+	var names []string
+
+	for _, entry := range entries {
+		if entry.Type()&fs.ModeSymlink != 0 {
+			names = append(names, entry.Name())
+		}
+	}
+
+	return names, nil
+}
+
+// leads reports whether the link of a name is one to the launcher.
+func leads(launcher, path string) bool {
+	target, err := os.Readlink(path)
+
+	return err == nil && target == launcher
+}
