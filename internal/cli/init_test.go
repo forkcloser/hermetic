@@ -26,15 +26,10 @@ type fresh struct {
 func newFresh(t *testing.T) fresh {
 	t.Helper()
 
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	home := t.TempDir()
 	storetest.Writable(t, home)
 
-	return fresh{t: t, dir: dir, home: home}
+	return fresh{t: t, dir: outside(t), home: home}
 }
 
 // run runs the command line in a directory, with more environment.

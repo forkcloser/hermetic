@@ -99,7 +99,7 @@ func TestATypedNameRunsSealedOnceTheProjectIsAllowed(t *testing.T) {
 	typed := filepath.Join(links, "greet"+tooltest.Exe())
 
 	// What the name means when hermetic stands aside.
-	elsewhere := t.TempDir()
+	elsewhere := outside(t)
 	tooltest.Write(t, filepath.Join(elsewhere, "greet"+tooltest.Exe()),
 		tooltest.Program(t, "#!/bin/sh\necho elsewhere\n"))
 
@@ -204,7 +204,7 @@ func TestANameIsLinkedBeforeTheProjectIsAllowed(t *testing.T) {
 	links := filepath.Join(rigged.home, "bin")
 	typed := filepath.Join(links, "greet"+tooltest.Exe())
 
-	elsewhere := t.TempDir()
+	elsewhere := outside(t)
 	tooltest.Write(t, filepath.Join(elsewhere, "greet"+tooltest.Exe()),
 		tooltest.Program(t, "#!/bin/sh\necho elsewhere\n"))
 

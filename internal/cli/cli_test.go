@@ -479,11 +479,29 @@ func TestExec(t *testing.T) {
 	}
 }
 
+// outside is a directory that is in no project, whatever is above it: a
+// repository of its own with no manifest, where the search for a project stops.
+// The temporary directory tests are given may itself be inside a project.
+func outside(t *testing.T) string {
+	t.Helper()
+
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err = os.Mkdir(filepath.Join(dir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	return dir
+}
+
 func TestRefusals(t *testing.T) {
 	t.Parallel()
 
 	rigged := newRig(t)
-	elsewhere := t.TempDir()
+	elsewhere := outside(t)
 
 	for title, test := range map[string]struct {
 		environ []string

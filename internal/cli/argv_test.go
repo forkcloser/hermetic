@@ -25,7 +25,7 @@ func TestAProgramALauncherStartsIsStartedByItsPath(t *testing.T) {
 
 	rigged := newRig(t)
 
-	host := t.TempDir()
+	host := outside(t)
 	program := filepath.Join(host, "show"+tooltest.Exe())
 
 	tooltest.Write(t, program, tooltest.Compiled(t, showsItsName))
