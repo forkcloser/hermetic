@@ -125,6 +125,60 @@ func TestFindStopsAtTheRepository(t *testing.T) {
 	}
 }
 
+// The global manifest of a root is in the root's own directory, with its lock
+// beside it and no directory of its own, and is bound to that directory: a
+// repository the directory happens to be in is not its.
+func TestTheGlobalManifestIsInTheDirectoryItself(t *testing.T) {
+	t.Parallel()
+
+	files := newTree(t)
+	files.directory("repo", ".git")
+	config := files.directory("repo", "config")
+
+	if found, err := project.Global(config); !errors.Is(err, project.ErrNoGlobal) {
+		t.Errorf("Global, with no manifest = %q, %v; want ErrNoGlobal", found.Dir, err)
+	}
+
+	if found, err := project.Global(files.path("nowhere")); !errors.Is(err, project.ErrNoGlobal) {
+		t.Errorf("Global, with no directory = %q, %v; want ErrNoGlobal", found.Dir, err)
+	}
+
+	// A project's manifest there is not the global one.
+	files.manifest("repo", "config")
+
+	if found, err := project.Global(config); !errors.Is(err, project.ErrNoGlobal) {
+		t.Errorf("Global, with a project's manifest alone = %q, %v; want ErrNoGlobal", found.Dir, err)
+	}
+
+	files.write(minimal+"\n[[include]]\npath = \"more/tools.toml\"\n", "repo", "config", manifest.File)
+	files.write(minimal, "repo", "config", "more", "tools.toml")
+
+	found, err := project.Global(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !found.Global || found.Dir != config || found.Repository != config {
+		t.Errorf("Global = %+v; want the directory, bound to itself", found)
+	}
+
+	if found.ManifestPath() != filepath.Join(config, manifest.File) ||
+		found.LockPath() != filepath.Join(config, lockfile.File) {
+		t.Errorf("the global manifest and its lock are %s and %s; want them in %s",
+			found.ManifestPath(), found.LockPath(), config)
+	}
+
+	if len(found.Units) != 2 || found.Units[0].ManifestPath != filepath.Join(config, "more", "tools.toml") {
+		t.Errorf("the units of a global manifest that includes one: %+v", found.Units)
+	}
+
+	// The directory's own project is still found as any is.
+	if theirs, err := project.Find(config, ""); err != nil || theirs.Global ||
+		theirs.Repository != files.path("repo", ".git") {
+		t.Errorf("Find, where a global manifest is too = %+v, %v", theirs, err)
+	}
+}
+
 func TestAWorktreeIsBoundToItsRepository(t *testing.T) {
 	t.Parallel()
 

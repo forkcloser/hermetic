@@ -4,7 +4,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -19,9 +18,8 @@ import (
 
 // anywhere parses a command's arguments with its flags written before, between
 // or after the others, and returns those that are not flags.
-func anywhere(command string, arguments []string, define func(*flag.FlagSet)) ([]string, error) {
-	set := flag.NewFlagSet(command, flag.ContinueOnError)
-	set.SetOutput(io.Discard)
+func (a App) anywhere(command string, arguments []string, define func(*flag.FlagSet)) ([]string, error) {
+	set := a.flagSet(command)
 	define(set)
 
 	var rest []string
@@ -59,12 +57,12 @@ type asked struct {
 }
 
 // readAdd reads the command line of add.
-func readAdd(arguments []string) (asked, error) {
+func (a App) readAdd(arguments []string) (asked, error) {
 	read := asked{optOut: map[string]string{}, exclude: map[string]string{}}
 
 	var bad error
 
-	rest, err := anywhere("add", arguments, func(set *flag.FlagSet) {
+	rest, err := a.anywhere("add", arguments, func(set *flag.FlagSet) {
 		set.StringVar(&read.name, "name", "", "the tool's name in the project")
 		set.StringVar(&read.signer, "signer", "", "a signing workflow trusted outside the repository")
 		set.Func("exclude", "a platform the tool is not for, and why: <platform>=<why>", func(value string) error {
@@ -222,7 +220,7 @@ func (a asked) excluded(project []platform.Platform) (map[platform.Platform]stri
 }
 
 func (a App) add(ctx context.Context, arguments []string) error {
-	read, err := readAdd(arguments)
+	read, err := a.readAdd(arguments)
 	if err != nil {
 		return err
 	}
@@ -384,7 +382,7 @@ func (a App) added(name string, added resolve.Added, resolver resolve.Resolver, 
 }
 
 func (a App) remove(ctx context.Context, arguments []string) error {
-	rest, err := flags("remove", arguments, nil)
+	rest, err := a.flags("remove", arguments, nil)
 	if err != nil || len(rest) != 1 {
 		return errUsage
 	}

@@ -15,11 +15,17 @@ import (
 	"github.com/forkcloser/hermetic/internal/locate"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
+	"github.com/forkcloser/hermetic/internal/project"
 	"github.com/forkcloser/hermetic/internal/root"
 )
 
-// ErrProject is the error for a project started where there is one already.
-var ErrProject = errors.New("there is a project here already")
+var (
+	// ErrProject is the error for a project started where there is one already.
+	ErrProject = errors.New("there is a project here already")
+	// ErrGlobal is the error for a global manifest started in a root that has
+	// one.
+	ErrGlobal = errors.New("the root has a global manifest already")
+)
 
 // projectDirectoryMode is the mode of the directory a manifest is in: a
 // directory of the working tree, read like any of the project's sources.
@@ -31,7 +37,7 @@ const projectDirectoryMode = 0o755
 func (a App) start(ctx context.Context, arguments []string) error {
 	listed, profile := "", systemDefault
 
-	rest, err := flags("init", arguments, func(set *flag.FlagSet) {
+	rest, err := a.flags("init", arguments, func(set *flag.FlagSet) {
 		set.StringVar(&listed, "platforms", "", "")
 		set.StringVar(&profile, "system", systemDefault, "")
 	})
@@ -49,14 +55,20 @@ func (a App) start(ctx context.Context, arguments []string) error {
 		return err
 	}
 
-	dir, err := a.unclaimed(settings.Project)
+	path, dir, err := a.starting(settings)
 	if err != nil {
 		return err
 	}
 
-	repository, err := locate.Repository(dir)
-	if err != nil {
-		return err
+	// The lock on its writing is named after what the manifest is bound to: a
+	// project's repository, and for the global manifest the root's own
+	// directory.
+	repository := dir
+
+	if !a.global() {
+		if repository, err = locate.Repository(dir); err != nil {
+			return err
+		}
 	}
 
 	done, err := writing(ctx, settings.Root.Writing(repository, dir))
@@ -66,15 +78,19 @@ func (a App) start(ctx context.Context, arguments []string) error {
 
 	defer done()
 
-	path := locate.ManifestPath(dir)
-
 	// Looked at again under the lock: another init may have written it since.
 	if _, err = os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("%w: %s", ErrProject, path)
+		return fmt.Errorf("%w: %s", a.started(), path)
 	}
 
-	// #nosec G301 -- a directory of the working tree, read like the project's sources.
-	if err = os.MkdirAll(filepath.Dir(path), projectDirectoryMode); err != nil {
+	// The root's own directory is its principal's alone; a project's is a
+	// directory of the working tree, read like the project's sources.
+	mode := os.FileMode(projectDirectoryMode)
+	if a.global() {
+		mode = stateDirectoryMode
+	}
+
+	if err = os.MkdirAll(filepath.Dir(path), mode); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 
@@ -85,6 +101,36 @@ func (a App) start(ctx context.Context, arguments []string) error {
 	fmt.Fprintf(a.Stdout, "%s\n", path)
 
 	return nil
+}
+
+// started is the error for a manifest that is there already.
+func (a App) started() error {
+	if a.global() {
+		return ErrGlobal
+	}
+
+	return ErrProject
+}
+
+// starting is the manifest init is about to write, which is not there yet, and
+// the directory it makes a project of: the root's own for its global manifest.
+func (a App) starting(settings root.Settings) (path, dir string, err error) {
+	if a.global() {
+		dir = settings.Root.Config()
+		path = project.GlobalManifestPath(dir)
+
+		if _, err = os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+			return "", "", fmt.Errorf("%w: %s", ErrGlobal, path)
+		}
+
+		return path, dir, nil
+	}
+
+	if dir, err = a.unclaimed(settings.Project); err != nil {
+		return "", "", err
+	}
+
+	return locate.ManifestPath(dir), dir, nil
 }
 
 // unclaimed is the directory a project is started in, which is in no project

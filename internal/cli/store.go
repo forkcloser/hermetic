@@ -37,7 +37,7 @@ func (a App) storeCommand(ctx context.Context, arguments []string) error {
 
 	window, dry, asJSON := unusedFor, false, false
 
-	rest, err := flags("store prune", arguments[1:], func(set *flag.FlagSet) {
+	rest, err := a.flags("store prune", arguments[1:], func(set *flag.FlagSet) {
 		jsonFlag(set, &asJSON)
 		set.StringVar(&window, "unused-for", unusedFor, "spare what a project prepared within this period runs from")
 		set.BoolVar(&dry, "dry-run", false, "say what would be removed, and remove nothing")
