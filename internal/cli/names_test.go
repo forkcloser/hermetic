@@ -234,7 +234,9 @@ func TestANameNotHeldIsFetchedWhateverTheCaseItIsCalledIn(t *testing.T) {
 
 	environ := []string{root.HomeVariable + "=" + empty, "HOME=" + empty, trusting + "=" + trusted}
 
-	// A command that calls no tool prepares the directory and fetches none.
+	// A command prepares the directory. It calls no tool, but on Windows a
+	// command holds every tool before it runs: a prune leaves the name with no
+	// tool behind it, there as where the command fetched none.
 	if ran := rigged.child(
 		environ,
 		append([]string{"exec", "--"}, inShell("exit 0", "exit 0")...)...,
@@ -242,9 +244,11 @@ func TestANameNotHeldIsFetchedWhateverTheCaseItIsCalledIn(t *testing.T) {
 		t.Fatalf("exec of a shell that calls nothing: %+v", ran)
 	}
 
-	if got := rigged.publisher.Requests(rigged.asset); got != 1 {
-		t.Fatalf("greet was fetched %d times before it was called; want once, for the lock", got)
+	if pruned := rigged.child(environ, "store", "prune", "--unused-for", "0"); pruned.status != 0 {
+		t.Fatalf("store prune: %+v", pruned)
 	}
+
+	before := rigged.publisher.Requests(rigged.asset)
 
 	launcher := ""
 
@@ -266,7 +270,7 @@ func TestANameNotHeldIsFetchedWhateverTheCaseItIsCalledIn(t *testing.T) {
 		t.Errorf("the name, called as GREET with its tool not held: %+v; want it fetched and run", ran)
 	}
 
-	if got := rigged.publisher.Requests(rigged.asset); got != 2 {
-		t.Errorf("greet was fetched %d times; want once for the lock and once to run", got)
+	if got := rigged.publisher.Requests(rigged.asset); got != before+1 {
+		t.Errorf("greet was fetched %d times, and %d before the call; want once more, to run", got, before)
 	}
 }
