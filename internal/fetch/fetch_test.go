@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -169,6 +170,66 @@ func TestGetRefusesAHostBelowItsLevel(t *testing.T) {
 				level < offering.reached && !strings.Contains(err.Error(), `"`+host(served.URL)+`" = "<why>"`):
 				t.Errorf("a host with %s, at the level %s: the error does not say what to write: %v", name, level, err)
 			}
+		}
+	}
+}
+
+// hangingUp is the address of a host that reads what a client offers and ends
+// the connection, with no word of TLS: what some hosts do of an offer they
+// have nothing for, and what a network that fails does too.
+func hangingUp(t *testing.T) string {
+	t.Helper()
+
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = listener.Close() })
+
+	go func() {
+		for {
+			connection, err := listener.Accept()
+			if err != nil {
+				return
+			}
+
+			// The offer is read before the end, so that the end is a close and
+			// not a reset.
+			_, _ = connection.Read(make([]byte, 16<<10))
+			_ = connection.Close()
+		}
+	}()
+
+	return "https://" + listener.Addr().String()
+}
+
+// A handshake the connection ended is nobody's refusal, and stays the failure
+// of the network it may be; under a level that asks something of the host, the
+// error says what a manifest writes for a host that does it each time.
+func TestGetSaysWhatToWriteOfAHostThatHangsUp(t *testing.T) {
+	t.Parallel()
+
+	address := hangingUp(t)
+	client := newFetch(t, fetch.Options{Roots: x509.NewCertPool()})
+
+	for level, written := range map[fetch.Level]string{
+		fetch.Hybrid:    "[opt-out.tls-classical]",
+		fetch.Classical: "[opt-out.tls-legacy]",
+		fetch.Legacy:    "",
+	} {
+		_, err := get(t, at(client, address, level), address)
+
+		switch {
+		case err == nil || errors.Is(err, fetch.ErrTransport):
+			t.Errorf("at the level %s: %v; want a failure that is not ErrTransport", level, err)
+		case !strings.Contains(err.Error(), "ended during the TLS handshake") && written != "":
+			t.Errorf("at the level %s, the error does not say where the connection ended: %v", level, err)
+		case written != "" && (!strings.Contains(err.Error(), written) ||
+			!strings.Contains(err.Error(), `"`+host(address)+`" = "<why>"`)):
+			t.Errorf("at the level %s, the error does not say what to write: %v", level, err)
+		case written == "" && strings.Contains(err.Error(), "opt-out"):
+			t.Errorf("at the level %s, the error names something to write, and there is nothing: %v", level, err)
 		}
 	}
 }
