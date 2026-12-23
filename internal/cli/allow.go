@@ -18,6 +18,7 @@ import (
 	hostconfig "github.com/forkcloser/hermetic/internal/host"
 	"github.com/forkcloser/hermetic/internal/index"
 	"github.com/forkcloser/hermetic/internal/locate"
+	"github.com/forkcloser/hermetic/internal/location"
 	"github.com/forkcloser/hermetic/internal/lockfile"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/project"
@@ -108,6 +109,10 @@ func decided(from manifest.Manifest) []string {
 
 	for _, dir := range from.Path {
 		lines = append(lines, "adds to PATH "+dir)
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(from.Locations)) {
+		lines = append(lines, fmt.Sprintf("has its tools write to %s (%s)", from.Locations[name], name))
 	}
 
 	return lines
@@ -319,11 +324,37 @@ func (a App) rules(ctx context.Context, opened session) (seal.Rules, error) {
 		Path:    opened.project.Manifest.Paths(opened.project.Dir),
 		Host:    configured.PassEnv,
 		Pass:    opened.project.Manifest.PassEnv,
-		Set:     opened.project.Manifest.Environment(opened.project.Dir, referred),
+		Set:     opened.project.Manifest.Environment(roots(opened), referred),
 		Home:    home,
 		Project: itsProject(opened.project),
 		Offline: opened.settings.Offline,
 	}, nil
+}
+
+// roots is the directories the locations of the session's project are under.
+func roots(opened session) manifest.Roots {
+	return manifest.Roots{
+		Project: opened.project.Dir,
+		State:   opened.settings.Root.ProjectState(opened.project.Repository),
+		Shared:  opened.settings.Root.Shared(),
+	}
+}
+
+// makeLocations makes the directories the project names for its tools to
+// write to, and returns them, in the order of their names.
+func makeLocations(opened session) ([]location.Location, error) {
+	places := opened.project.Manifest.Places(roots(opened))
+	made := make([]location.Location, 0, len(places))
+
+	for _, name := range slices.Sorted(maps.Keys(places)) {
+		if err := places[name].Make(); err != nil {
+			return nil, fmt.Errorf("the location %s: %w", name, err)
+		}
+
+		made = append(made, places[name])
+	}
+
+	return made, nil
 }
 
 // itsProject is the directory a sealed environment names as its project: the
@@ -633,6 +664,11 @@ func (a App) sealed(
 	// Whether a run is offline is its caller's word, each time.
 	rules.Offline = false
 
+	made, err := makeLocations(opened)
+	if err != nil {
+		return err
+	}
+
 	open, err := unsealed(rules.Tools, opened.project.Manifest)
 	if err != nil {
 		return err
@@ -641,7 +677,7 @@ func (a App) sealed(
 	for _, each := range provided {
 		if err := record(
 			filepath.Join(entries, each),
-			index.Entry{Inputs: inputs, Rules: rules, Name: each, Unsealed: open[each]},
+			index.Entry{Inputs: inputs, Rules: rules, Name: each, Unsealed: open[each], Locations: made},
 		); err != nil {
 			return err
 		}

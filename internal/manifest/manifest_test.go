@@ -75,7 +75,7 @@ func TestParse(t *testing.T) {
 	}
 
 	want := map[string]string{"TMPDIR": "/work/project/.build/tmp", "MODE": "plain"}
-	if got := parsed.Environment("/work/project", nil); !maps.Equal(got, want) {
+	if got := parsed.Environment(manifest.Roots{Project: "/work/project"}, nil); !maps.Equal(got, want) {
 		t.Errorf("Environment = %v, want %v", got, want)
 	}
 
@@ -360,7 +360,10 @@ opt-out.authenticity = "unsigned"
 		t.Errorf("Referred = %v", parsed.Referred())
 	}
 
-	set := parsed.Environment("/project", map[string]string{"corpus": "/store/c", "fmt": "/store/f"})
+	set := parsed.Environment(
+		manifest.Roots{Project: "/project"},
+		map[string]string{"corpus": "/store/c", "fmt": "/store/f"},
+	)
 	if set["CORPUS"] != "/store/c/data" || set["TOOL"] != "/store/f" {
 		t.Errorf("Environment = %v", set)
 	}

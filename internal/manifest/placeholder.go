@@ -78,12 +78,17 @@ func checkPlaceholders(where, value string, allowed ...string) error {
 	return nil
 }
 
-// Environment is the variables the project sets, for a project in the directory
-// project whose packages are at places: one for each name of [Manifest.Referred].
-func (m Manifest) Environment(project string, places map[string]string) map[string]string {
-	pairs := []string{projectPlaceholder, project}
+// Environment is the variables the project sets, for a project whose locations
+// are under roots and whose packages are at places: one for each name of
+// [Manifest.Referred].
+func (m Manifest) Environment(roots Roots, places map[string]string) map[string]string {
+	pairs := []string{projectPlaceholder, roots.Project}
 	for name, where := range places {
 		pairs = append(pairs, pathPrefix+name+"}", where)
+	}
+
+	for name, where := range m.Places(roots) {
+		pairs = append(pairs, locationPrefix+name+"}", where.Dir())
 	}
 
 	expand := strings.NewReplacer(pairs...)

@@ -129,6 +129,8 @@ const usage = `usage:
                                    outside any project the global manifest's
   hermetic path [--offline] [--json] <tool>
                                    the directory a tool is unpacked in
+  hermetic locations [--json]      the directories the manifest names for its
+                                   tools to write to, each where it is
   hermetic root [--json]           where hermetic keeps its files
   hermetic setup                   install the launcher in the root, make every
                                    link one to it again, and link the names of
@@ -145,7 +147,7 @@ a <tool> is a tool or an artifact of the manifest, by its name; add takes tools
 alone.
 
 --global, on init, add, remove, update, lock, outdated, verify, install, list,
-show, which and path, makes the manifest the root's own: the tools of the
+show, which, path and locations, makes the manifest the root's own: the tools of the
 machine, whatever the directory. Nothing of it is in a project's environment.
 
 exit status, of hermetic's own failures (exec exits with its command's):
@@ -349,6 +351,8 @@ func (a App) dispatch(ctx context.Context) error {
 		return a.which(ctx, arguments)
 	case "path":
 		return a.path(ctx, arguments)
+	case "locations":
+		return a.locations(arguments)
 	case "root":
 		return a.root(arguments)
 	case "setup":
@@ -398,6 +402,7 @@ func (a App) global() bool {
 func takesGlobal(command string) bool {
 	return slices.Contains([]string{
 		"init", "add", "remove", "update", "lock", "outdated", "verify", "install", "list", "show", "which", "path",
+		"locations",
 	}, command)
 }
 
@@ -786,6 +791,13 @@ func (a App) exec(ctx context.Context, arguments []string) error {
 	}
 
 	sealed := seal.Environment(rules, a.Environ, runtime.GOOS)
+
+	// Explaining runs nothing, and makes nothing for it to write to.
+	if !explain {
+		if _, err := makeLocations(opened); err != nil {
+			return err
+		}
+	}
 
 	if explain {
 		for _, variable := range sealed {

@@ -23,6 +23,7 @@ func TestTheLauncherLinksLittle(t *testing.T) {
 		module + "cmd/hermetic-launch": true,
 		module + "internal/index":      true,
 		module + "internal/locate":     true,
+		module + "internal/location":   true,
 		module + "internal/run":        true,
 		module + "internal/seal":       true,
 	}

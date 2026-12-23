@@ -347,6 +347,18 @@ func (r Root) Approval(repository string) string {
 	return filepath.Join(r.Repository(repository), "approval.json")
 }
 
+// ProjectState is what the root keeps of a repository for its tools to write
+// to, whatever working tree they run in: a manifest's {state}.
+func (r Root) ProjectState(repository string) string {
+	return filepath.Join(r.Repository(repository), "state")
+}
+
+// Shared is what the root keeps for the tools of every project to write to: a
+// manifest's {shared}.
+func (r Root) Shared() string {
+	return filepath.Join(r.data, "shared")
+}
+
 // Links is the directory of the links: the one a principal puts on PATH.
 func (r Root) Links() string {
 	return filepath.Join(r.data, "bin")

@@ -120,7 +120,8 @@ func checkArtifact(name string, entry artifact) (Tool, error) {
 }
 
 // checkReferences checks the values the project sets: each refers to nothing
-// but the project's directory and where its own packages are.
+// but the project's directory, its own locations and where its own packages
+// are.
 func (m Manifest) checkReferences() error {
 	// What a variable refers to may be an include's, which is read after this
 	// manifest: [Manifest.Merge] checks the references of one that includes.
@@ -131,31 +132,50 @@ func (m Manifest) checkReferences() error {
 	return m.references()
 }
 
-// references refuses a variable that refers to a package the manifest has not.
+// references refuses a variable that refers to a package or a location the
+// manifest has not.
 func (m Manifest) references() error {
 	for _, name := range slices.Sorted(maps.Keys(m.Env)) {
 		value := m.Env[name]
 
 		for _, found := range placeholder.FindAllString(value, -1) {
-			if found == projectPlaceholder {
-				continue
-			}
-
-			referred := pathReference.FindStringSubmatch(found)
-			if referred == nil {
-				return fmt.Errorf("%w: env.%s: %s is not a placeholder here (%s, %s<package>})",
-					ErrInvalid, name, found, projectPlaceholder, pathPrefix)
-			}
-
-			if !m.has(referred[1]) {
-				return fmt.Errorf("%w: env.%s: %s names no tool and no artifact of the manifest",
-					ErrInvalid, name, found)
+			if err := m.refers(name, found); err != nil {
+				return err
 			}
 		}
 
 		if rest := placeholder.ReplaceAllString(value, ""); strings.ContainsAny(rest, "{}") {
 			return fmt.Errorf("%w: env.%s = %q holds a brace that is not a placeholder", ErrInvalid, name, value)
 		}
+	}
+
+	return nil
+}
+
+// refers refuses a placeholder of a variable's value that is not the project's
+// directory, a location of the manifest or where one of its packages is.
+func (m Manifest) refers(variable, found string) error {
+	if found == projectPlaceholder {
+		return nil
+	}
+
+	if location := locationReference.FindStringSubmatch(found); location != nil {
+		if _, named := m.Locations[location[1]]; !named {
+			return fmt.Errorf("%w: env.%s: %s names no location of the manifest", ErrInvalid, variable, found)
+		}
+
+		return nil
+	}
+
+	referred := pathReference.FindStringSubmatch(found)
+
+	switch {
+	case referred == nil:
+		return fmt.Errorf("%w: env.%s: %s is not a placeholder here (%s, %s<package>}, %s<location>})",
+			ErrInvalid, variable, found, projectPlaceholder, pathPrefix, locationPrefix)
+	case !m.has(referred[1]):
+		return fmt.Errorf("%w: env.%s: %s names no tool and no artifact of the manifest",
+			ErrInvalid, variable, found)
 	}
 
 	return nil

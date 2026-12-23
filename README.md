@@ -42,6 +42,7 @@ hermetic list                      the project's tools: what each gives up, what
 hermetic show <tool>               everything the manifest and the lock say of one
 hermetic which <name>              the file a name runs
 hermetic path <tool>               the directory a tool is unpacked in
+hermetic locations                 the directories the tools write to, each where it is
 hermetic root                      where hermetic keeps its files
 hermetic setup                     install the launcher and make every link again
 hermetic doctor                    check what a typed name depends on in the root
@@ -49,16 +50,22 @@ hermetic version
 ```
 
 `--global`, on `init`, `add`, `remove`, `update`, `lock`, `outdated`, `verify`,
-`install`, `list`, `show`, `which` and `path`, makes the manifest the root's own.
+`install`, `list`, `show`, `which`, `path` and `locations`, makes the manifest the
+root's own.
 
 ```toml
 # .hermetic/hermetic.toml
 schema = 1
 platforms = ["darwin/arm64", "linux/amd64", "windows/amd64"]
 path = ["{project}/.build/bin"]
-env = { GOFLAGS = "-mod=readonly" }
-pass-env = ["TMPDIR"]
+env = { GOFLAGS = "-mod=readonly", GOCACHE = "{location:build}", TMPDIR = "{location:tmp}" }
 requires = { hermetic = ">= 0.3.0" }
+
+# Where the tools write: under the project, under what the root keeps for the
+# repository ({state}), or under what it keeps for every project ({shared}).
+[locations]
+tmp = "{project}/.build/tmp"
+build = "{state}/go-build"
 
 # A host that has less than the hybrid key exchange: said once, for every
 # package, with why. No other host is held to less.
@@ -340,6 +347,19 @@ What is there, and holds:
   the caller is one (the variables GitHub sets by default, none a credential); the
   project's `pass-env`; the project's `env`. `exec --explain` lists each variable
   and its layer, without the values taken from the caller.
+- **A location is a directory the manifest names for its tools to write to**
+  (`[locations]`, `tmp = "{project}/.build/tmp"`), which a variable refers to
+  as `{location:<name>}`. It is under `{project}`, under `{state}` (what the
+  root keeps for the repository: every working tree's, and kept across a clean
+  of one) or under `{shared}` (what the root keeps for every project), and
+  nowhere else: a directory of the host or of the user's home is refused, and
+  so are a root itself and the project's `.hermetic`.
+  hermetic makes each before a tool runs, under `exec` and by a typed name
+  alike, and `allow` shows them. Each is made beneath its root: a symbolic link
+  on the way is followed while it stays there, and one that leads out of the
+  root, or is absolute, stops the command with nothing made. `hermetic
+  locations` says where each is, for what confines a project's commands to
+  them (a sandbox), and makes none.
 - `hermetic env` writes what turns the environment of the POSIX shell that
   evaluates it into the sealed one (`eval "$(hermetic env)"`, in a shell started
   for it): each variable to unset, each to set, and nothing of what the seal
@@ -466,8 +486,9 @@ What is not there:
   once with its names (`provides = { "bin/coreutils" = ["cat", "ls"] }`). A platform
   that runs another's build says so as its own `source`, under `platform`:
   nothing records that it is emulated.
-- No locations, policy or mirrors. A directory a variable names (`TMPDIR`) is
-  not made by hermetic.
+- No policy or mirrors. A location is under the project or the root: nothing
+  lets one be elsewhere with a reason. `{state}` and `{shared}` are read in
+  `[locations]` alone, so that `hermetic locations` lists all of them.
 - In a project, `which` answers for the project alone: the file of a name the
   global manifest runs there is asked for with `--global`.
 - An include is of the project's own files: nothing fetches a manifest from

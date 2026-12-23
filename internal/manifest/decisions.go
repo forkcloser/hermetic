@@ -19,28 +19,7 @@ import (
 // It is the digest of one line per decision, sorted, each a name, a tab, the
 // value quoted as a Go string, and a newline.
 func (m Manifest) Decisions() digest.Digest {
-	var lines []string
-
-	for name, entry := range m.Tools {
-		entry.Version = ""
-		lines = append(lines, line("tools."+name, entry.Decision().String()))
-
-		// Whose a shared name is, is what the name runs.
-		if entry.Overrides != "" {
-			lines = append(lines, line("overrides."+name, entry.Overrides))
-		}
-
-		// What a name runs in is decided too. The reason is not part of it,
-		// as an opt-out's is not.
-		if entry.Unsealed != "" {
-			lines = append(lines, line("unsealed", name))
-		}
-	}
-
-	for name, entry := range m.Artifacts {
-		entry.Version = ""
-		lines = append(lines, line("artifacts."+name, entry.Decision().String()))
-	}
+	lines := m.packageDecisions()
 
 	for name, value := range m.Env {
 		lines = append(lines, line("env."+name, value))
@@ -65,12 +44,45 @@ func (m Manifest) Decisions() digest.Digest {
 		lines = append(lines, line("opt-out."+settled.GivesUp, host))
 	}
 
+	for name, where := range m.Locations {
+		lines = append(lines, line("locations."+name, where))
+	}
+
 	// The order of PATH is a decision: an earlier directory wins.
 	lines = append(lines, line("path", strings.Join(m.Path, "\x00")))
 
 	slices.Sort(lines)
 
 	return digest.Of([]byte(strings.Join(lines, "")))
+}
+
+// packageDecisions is the lines of [Manifest.Decisions] for the tools and the
+// artifacts.
+func (m Manifest) packageDecisions() []string {
+	var lines []string
+
+	for name, entry := range m.Tools {
+		entry.Version = ""
+		lines = append(lines, line("tools."+name, entry.Decision().String()))
+
+		// Whose a shared name is, is what the name runs.
+		if entry.Overrides != "" {
+			lines = append(lines, line("overrides."+name, entry.Overrides))
+		}
+
+		// What a name runs in is decided too. The reason is not part of it,
+		// as an opt-out's is not.
+		if entry.Unsealed != "" {
+			lines = append(lines, line("unsealed", name))
+		}
+	}
+
+	for name, entry := range m.Artifacts {
+		entry.Version = ""
+		lines = append(lines, line("artifacts."+name, entry.Decision().String()))
+	}
+
+	return lines
 }
 
 // Versions is the version of each tool and artifact, by the name [Manifest.Decisions]
