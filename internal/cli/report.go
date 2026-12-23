@@ -732,6 +732,10 @@ func (a App) which(ctx context.Context, arguments []string) error {
 
 	from := opened.project.Manifest
 
+	// Matched as a typed name is: a name the launcher runs in another case is
+	// not one to call unknown here.
+	report.Name, _ = spelled(names(from), report.Name)
+
 	if file := hosted(from, host.OS(), report.Name); file != "" {
 		report.Path = file
 

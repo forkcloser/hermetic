@@ -198,15 +198,28 @@ func TestWhichAndPath(t *testing.T) {
 		t.Errorf("path greet is %q, and which greet is %q, not in it", tree, file)
 	}
 
-	report := decode[struct {
+	type said struct {
 		Schema  int    `json:"schema"`
 		Name    string `json:"name"`
 		Tool    string `json:"tool"`
 		Version string `json:"version"`
 		Path    string `json:"path"`
-	}](t, rigged.must("which", "--json", "greet"))
+	}
+
+	report := decode[said](t, rigged.must("which", "--json", "greet"))
 	if report.Path != file || report.Tool != "greet" || report.Version != "v1.0.0" {
 		t.Errorf("which --json: %+v", report)
+	}
+
+	// A name is the project's in any case, as a typed one is, and is reported
+	// as the project writes it.
+	if cased := strings.TrimSpace(rigged.must("which", "GREET")); cased != file {
+		t.Errorf("which GREET is %q, and which greet is %q", cased, file)
+	}
+
+	cased := decode[said](t, rigged.must("which", "--json", "Greet"))
+	if cased.Name != "greet" || cased.Tool != "greet" || cased.Path != file {
+		t.Errorf("which --json Greet: %+v", cased)
 	}
 
 	for _, args := range [][]string{{"which", "absent"}, {"path", "absent"}} {
