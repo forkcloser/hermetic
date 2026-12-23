@@ -6,7 +6,7 @@ require (
 	github.com/forkcloser/go-compress v0.3.1-0.20261221021726-a6b09bd788d9
 	github.com/klauspost/compress v1.21.0
 	go.farcloser.world/filesystem v0.0.0-20261221025635-c320308c7e17
-	go.farcloser.world/integrity v0.0.0-20261219210635-67dd246f26cf
+	go.farcloser.world/integrity v0.0.0-20261221013456-0a39156ab8e9
 	go.farcloser.world/toml v0.0.0-20261220230241-65e1f5ef6ff3
 	go.farcloser.world/trust v0.0.0-20261220204620-1899feaa7be0
 	go.farcloser.world/xhttp v0.0.0-20261220212243-b6c0d4dc5306
