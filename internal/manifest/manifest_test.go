@@ -154,7 +154,9 @@ func TestParseRefuses(t *testing.T) {
 		"a schema of zero":                   {with("schema = 1", "schema = 0"), manifest.ErrInvalid},
 		"a newer schema":                     {with("schema = 1", "schema = 2"), manifest.ErrNewer},
 		"an unknown key":                     {with("schema = 1", "schema = 1\nsystem-path = false"), manifest.ErrInvalid},
-		"an unknown key of a tool":           {with(`version = "v1.4.2"`, "version = \"v1.4.2\"\nunsealed = \"why\""), manifest.ErrInvalid},
+		"an unknown key of a tool":           {with(`version = "v1.4.2"`, "version = \"v1.4.2\"\nsealed = false"), manifest.ErrInvalid},
+		"a tool unsealed for no reason":      {with(`version = "v1.4.2"`, "version = \"v1.4.2\"\nunsealed = \" \""), manifest.ErrInvalid},
+		"a tool unsealed by a switch":        {with(`version = "v1.4.2"`, "version = \"v1.4.2\"\nunsealed = true"), manifest.ErrInvalid},
 		"a value of the wrong type":          {with(`pass-env = ["GITHUB_TOKEN"]`, `pass-env = "GITHUB_TOKEN"`), manifest.ErrInvalid},
 		"no platform":                        {with(`platforms = ["darwin/arm64", "linux/amd64"]`, "platforms = []"), manifest.ErrInvalid},
 		"an unknown platform":                {with(`"linux/amd64"]`, `"linux/riscv64"]`), manifest.ErrInvalid},
@@ -484,5 +486,53 @@ func TestTheForgeCredentialIsPassedByName(t *testing.T) {
 
 	if asked.Decisions() == parse(t, valid).Decisions() {
 		t.Error("asking for the forge credential decides nothing more")
+	}
+}
+
+// A tool that serves whoever types its name says why it runs unsealed. That
+// is a decision of the manifest, whatever the reason is worded as, and
+// nothing a lock was resolved for.
+func TestAToolSaysWhyItRunsUnsealed(t *testing.T) {
+	t.Parallel()
+
+	const version = `version = "v1.4.2"`
+
+	reference := parse(t, valid)
+	open := parse(t, strings.Replace(valid, version, version+"\nunsealed = \"starts the caller's editor\"", 1))
+	reworded := parse(t, strings.Replace(valid, version, version+"\nunsealed = \"starts an editor\"", 1))
+
+	if reference.Tools["fmt"].Unsealed != "" {
+		t.Errorf("a tool that says nothing is unsealed: %q", reference.Tools["fmt"].Unsealed)
+	}
+
+	if got := open.Tools["fmt"].Unsealed; got != "starts the caller's editor" {
+		t.Errorf("Unsealed = %q", got)
+	}
+
+	if open.Decisions() == reference.Decisions() {
+		t.Error("running unsealed is not among the manifest's decisions")
+	}
+
+	if reworded.Decisions() != open.Decisions() {
+		t.Error("the reason a tool runs unsealed is among the manifest's decisions")
+	}
+
+	if open.Tools["fmt"].Decision() != reference.Tools["fmt"].Decision() {
+		t.Error("running unsealed changes what a lock is resolved for")
+	}
+
+	const said = "unsealed = \"an artifact runs nothing\"\n"
+
+	artifact := `
+[artifacts.corpus]
+source = "https://example.org/corpus/{version}/corpus.tar.gz"
+version = "v1"
+` + said + `opt-out.authenticity = "not signed"
+`
+
+	parse(t, valid+strings.Replace(artifact, said, "", 1))
+
+	if _, err := manifest.Parse([]byte(valid + artifact)); !errors.Is(err, manifest.ErrInvalid) {
+		t.Errorf("an artifact that says it runs unsealed: %v", err)
 	}
 }

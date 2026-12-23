@@ -80,6 +80,20 @@ func After(name, dir string, environ []string) (string, error) {
 	return "", fmt.Errorf("%w: %s", ErrNotFound, name)
 }
 
+// In runs argv as Command does, with its name looked up in one directory and
+// not on the environment's PATH: a name of a directory the environment does
+// not hold. The file is started by its path ([Under]), since on that PATH the
+// bare name may stand for another file.
+func In(dir string, argv, environ []string) error {
+	for _, candidate := range candidates(argv[0], environ) {
+		if file := filepath.Join(dir, candidate); runnable(file) {
+			return File(file, append([]string{Under(file, argv[0])}, argv[1:]...), environ)
+		}
+	}
+
+	return fmt.Errorf("%w: %s", ErrNotFound, argv[0])
+}
+
 // Under is what a file is started as, its argv[0], for a name that stands on
 // PATH for another file, which then starts this one: a path, never the name
 // alone. A program given a bare name takes itself for what the name finds on

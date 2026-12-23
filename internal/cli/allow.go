@@ -126,6 +126,10 @@ func described(kind string, entries map[string]manifest.Tool) []string {
 			lines = append(lines, "    runs as "+strings.Join(provided, ", "))
 		}
 
+		if entry.Unsealed != "" {
+			lines = append(lines, "    runs in your own environment when typed, not sealed: "+entry.Unsealed)
+		}
+
 		for _, each := range said.GivesUp {
 			lines = append(lines, fmt.Sprintf("    gives up %s: %s", each.Protection, each.Reason))
 		}
@@ -596,8 +600,30 @@ func byPath(file string, command []string) []string {
 	return append([]string{run.Under(file, command[0])}, command[1:]...)
 }
 
-// sealed runs a command the project provides in its sealed environment, having
-// written, for each name the project provides, what a launcher replays.
+// unsealed is the names of a prepared environment that run in the caller's own
+// environment when typed: those of a tool that says so.
+//
+// A name is the tool's that the environment's record gives it to. Another tool
+// of the manifest may provide it too, for another platform or under an entry
+// that overrides its include, and its word is not this name's.
+func unsealed(tools string, from manifest.Manifest) (map[string]bool, error) {
+	record, err := index.ReadTools(filepath.Join(filepath.Dir(tools), index.ToolsFile))
+	if err != nil {
+		return nil, err
+	}
+
+	names := make(map[string]bool, len(record.Names))
+
+	for name, runs := range record.Names {
+		names[name] = from.Tools[runs.Package].Unsealed != ""
+	}
+
+	return names, nil
+}
+
+// sealed runs a command the project provides in its sealed environment, or in
+// the caller's for a tool that says it runs unsealed, having written, for each
+// name the project provides, what a launcher replays.
 func (a App) sealed(
 	ctx context.Context,
 	opened session,
@@ -616,13 +642,22 @@ func (a App) sealed(
 	// Whether a run is offline is its caller's word, each time.
 	rules.Offline = false
 
+	open, err := unsealed(rules.Tools, opened.project.Manifest)
+	if err != nil {
+		return err
+	}
+
 	for _, each := range provided {
 		if err := record(
 			filepath.Join(entries, each),
-			index.Entry{Inputs: inputs, Rules: rules, Name: each},
+			index.Entry{Inputs: inputs, Rules: rules, Name: each, Unsealed: open[each]},
 		); err != nil {
 			return err
 		}
+	}
+
+	if open[command[0]] {
+		return run.In(rules.Tools, command, seal.Unsealed(rules, a.Environ, runtime.GOOS))
 	}
 
 	return run.Command(command, environ)

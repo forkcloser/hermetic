@@ -174,3 +174,20 @@ func TestUnder(t *testing.T) {
 		})
 	}
 }
+
+// A name looked up in a directory is that directory's or nobody's: what the
+// environment's PATH holds is not asked.
+func TestInLooksInItsDirectoryAlone(t *testing.T) {
+	t.Parallel()
+
+	held, empty := t.TempDir(), t.TempDir()
+
+	if err := os.WriteFile(filepath.Join(held, tool("tool")), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	err := run.In(empty, []string{"tool"}, []string{"PATH=" + held})
+	if !errors.Is(err, run.ErrNotFound) {
+		t.Errorf("In a directory without the name = %v, want %v", err, run.ErrNotFound)
+	}
+}

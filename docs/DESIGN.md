@@ -293,7 +293,9 @@ over. No approval is involved (R9).
    from (manifests, locks, the approval) with size, modification time and mode;
    one `stat` each says whether it is fresh.
 4. Fresh: build the environment and hand over (`execve`; on Windows a child process,
-   R14).
+   R14). For a name of a tool that says `unsealed` (R5) the environment is the
+   caller's own, whole, with the manifest's `env` on top, and the tool is
+   started by its path in the tools directory, which that `PATH` does not hold.
 5. Not fresh, or absent: run `hermetic launch <name> -- <args>`, which prepares,
    writes the entry of every name the project provides, and runs the tool. For a
    project that is not allowed, or a name it does not provide, it writes an entry
@@ -333,7 +335,9 @@ an approved name excepted (R7).
   processes preparing at once make the same one. A tool the store holds, with no
   environment of its own, is a symbolic link straight into the store, so a recipe
   calling `fmt` a thousand times never starts hermetic (R10). A tool with its own
-  `env`, or `unsealed`, is the launcher. On Windows every entry is the launcher,
+  `env` is the launcher. `unsealed` changes nothing here: it is about a typed
+  name, and under `exec` the caller's environment is the sealed one. On Windows
+  every entry is the launcher,
   which starts the tool from where its file is: an executable linked away from
   its directory loses the libraries beside it, and a symbolic link takes a
   privilege there. An entry that is the launcher is a hard link to the one copy

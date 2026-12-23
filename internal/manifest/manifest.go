@@ -190,6 +190,11 @@ type Tool struct {
 	// package of the same name is not taken, and a name both provide is this
 	// entry's. Empty, a name two packages share is an error.
 	Overrides string
+	// Unsealed is why the tool's names, when typed, run in the caller's own
+	// environment with the manifest's variables on top, and empty for a tool
+	// that runs sealed. It changes nothing under exec, where the caller's
+	// environment is the sealed one.
+	Unsealed string
 }
 
 // Versions is where a tool's versions are listed.
@@ -231,6 +236,7 @@ type tool struct {
 	Platform     map[string]override `toml:"platform"`
 	Exclude      map[string]string   `toml:"exclude"`
 	Overrides    string              `toml:"overrides"`
+	Unsealed     *string             `toml:"unsealed"`
 	Names        names               `toml:"names"`
 	OptOut       map[string]string   `toml:"opt-out"`
 	Authenticity authenticity        `toml:"authenticity"`
@@ -654,6 +660,8 @@ func checkTool(name string, entry tool) (Tool, error) {
 		return Tool{}, invalid("provides names nothing to run")
 	case entry.Versions.GitHubTags != "" && !repositoryName.MatchString(entry.Versions.GitHubTags):
 		return Tool{}, invalid("versions.github-tags = %q is not owner/repository", entry.Versions.GitHubTags)
+	case entry.Unsealed != nil && strings.TrimSpace(*entry.Unsealed) == "":
+		return Tool{}, invalid("unsealed says why the tool runs in the caller's environment, and says nothing")
 	}
 
 	overrides, err := checkDescription(table, entry)
@@ -693,6 +701,10 @@ func checkTool(name string, entry tool) (Tool, error) {
 		Provides: provides, OutsideLinks: entry.OutsideLinks, Platform: overrides, Excluded: excluded,
 		OS: entry.Names.OS, Arch: entry.Names.Arch, OptOut: entry.OptOut, Authenticity: evidence,
 		Versions: Versions(entry.Versions), Overrides: entry.Overrides,
+	}
+
+	if entry.Unsealed != nil {
+		checked.Unsealed = *entry.Unsealed
 	}
 
 	err = errors.Join(checked.checkExt(table), checkMajor(table, checked.Version, checked.written()...))

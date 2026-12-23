@@ -8,6 +8,7 @@
 package seal
 
 import (
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -127,6 +128,30 @@ func Environment(rules Rules, caller []string, goos string) []Variable {
 	sort.Slice(variables, func(i, j int) bool { return variables[i].Name < variables[j].Name })
 
 	return variables
+}
+
+// Unsealed is the caller's environment, in the form of [os.Environ], with the
+// variables the rules set on top: what a tool that serves its caller, and not a
+// build, runs in. Nothing else of the rules applies: every variable of the
+// caller's stays, PATH among them.
+func Unsealed(rules Rules, caller []string, goos string) []string {
+	same := sameName(goos)
+	set := slices.Sorted(maps.Keys(rules.Set))
+	unsealed := make([]string, 0, len(caller)+len(set))
+
+	for _, entry := range caller {
+		name, _, _ := strings.Cut(entry, "=")
+
+		if !slices.ContainsFunc(set, func(each string) bool { return same(each, name) }) {
+			unsealed = append(unsealed, entry)
+		}
+	}
+
+	for _, name := range set {
+		unsealed = append(unsealed, name+"="+rules.Set[name])
+	}
+
+	return unsealed
 }
 
 // building is a sealed environment while its layers are applied.

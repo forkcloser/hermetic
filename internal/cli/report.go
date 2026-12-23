@@ -118,6 +118,9 @@ type summary struct {
 	// From is the manifest the project includes that the package is written
 	// in, and empty for one of the project's own manifest.
 	From string `json:"from,omitempty"`
+	// Unsealed is why the tool's names, typed, run in the caller's environment,
+	// and empty for a tool that runs sealed.
+	Unsealed string `json:"unsealed,omitempty"`
 }
 
 // from says which manifest a package is written in, which is where an edit of
@@ -131,7 +134,7 @@ func (s summary) from(include string) summary {
 func summarise(name string, entry manifest.Tool, locked lockfile.Tool, platforms []platform.Platform) summary {
 	said := summary{
 		Name: name, Version: entry.Version, GivesUp: []givenUp{}, Evidence: []string{}, Trusts: []trusted{},
-		Locked: locked.Resolves(entry, platforms),
+		Locked: locked.Resolves(entry, platforms), Unsealed: entry.Unsealed,
 	}
 
 	for _, protection := range slices.Sorted(maps.Keys(entry.OptOut)) {
@@ -628,6 +631,10 @@ func (r showReport) lines() []string {
 		lines = append(lines, "gives up\t"+each.Protection+": "+each.Reason)
 	}
 
+	if r.Tool.Unsealed != "" {
+		lines = append(lines, "unsealed\t"+r.Tool.Unsealed)
+	}
+
 	lines = append(lines, strings.Replace(r.Tool.vouched(), "vouched for by ", "vouched for by\t", 1))
 
 	for _, each := range r.Tool.Trusts {
@@ -639,33 +646,41 @@ func (r showReport) lines() []string {
 	}
 
 	for _, each := range r.Platforms {
-		title := each.Platform
-		if each.Host && !r.Artifact {
-			title += " (this host)"
+		lines = append(lines, each.lines(r.Artifact)...)
+	}
+
+	return lines
+}
+
+// lines is what show prints of one platform's file: an artifact's is not said
+// to be this host's, since nothing of it runs here.
+func (p shownPlatform) lines(artifact bool) []string {
+	title := p.Platform
+	if p.Host && !artifact {
+		title += " (this host)"
+	}
+
+	state := "not in the store"
+	if p.Installed {
+		state = "in the store"
+	}
+
+	lines := []string{
+		title,
+		"  url\t" + p.URL,
+		"  digest\t" + p.Digest,
+		fmt.Sprintf("  size\t%d", p.Size),
+		"  unpack\t" + p.Unpack,
+		"  tree\t" + p.Tree + "\t" + state,
+	}
+
+	for _, provided := range p.Provides {
+		line := "  provides\t" + provided.Name + "\t" + provided.Path
+		if provided.Digest != "" {
+			line += "\t" + provided.Digest
 		}
 
-		state := "not in the store"
-		if each.Installed {
-			state = "in the store"
-		}
-
-		lines = append(lines,
-			title,
-			"  url\t"+each.URL,
-			"  digest\t"+each.Digest,
-			fmt.Sprintf("  size\t%d", each.Size),
-			"  unpack\t"+each.Unpack,
-			"  tree\t"+each.Tree+"\t"+state,
-		)
-
-		for _, provided := range each.Provides {
-			line := "  provides\t" + provided.Name + "\t" + provided.Path
-			if provided.Digest != "" {
-				line += "\t" + provided.Digest
-			}
-
-			lines = append(lines, line)
-		}
+		lines = append(lines, line)
 	}
 
 	return lines
