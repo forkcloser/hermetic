@@ -11,6 +11,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -31,6 +32,8 @@ const (
 	offlineVariable = "HERMETIC_OFFLINE"
 
 	windows = "windows"
+	// extension is what the file of a program ends with on Windows.
+	extension = ".exe"
 )
 
 func main() {
@@ -41,8 +44,16 @@ func main() {
 // when the command did not take this process's place.
 func launch(argv, environ []string) int {
 	name := filepath.Base(argv[0])
-	if runtime.GOOS == windows {
-		name = strings.TrimSuffix(strings.ToLower(name), ".exe")
+
+	// A caller spells the extension in the case it likes. The name too, on
+	// any system: it is matched without regard to case ([index.Called]).
+	if cut := len(
+		name,
+	) - len(
+		extension,
+	); runtime.GOOS == windows && cut > 0 &&
+		strings.EqualFold(name[cut:], extension) {
+		name = name[:cut]
 	}
 
 	// In a project's tools directory, the name is that directory's to say.
@@ -61,6 +72,8 @@ func launch(argv, environ []string) int {
 
 	switch entry, state := prepared(root, name, environ); state {
 	case fresh:
+		command[0] = entry.Name
+
 		rules := entry.Rules
 		rules.Offline = value(environ, offlineVariable) == "1"
 
@@ -105,13 +118,14 @@ func within() (string, index.Tools, bool) {
 // provided runs a name of a tools directory: its file where the store holds
 // it, and otherwise hermetic, which fetches the tool first.
 func provided(tools string, record index.Tools, name string, argv, environ []string) int {
-	named, known := record.Names[name]
+	name, known := index.Called(maps.Keys(record.Names), name)
 	if !known {
-		fmt.Fprintf(os.Stderr, "hermetic: %s is not a name of %s\n", name, tools)
+		fmt.Fprintf(os.Stderr, "hermetic: %s is not a name of %s\n", filepath.Base(argv[0]), tools)
 
 		return exitNotFound
 	}
 
+	named := record.Names[name]
 	command := append([]string{name}, argv[1:]...)
 
 	if _, err := os.Stat(named.File); err == nil {

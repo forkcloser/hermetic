@@ -336,6 +336,25 @@ an approved name excepted (R7).
   called the name, which is sealed already.
 - A tool is started with `argv[0]` set to the name it was called by, whatever its
   file is called: a multi-call executable (`coreutils` as `cat`) depends on it.
+  A name is matched to the project's without regard to case, on every system,
+  in the launcher and in what the launcher asks hermetic, and the tool is
+  started under the name as the project writes it. Windows and the default
+  volume of macOS find a file whatever the case of its name, so a caller that
+  writes `GREET` reaches the launcher of `greet`; a name taken there for one
+  the project does not provide would run what comes next on PATH, with no
+  word. The rule does not follow the volume: a name crosses two directories,
+  the links and the records, either may ignore case on any system, and a rule
+  that asked one of them would be wrong for the other. Two names of one
+  project that differ by case alone are refused, on every system: they are one
+  file where the volume ignores case, and one name everywhere else. The price
+  is paid where the volume tells cases apart: in the project of `greet`, a
+  program `Greet` later on PATH is out of reach by that spelling once any
+  project links `Greet`, and a name called in another case asks hermetic at
+  each call, its record being under the project's spelling. A volume may also
+  find a file by a rule that is not this one (NTFS upper-cases by a table of
+  its own): a record says the name it is for, and the launcher replays it for
+  that name alone, so a name the volume takes for another never leaves the
+  other a record that runs something else.
 - **D14b. An entry whose package is not in the store is the launcher.** Its first
   call takes the cold path: the launcher asks hermetic, which fetches the package
   as the directory's record describes it, holds it to the record's digests, and

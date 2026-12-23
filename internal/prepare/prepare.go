@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync/atomic"
 
 	filesystem "go.farcloser.world/filesystem"
@@ -249,6 +250,10 @@ func (p Preparer) prepare(
 		record.Names[selfName] = index.Name{File: p.Self}
 	}
 
+	if err := distinct(record); err != nil {
+		return "", err
+	}
+
 	return p.link(owner, record)
 }
 
@@ -283,6 +288,26 @@ func system(
 		}
 
 		record.Names[name] = index.Name{File: programs[name]}
+	}
+
+	return nil
+}
+
+// distinct refuses two names of a record that differ by case alone: they are
+// one file where the volume ignores case, and one name would run the other's
+// tool. On every system, since a name is matched without regard to case on
+// every one ([index.Called]).
+func distinct(record index.Tools) error {
+	spelled := map[string]string{}
+
+	for _, name := range slices.Sorted(maps.Keys(record.Names)) {
+		folded := strings.ToLower(name)
+
+		if other, taken := spelled[folded]; taken {
+			return fmt.Errorf("%w: %s and %s differ by case alone, and are one name", ErrConflict, other, name)
+		}
+
+		spelled[folded] = name
 	}
 
 	return nil
