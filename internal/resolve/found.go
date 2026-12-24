@@ -47,9 +47,7 @@ func (r Resolver) found(
 	var answering []string
 
 	for _, file := range release.Files {
-		// The pattern is a file's name: no separator, and a malformed one
-		// matches nothing.
-		if matched, _ := path.Match(pattern, file); matched {
+		if answers(pattern, file) {
 			answering = append(answering, file)
 		}
 	}
@@ -79,4 +77,37 @@ func (r Resolver) found(
 	entry.Platform[target] = differs
 
 	return entry, nil
+}
+
+// answers reports whether a file's name is one a pattern names: [anyRun] is any
+// run of characters, none included, and every other character is itself.
+func answers(pattern, file string) bool {
+	runs := strings.Split(pattern, anyRun)
+	if len(runs) == 1 {
+		return pattern == file
+	}
+
+	first, last := runs[0], runs[len(runs)-1]
+	if !strings.HasPrefix(file, first) {
+		return false
+	}
+
+	// What the first run took is not the last's to take again.
+	rest := file[len(first):]
+	if !strings.HasSuffix(rest, last) {
+		return false
+	}
+
+	rest = rest[:len(rest)-len(last)]
+
+	for _, run := range runs[1 : len(runs)-1] {
+		_, after, held := strings.Cut(rest, run)
+		if !held {
+			return false
+		}
+
+		rest = after
+	}
+
+	return true
 }

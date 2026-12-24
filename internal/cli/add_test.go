@@ -358,16 +358,19 @@ func TestAFileIsFoundAmongAReleasesFiles(t *testing.T) {
 		t.Fatalf("the manifest names no file as expected:\n%s", computed)
 	}
 
-	rigged.write(strings.Replace(computed, "/greet_{version}_{os}_{arch}", "/greet_*_{os}_{arch}", 1))
-	rigged.must("lock")
+	// A * is any run of characters: one, several of them, or none.
+	for _, pattern := range []string{"/greet_{version}*_{os}_{arch}", "/*t_*.0_{os}_{arch}", "/greet_*_{os}_{arch}"} {
+		rigged.write(strings.Replace(computed, "/greet_{version}_{os}_{arch}", pattern, 1))
+		rigged.must("lock")
 
-	lock, err := os.ReadFile(filepath.Join(rigged.project, ".hermetic", "hermetic.lock"))
-	if err != nil {
-		t.Fatal(err)
-	}
+		lock, err := os.ReadFile(filepath.Join(rigged.project, ".hermetic", "hermetic.lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
 
-	if !strings.Contains(string(lock), "/greet_1.1.0_") || strings.Contains(string(lock), "*") {
-		t.Errorf("the lock does not record the file found:\n%s", lock)
+		if !strings.Contains(string(lock), "/greet_1.1.0_") || strings.Contains(string(lock), "*") {
+			t.Errorf("the lock does not record the file %s finds:\n%s", pattern, lock)
+		}
 	}
 
 	if ran := rigged.child(rigged.environ(), "exec", "--", "greet"); ran.status != 0 || ran.stdout != "greet 1.1.0\n" {
@@ -377,6 +380,13 @@ func TestAFileIsFoundAmongAReleasesFiles(t *testing.T) {
 	for title, test := range map[string]struct{ pattern, said string }{
 		"no file answers":      {"/nothing_*_{os}_{arch}", "no file of the release v1.1.0"},
 		"several files answer": {"/greet_*", "2 files of the release v1.1.0"},
+		// Beside a *, every other character is itself.
+		"a question mark":          {"/greet_?.1.0_*_{arch}", "no file of the release v1.1.0"},
+		"a class between brackets": {"/greet_[0-9].1.0_*_{arch}", "no file of the release v1.1.0"},
+		// What starts a name does not end it too: no run is counted twice.
+		"a name shorter than what is around the *": {
+			"/greet_{version}_{os}_{arch}.tar*", "no file of the release v1.1.0",
+		},
 	} {
 		rigged.write(strings.Replace(computed, "/greet_{version}_{os}_{arch}", test.pattern, 1))
 
