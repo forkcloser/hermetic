@@ -125,6 +125,11 @@ const usage = `usage:
   hermetic path [--offline] [--json] <tool>
                                    the directory a tool is unpacked in
   hermetic root [--json]           where hermetic keeps its files
+  hermetic setup                   install the launcher in the root, make every
+                                   link one to it again, and link the names of
+                                   the global manifest's tools
+  hermetic doctor [--json]         check what a typed name depends on in the
+                                   root, and say what repairs it
   hermetic store prune [--unused-for <period>] [--dry-run] [--json]
                                    remove from the store what no project prepared
                                    within the period (30d) runs from, and every
@@ -339,6 +344,10 @@ func (a App) dispatch(ctx context.Context) error {
 		return a.path(ctx, arguments)
 	case "root":
 		return a.root(arguments)
+	case "setup":
+		return a.setup(arguments)
+	case "doctor":
+		return a.doctor(arguments)
 	case "store":
 		return a.storeCommand(ctx, arguments)
 	default:

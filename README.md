@@ -42,6 +42,8 @@ hermetic show <tool>               everything the manifest and the lock say of o
 hermetic which <name>              the file a name runs
 hermetic path <tool>               the directory a tool is unpacked in
 hermetic root                      where hermetic keeps its files
+hermetic setup                     install the launcher and make every link again
+hermetic doctor                    check what a typed name depends on in the root
 hermetic version
 ```
 
@@ -309,6 +311,16 @@ What is there, and holds:
   `allow` and `show` give the reason. Under `exec` it is sealed like any other:
   there the caller's environment is the sealed one. The word is a decision to
   allow, and nothing a lock was resolved for.
+- **`hermetic setup` makes a root ready for typed names**, and is what an
+  installation runs after it replaced hermetic: it installs the launcher that
+  ships beside hermetic, makes every link of the root's `bin` one to it again (on
+  Windows a link keeps the launcher it was made from), links the names of the
+  global manifest's tools, and says when `bin` is not on `PATH`.
+  **`hermetic doctor`** repairs nothing, makes nothing, and checks what a typed
+  name depends on: the launcher against the one that ships, what the launcher
+  knows of the root, `bin` on `PATH` however an entry writes it, each link, what
+  is there of the store, the global manifest and its names. It names what is
+  wrong and the command that repairs it, and exits 1 when anything is.
 - An approval covers every working tree of the repository, and a later version of
   what was allowed. A changed source, signer, opt-out, variable or `PATH`
   addition, or an earlier version, is not covered: the names then run as they do
@@ -426,7 +438,7 @@ What is not there:
   read in `env`, and nowhere else.
 - The launcher: no tool has an environment of its own (`env` in its entry),
   nothing makes a project's names fail instead of standing aside
-  (`fallthrough = "never"`). A link nothing provides any more stays. `allow` asks
+  (`fallthrough = "never"`). A link nothing provides any more stays, and `doctor` does not name it. `allow` asks
   nothing: running it is the approval.
 - No registries: `source` is an https URL pattern. Its file's name may hold
   `*`, any run of characters, for a release of GitHub whose file is not named
