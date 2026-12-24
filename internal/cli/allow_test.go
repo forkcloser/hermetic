@@ -77,17 +77,7 @@ func run(t *testing.T, dir string, environ []string, file string, args ...string
 	command.Env = environ
 	command.Stdout, command.Stderr = &stdout, &stderr
 
-	err := command.Run()
-
-	if exit, exited := errors.AsType[*exec.ExitError](err); exited {
-		return outcome{exit.ExitCode(), stdout.String(), said(stderr.String())}
-	}
-
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	return outcome{0, stdout.String(), said(stderr.String())}
+	return left(t, command, command.Run(), &stdout, &stderr)
 }
 
 func TestATypedNameRunsSealedOnceTheProjectIsAllowed(t *testing.T) {
