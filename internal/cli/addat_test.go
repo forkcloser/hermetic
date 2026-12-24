@@ -3,6 +3,7 @@ package cli_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -93,6 +94,38 @@ func TestAddTakesAToolFromTheAddressOfItsFile(t *testing.T) {
 		"greet_1.2.0_",
 	) != 2 {
 		t.Errorf("the lock does not hold the file of both platforms:\n%s", locked)
+	}
+}
+
+// The file of macOS is found beside one whose name is all in lower case: a
+// publisher writes "macOS" as Apple does beside "linux".
+func TestAddAtAnAddressInLowerCaseFindsTheFileOfMacOS(t *testing.T) {
+	t.Parallel()
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if systems := []string{host.OS(), other(t, host).OS()}; !slices.Contains(systems, "darwin") ||
+		!slices.Contains(systems, "linux") {
+		t.Skip("the rig's project is for the host and one other platform: macOS and Linux are not both among them")
+	}
+
+	rigged, _ := unaddedRig(t)
+
+	added := rigged.hermetic(rigged.environ(), "add",
+		rigged.publisher.URL+"/"+greetRepository+"/releases/download/v1.0.0/greet_1.0.0_linux_x86_64.tar.gz",
+		"--version", "1.0.0", "--opt-out", unsigned)
+	if added.status != 0 {
+		t.Fatalf("add: %+v", added)
+	}
+
+	locked := rigged.read(filepath.Join(rigged.project, ".hermetic", "hermetic.lock"))
+	for _, file := range []string{"greet_1.0.0_linux_x86_64.tar.gz", "greet_1.0.0_macOS_arm64.tar.gz"} {
+		if !strings.Contains(locked, file) {
+			t.Errorf("the lock does not hold %s:\n%s", file, locked)
+		}
 	}
 }
 

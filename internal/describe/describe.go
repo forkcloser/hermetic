@@ -547,7 +547,9 @@ func spelled(spellings []spelling, ours, givenOurs, givenTheirs string) []string
 		written = append(written, each.theirs)
 	}
 
-	if capitalised && ours == darwinOS {
+	// Apple's own spelling, which a publisher who capitalises nothing else
+	// still writes: "macOS" beside "linux".
+	if ours == darwinOS {
 		written = append(written, "macOS")
 	}
 

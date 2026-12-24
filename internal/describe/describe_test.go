@@ -195,6 +195,15 @@ func TestBesideNamesTheFileOfAnotherPlatform(t *testing.T) {
 		t.Errorf("darwin/arm64: %v, %v", darwin, ok)
 	}
 
+	// A publisher who capitalises nothing else still writes macOS as Apple
+	// does.
+	lower, _ := describe.Beside("fmt_1.4.2_linux_x86_64.tar.gz", "1.4.2", target("darwin/arm64"))
+	if !slices.Contains(lower, "fmt_1.4.2_macOS_arm64.tar.gz") ||
+		!slices.Contains(lower, "fmt_1.4.2_darwin_aarch64.tar.gz") ||
+		slices.Contains(lower, "fmt_1.4.2_Darwin_arm64.tar.gz") {
+		t.Errorf("darwin/arm64 beside a name in lower case: %v", lower)
+	}
+
 	// Windows may zip what the others tar, and a bare program ends in .exe.
 	windows, _ := describe.Beside("fmt_1.4.2_linux_arm64.tar.gz", "1.4.2", target("windows/arm64"))
 	if !slices.Contains(windows, "fmt_1.4.2_windows_arm64.zip") ||
