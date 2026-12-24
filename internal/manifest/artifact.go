@@ -80,6 +80,13 @@ func checkArtifact(name string, entry artifact) (Tool, error) {
 		return Tool{}, invalid("versions.github-tags = %q is not owner/repository", entry.Versions.GitHubTags)
 	}
 
+	for _, protection := range PlatformProtections() {
+		if _, said := entry.OptOut[protection]; said {
+			return Tool{}, invalid("opt-out.%s is what a tool gives up for a platform that runs it: "+
+				"an artifact is never run", protection)
+		}
+	}
+
 	// The tag is empty or written with the version alone: no placeholder is
 	// refused in an empty one.
 	err := errors.Join(
