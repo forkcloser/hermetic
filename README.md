@@ -45,6 +45,9 @@ hermetic root                      where hermetic keeps its files
 hermetic version
 ```
 
+`--global`, on `init`, `add`, `remove`, `update`, `lock`, `outdated`, `verify`,
+`install`, `list`, `show`, `which` and `path`, makes the manifest the root's own.
+
 ```toml
 # .hermetic/hermetic.toml
 schema = 1
@@ -173,6 +176,14 @@ What is there, and holds:
   a released file, or a signature that no longer holds, fails it. It writes
   nothing. `--no-opt-outs` fails on any protection a package gives up, and any
   the project gives up with a host, naming each with its reason.
+- **The global manifest holds the machine's own tools.** It is `hermetic.toml` in
+  the root's own directory (`$HERMETIC_HOME`, or the system's configuration
+  directory for hermetic), with `hermetic.lock` beside it: the same format, the
+  same store, made by `hermetic init --global` and worked on by any command given
+  `--global`, whatever the directory. `hermetic which <name>` answers from it
+  outside any project, as it does from a project inside one, so an installer
+  finds the file of a tool of the machine from anywhere. Nothing of it is in a
+  project's environment: under `exec` a name is the project's or is not found.
 - **`hermetic store prune` removes what nothing runs from.** Each prepared
   working tree records when, and which trees; a pruning spares those recorded
   within the window (`--unused-for`, thirty days), and whatever was committed in
@@ -420,8 +431,11 @@ What is not there:
   once with its names (`provides = { "bin/coreutils" = ["cat", "ls"] }`). A platform
   that runs another's build says so as its own `source`, under `platform`:
   nothing records that it is emulated.
-- No locations, policy, mirrors or global manifest. A directory a
-  variable names (`TMPDIR`) is not made by hermetic.
+- No locations, policy or mirrors. A directory a variable names (`TMPDIR`) is
+  not made by hermetic.
+- The names of the global manifest are not typed: no link is made for one, and
+  a launcher asks nothing of it. `which` gives a name's file, and a caller runs
+  that. In a project, `which` answers for the project alone.
 - An include is of the project's own files: nothing fetches a manifest from
   another repository. `lock` refuses the versions that wait one manifest at a
   time, and `add` writes the project's own manifest alone.

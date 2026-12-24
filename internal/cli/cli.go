@@ -120,7 +120,8 @@ const usage = `usage:
                                    the host's programs it runs by name
   hermetic show [--json] <tool>    everything about one tool
   hermetic which [--offline] [--json] <name>
-                                   the file a name runs
+                                   the file a name runs: the project's, and
+                                   outside any project the global manifest's
   hermetic path [--offline] [--json] <tool>
                                    the directory a tool is unpacked in
   hermetic root [--json]           where hermetic keeps its files
@@ -132,6 +133,10 @@ const usage = `usage:
 
 a <tool> is a tool or an artifact of the manifest, by its name; add takes tools
 alone.
+
+--global, on init, add, remove, update, lock, outdated, verify, install, list,
+show, which and path, makes the manifest the root's own: the tools of the
+machine, whatever the directory. Nothing of it is in a project's environment.
 
 exit status, of hermetic's own failures (exec exits with its command's):
   1 failed   2 usage   10 not locked, or stale   11 not verified   12 offline
@@ -171,6 +176,9 @@ type App struct {
 	// GitHubTrustRoot is the trust root of GitHub's own sigstore, in the same
 	// form; GitHub's, kept fresh, when nil.
 	GitHubTrustRoot []byte
+
+	// chosen is set by the command line as it is read.
+	chosen *chosen
 }
 
 // Main runs the command line of this process, and returns the status to exit
@@ -205,7 +213,12 @@ func Main() int {
 // Run runs the command line and returns its exit status. An exec that succeeds
 // does not return where the system lets a process be replaced.
 func (a App) Run(ctx context.Context) int {
-	err := a.dispatch(ctx)
+	// One value for the whole run: every copy of the App a command makes
+	// reads what the command line chose from it.
+	reading := a
+	reading.chosen = &chosen{}
+
+	err := reading.dispatch(ctx)
 
 	switch {
 	case err == nil:
@@ -237,6 +250,10 @@ func (a App) Run(ctx context.Context) int {
 
 	if errors.Is(err, project.ErrNone) {
 		fmt.Fprintln(a.Stderr, "to make this directory a project: hermetic init --platforms <platform>[,<platform>]…")
+	}
+
+	if errors.Is(err, project.ErrNoGlobal) {
+		fmt.Fprintln(a.Stderr, "to make it: hermetic init --global --platforms <platform>[,<platform>]…")
 	}
 
 	if errors.Is(err, fetch.ErrLimited) && !slices.ContainsFunc(a.Environ, func(set string) bool {
@@ -271,7 +288,7 @@ func status(err error) int {
 	case among(resolve.ErrUnverified, resolve.ErrReplaced, verify.ErrEvidence, verify.ErrIdentity, verify.ErrTrust,
 		store.ErrMismatch, store.ErrCorrupt, prepare.ErrTree, ErrOptOuts):
 		return ExitUnverified
-	case among(ErrUnknown, project.ErrNone):
+	case among(ErrUnknown, project.ErrNone, project.ErrNoGlobal):
 		return ExitUnknown
 	default:
 		return ExitFailure
@@ -339,6 +356,11 @@ func (a App) linking(err error) error {
 		return err
 	}
 
+	// The names of the global manifest are not typed yet: nothing resolves one.
+	if a.global() {
+		return nil
+	}
+
 	if settings, found, located := a.locate(); located == nil {
 		_ = a.link(settings.Root, names(found.Manifest))
 	}
@@ -346,10 +368,43 @@ func (a App) linking(err error) error {
 	return nil
 }
 
-// flags parses a command's arguments, and returns those that are not flags.
-func flags(command string, arguments []string, define func(*flag.FlagSet)) ([]string, error) {
+// chosen is what a command line says besides its command's own flags: one
+// value for the run, whatever copy of the App reads it.
+type chosen struct {
+	// global is whether the command works on the root's global manifest, and
+	// not on the project of the working directory.
+	global bool
+}
+
+// global reports whether the command line named the global manifest.
+func (a App) global() bool {
+	return a.chosen != nil && a.chosen.global
+}
+
+// takesGlobal is the commands that work on a manifest, and so on the global one
+// when told: exec is not among them, since nothing of the global manifest is
+// in a project's environment, nor is what decides a project's typed names.
+func takesGlobal(command string) bool {
+	return slices.Contains([]string{
+		"init", "add", "remove", "update", "lock", "outdated", "verify", "install", "list", "show", "which", "path",
+	}, command)
+}
+
+// flagSet is the flags every command of a name takes, before its own.
+func (a App) flagSet(command string) *flag.FlagSet {
 	set := flag.NewFlagSet(command, flag.ContinueOnError)
 	set.SetOutput(io.Discard)
+
+	if a.chosen != nil && takesGlobal(command) {
+		set.BoolVar(&a.chosen.global, "global", false, "work on the root's global manifest")
+	}
+
+	return set
+}
+
+// flags parses a command's arguments, and returns those that are not flags.
+func (a App) flags(command string, arguments []string, define func(*flag.FlagSet)) ([]string, error) {
+	set := a.flagSet(command)
 
 	if define != nil {
 		define(set)
@@ -363,7 +418,7 @@ func flags(command string, arguments []string, define func(*flag.FlagSet)) ([]st
 }
 
 func (a App) version(arguments []string) error {
-	if rest, err := flags("version", arguments, nil); err != nil || len(rest) != 0 {
+	if rest, err := a.flags("version", arguments, nil); err != nil || len(rest) != 0 {
 		return errUsage
 	}
 
@@ -394,7 +449,7 @@ func (a App) locate() (root.Settings, project.Project, error) {
 		return root.Settings{}, project.Project{}, err
 	}
 
-	found, err := project.Find(a.Dir, settings.Project)
+	found, err := a.find(settings)
 	if err != nil {
 		return root.Settings{}, project.Project{}, err
 	}
@@ -404,6 +459,18 @@ func (a App) locate() (root.Settings, project.Project, error) {
 	}
 
 	return settings, found, nil
+}
+
+// find is the project a command works on: the root's global manifest when the
+// command line says so, whatever the working directory and the environment
+// name, and otherwise the project of the working directory, or the one the
+// environment names.
+func (a App) find(settings root.Settings) (project.Project, error) {
+	if a.global() {
+		return project.Global(settings.Root.Config())
+	}
+
+	return project.Find(a.Dir, settings.Project)
 }
 
 // open is the project with the root's store; offline is what the command line
@@ -491,7 +558,7 @@ func (a App) report(line string) {
 func (a App) lock(ctx context.Context, arguments []string) error {
 	offline := false
 
-	rest, err := flags("lock", arguments, func(set *flag.FlagSet) { offlineFlag(set, &offline) })
+	rest, err := a.flags("lock", arguments, func(set *flag.FlagSet) { offlineFlag(set, &offline) })
 	if err != nil || len(rest) != 0 {
 		return errUsage
 	}
@@ -673,7 +740,7 @@ func places(opened session) (map[string]string, error) {
 func (a App) install(ctx context.Context, arguments []string) error {
 	offline := false
 
-	rest, err := flags("install", arguments, func(set *flag.FlagSet) { offlineFlag(set, &offline) })
+	rest, err := a.flags("install", arguments, func(set *flag.FlagSet) { offlineFlag(set, &offline) })
 	if err != nil || len(rest) != 0 {
 		return errUsage
 	}
@@ -689,7 +756,7 @@ func (a App) install(ctx context.Context, arguments []string) error {
 func (a App) exec(ctx context.Context, arguments []string) error {
 	explain, offline := false, false
 
-	command, err := flags("exec", arguments, func(set *flag.FlagSet) {
+	command, err := a.flags("exec", arguments, func(set *flag.FlagSet) {
 		offlineFlag(set, &offline)
 		set.BoolVar(&explain, "explain", false, "list each variable and the layer that let it in")
 	})

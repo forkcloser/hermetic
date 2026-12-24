@@ -124,7 +124,7 @@ func described(kind string, entries map[string]manifest.Tool) []string {
 // allow records that the project's manifest may decide what its names run when
 // typed, and links those names.
 func (a App) allow(arguments []string) error {
-	if rest, err := flags("allow", arguments, nil); err != nil || len(rest) != 0 {
+	if rest, err := a.flags("allow", arguments, nil); err != nil || len(rest) != 0 {
 		return errUsage
 	}
 
@@ -253,7 +253,7 @@ func write(path string, content []byte, mode os.FileMode) error {
 
 // disallow forgets that the project was allowed: its names stand aside again.
 func (a App) disallow(arguments []string) error {
-	if rest, err := flags("disallow", arguments, nil); err != nil || len(rest) != 0 {
+	if rest, err := a.flags("disallow", arguments, nil); err != nil || len(rest) != 0 {
 		return errUsage
 	}
 

@@ -21,7 +21,7 @@ var ErrOptOuts = errors.New("protections are given up")
 func (a App) verify(ctx context.Context, arguments []string) error {
 	noOptOuts := false
 
-	named, err := flags("verify", arguments, func(set *flag.FlagSet) {
+	named, err := a.flags("verify", arguments, func(set *flag.FlagSet) {
 		set.BoolVar(&noOptOuts, "no-opt-outs", false, "fail when a package gives a protection up")
 	})
 	if err != nil {

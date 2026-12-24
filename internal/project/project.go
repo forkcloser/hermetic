@@ -25,6 +25,8 @@ import (
 var (
 	// ErrNone is the error for a directory that belongs to no project.
 	ErrNone = locate.ErrNone
+	// ErrNoGlobal is the error for a root that has no global manifest.
+	ErrNoGlobal = errors.New("no global manifest")
 	// ErrNotLocked is the error for a project that has no lock yet.
 	ErrNotLocked = errors.New("the project is not locked")
 )
@@ -41,6 +43,9 @@ type Project struct {
 	// Manifest is the project's effective manifest: its own, with the packages
 	// of every manifest it includes.
 	Manifest manifest.Manifest
+	// Global is whether the project is a root's global manifest: its files
+	// are in Dir itself, and Repository is Dir.
+	Global bool
 	// Units is the manifests the project is made of, each with its own lock
 	// beside it: those it includes, the deepest first, then its own, last.
 	Units []Unit
@@ -86,9 +91,65 @@ func Find(start, named string) (Project, error) {
 		return Project{}, fmt.Errorf("%w: %s has no %s", ErrNone, dir, filepath.Join(manifest.Directory, manifest.File))
 	}
 
+	found, err := assemble(dir, own(dir, false))
+	if err != nil {
+		return Project{}, err
+	}
+
+	if found.Repository, err = locate.Repository(dir); err != nil {
+		return Project{}, err
+	}
+
+	return found, nil
+}
+
+// Global returns the global manifest of a root as a project: dir is the
+// directory that holds it, the root's own for what its principal wrote. Its
+// two files are in that directory itself, with no directory of their own, and
+// it is bound to that directory, whatever repository the directory is in. A
+// root that has none is [ErrNoGlobal].
+func Global(dir string) (Project, error) {
+	if _, err := os.Lstat(GlobalManifestPath(dir)); errors.Is(err, fs.ErrNotExist) {
+		return Project{}, fmt.Errorf("%w: %s is not there", ErrNoGlobal, GlobalManifestPath(dir))
+	}
+
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return Project{}, fmt.Errorf("%w: %w", ErrNoGlobal, err)
+	}
+
+	found, err := assemble(dir, own(dir, true))
+	if err != nil {
+		return Project{}, err
+	}
+
+	found.Repository, found.Global = dir, true
+
+	return found, nil
+}
+
+// GlobalManifestPath is where the global manifest of a root is, or would be,
+// in the directory that holds it.
+func GlobalManifestPath(dir string) string {
+	return filepath.Join(dir, manifest.File)
+}
+
+// own is the unit of a project's own manifest: in the project's ".hermetic",
+// or, for a global manifest, in the directory itself.
+func own(dir string, global bool) Unit {
+	if global {
+		return Unit{ManifestPath: GlobalManifestPath(dir), LockPath: filepath.Join(dir, lockfile.File)}
+	}
+
+	return Unit{ManifestPath: manifestPath(dir), LockPath: filepath.Join(dir, manifest.Directory, lockfile.File)}
+}
+
+// assemble reads the manifests of the project in dir, from its own.
+func assemble(dir string, own Unit) (Project, error) {
 	found, read := Project{Dir: dir}, loading{dir: dir}
 
-	own := Unit{ManifestPath: manifestPath(dir), LockPath: filepath.Join(dir, manifest.Directory, lockfile.File)}
+	var err error
+
 	if found.Manifest, err = read.read(&own, nil); err != nil {
 		return Project{}, err
 	}
@@ -100,10 +161,6 @@ func Find(start, named string) (Project, error) {
 	}
 
 	found.Units = slices.Concat(read.units, []Unit{own})
-
-	if found.Repository, err = locate.Repository(dir); err != nil {
-		return Project{}, err
-	}
 
 	return found, nil
 }
@@ -226,10 +283,10 @@ func (p Project) units() []Unit {
 		return p.Units
 	}
 
-	return []Unit{{
-		ManifestPath: manifestPath(p.Dir), LockPath: filepath.Join(p.Dir, manifest.Directory, lockfile.File),
-		Manifest: p.Manifest,
-	}}
+	unit := own(p.Dir, p.Global)
+	unit.Manifest = p.Manifest
+
+	return []Unit{unit}
 }
 
 func (p Project) locks(checked bool) (lockfile.Lock, error) {

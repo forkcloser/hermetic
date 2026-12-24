@@ -74,7 +74,7 @@ type rootReport struct {
 func (a App) root(arguments []string) error {
 	asJSON := false
 
-	rest, err := flags("root", arguments, func(set *flag.FlagSet) { jsonFlag(set, &asJSON) })
+	rest, err := a.flags("root", arguments, func(set *flag.FlagSet) { jsonFlag(set, &asJSON) })
 	if err != nil || len(rest) != 0 {
 		return errUsage
 	}
@@ -382,7 +382,7 @@ func hosted(from manifest.Manifest, system, name string) string {
 func (a App) list(arguments []string) error {
 	asJSON := false
 
-	rest, err := flags("list", arguments, func(set *flag.FlagSet) { jsonFlag(set, &asJSON) })
+	rest, err := a.flags("list", arguments, func(set *flag.FlagSet) { jsonFlag(set, &asJSON) })
 	if err != nil || len(rest) != 0 {
 		return errUsage
 	}
@@ -487,7 +487,7 @@ type shownName struct {
 func (a App) show(arguments []string) error {
 	asJSON := false
 
-	rest, err := flags("show", arguments, func(set *flag.FlagSet) { jsonFlag(set, &asJSON) })
+	rest, err := a.flags("show", arguments, func(set *flag.FlagSet) { jsonFlag(set, &asJSON) })
 	if err != nil || len(rest) != 1 {
 		return errUsage
 	}
@@ -691,6 +691,28 @@ func (a App) hostAssets(ctx context.Context, opened session) (map[string]lockfil
 	return lock.Tools, host, nil
 }
 
+// named is whose names a name is looked for among, as a typed name's are:
+// the project's, and where there is no project, the global manifest's. With
+// neither, there is no project here.
+func (a App) named(offline bool) (session, error) {
+	opened, err := a.open(offline)
+	if a.global() || !errors.Is(err, project.ErrNone) {
+		return opened, err
+	}
+
+	// From here the command is one on the global manifest, for whatever reads
+	// which manifest it works on.
+	a.chosen.global = true
+
+	if global, none := a.open(offline); !errors.Is(none, project.ErrNoGlobal) {
+		return global, none
+	}
+
+	a.chosen.global = false
+
+	return session{}, err
+}
+
 type whichReport struct {
 	Schema int    `json:"schema"`
 	Name   string `json:"name"`
@@ -704,7 +726,7 @@ type whichReport struct {
 func (a App) which(ctx context.Context, arguments []string) error {
 	asJSON, offline := false, false
 
-	rest, err := flags("which", arguments, func(set *flag.FlagSet) {
+	rest, err := a.flags("which", arguments, func(set *flag.FlagSet) {
 		jsonFlag(set, &asJSON)
 		offlineFlag(set, &offline)
 	})
@@ -712,7 +734,7 @@ func (a App) which(ctx context.Context, arguments []string) error {
 		return errUsage
 	}
 
-	opened, err := a.open(offline)
+	opened, err := a.named(offline)
 	if err != nil {
 		return err
 	}
@@ -796,7 +818,7 @@ type pathReport struct {
 func (a App) path(ctx context.Context, arguments []string) error {
 	asJSON, offline := false, false
 
-	rest, err := flags("path", arguments, func(set *flag.FlagSet) {
+	rest, err := a.flags("path", arguments, func(set *flag.FlagSet) {
 		jsonFlag(set, &asJSON)
 		offlineFlag(set, &offline)
 	})

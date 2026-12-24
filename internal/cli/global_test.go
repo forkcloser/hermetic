@@ -1,0 +1,265 @@
+package cli_test
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/forkcloser/hermetic/internal/cli"
+	"github.com/forkcloser/hermetic/internal/lockfile"
+	"github.com/forkcloser/hermetic/internal/manifest"
+	"github.com/forkcloser/hermetic/internal/platform"
+)
+
+// globalFiles is where the global manifest of a rig's root and its lock are:
+// the root is one directory, which holds them itself.
+func globalFiles(rigged rig) (written, lock string) {
+	return filepath.Join(rigged.home, manifest.File), filepath.Join(rigged.home, lockfile.File)
+}
+
+// noProject is a rig run from a directory that is in no project.
+func noProject(t *testing.T, rigged rig) rig {
+	t.Helper()
+
+	rigged.project = outside(t)
+
+	return rigged
+}
+
+// saluting makes the global manifest of a rig's root, with the rig's tool
+// under a name of its own, salute, and returns the manifest's text.
+func saluting(t *testing.T, rigged rig) string {
+	t.Helper()
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	written, _ := globalFiles(rigged)
+
+	if said := rigged.must("init", "--global", "--platforms", host.String(), "--system", "none"); strings.TrimSpace(
+		said,
+	) != written {
+		t.Fatalf("init --global said %q; want the manifest it wrote, %s", said, written)
+	}
+
+	started, err := os.ReadFile(written)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	content := string(started) + `cooldown = { default = "0" }
+
+[tools.salute]
+source = "` + rigged.publisher.URL + `/greet/{version}/greet-{os}-{arch}{exe}"
+version = "v1.0.0"
+unpack = "none"
+provides = { salute = "greet-{os}-{arch}{exe}" }
+opt-out.authenticity = "a test's tool, signed by nobody"
+`
+
+	if err = os.WriteFile(written, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	return content
+}
+
+// The global manifest is the root's own, in the root's own directory, and a
+// command works on it when told to, whatever project it is run in: the
+// project's files are not touched.
+func TestACommandWorksOnTheGlobalManifestWhenTold(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	project := rigged.manifestText()
+	written, lock := globalFiles(rigged)
+
+	// Before there is one, a command says so, and how one is made.
+	for _, command := range [][]string{{"lock", "--global"}, {"list", "--global"}, {"which", "--global", "salute"}} {
+		none := rigged.hermetic(rigged.environ(), command...)
+		if none.status != cli.ExitUnknown || !strings.Contains(none.stderr, "no global manifest") ||
+			!strings.Contains(none.stderr, "hermetic init --global") {
+			t.Errorf("%v with no global manifest: %+v", command, none)
+		}
+	}
+
+	content := saluting(t, rigged)
+
+	again := rigged.hermetic(rigged.environ(), "init", "--global", "--platforms", "linux/amd64")
+	if again.status != cli.ExitFailure || !strings.Contains(again.stderr, written) {
+		t.Errorf("init --global where there is a global manifest: %+v", again)
+	}
+
+	if now := rigged.read(written); now != content {
+		t.Errorf("a refused init --global changed the manifest:\n%s", now)
+	}
+
+	rigged.must("lock", "--global")
+
+	if _, err := os.Lstat(lock); err != nil {
+		t.Errorf("lock --global wrote no lock in the root: %v", err)
+	}
+
+	if _, err := os.Lstat(
+		filepath.Join(rigged.project, manifest.Directory, lockfile.File),
+	); !errors.Is(
+		err,
+		fs.ErrNotExist,
+	) {
+		t.Errorf("lock --global wrote the lock of the project it was run in: %v", err)
+	}
+
+	if now := rigged.manifestText(); now != project {
+		t.Errorf("commands on the global manifest changed the project's:\n%s", now)
+	}
+
+	if listed := rigged.must("list", "--global"); !strings.Contains(listed, "salute\t") ||
+		strings.Contains(listed, "greet\t") {
+		t.Errorf("list --global = %q; want salute, and not the project's greet", listed)
+	}
+
+	rigged.must("install", "--global")
+	rigged.must("verify", "--global")
+
+	// A command that works on no manifest takes no such word.
+	for _, command := range [][]string{{"exec", "--global", "--", "salute"}, {"allow", "--global"}} {
+		if refused := rigged.hermetic(rigged.environ(), command...); refused.status != cli.ExitUsage {
+			t.Errorf("%v: %+v; want a usage error", command, refused)
+		}
+	}
+
+	rigged.must("remove", "--global", "salute")
+
+	if now := rigged.read(written); strings.Contains(now, "salute") {
+		t.Errorf("remove --global left the tool in the manifest:\n%s", now)
+	}
+}
+
+// A name is looked for as a typed name's is: among the project's, and where
+// there is no project, among the global manifest's. Nothing of the global
+// manifest is in a project's environment.
+func TestWhichAnswersFromTheGlobalManifestOutsideAnyProject(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	outside := noProject(t, rigged)
+
+	// With neither a project nor a global manifest, there is no project here.
+	if none := outside.hermetic(outside.environ(), "which", "salute"); none.status != cli.ExitUnknown ||
+		!strings.Contains(none.stderr, "no project here") {
+		t.Errorf("which, with no project and no global manifest: %+v", none)
+	}
+
+	saluting(t, rigged)
+	rigged.must("lock", "--global")
+	rigged.must("lock")
+
+	told := strings.TrimSpace(rigged.must("which", "--global", "salute"))
+	if info, err := os.Stat(told); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("which --global salute = %q, which is no file: %v", told, err)
+	}
+
+	if found := strings.TrimSpace(outside.must("which", "salute")); found != told {
+		t.Errorf("which salute, outside any project = %q; want the global manifest's, %q", found, told)
+	}
+
+	if unknown := outside.hermetic(outside.environ(), "which", "greet"); unknown.status != cli.ExitUnknown {
+		t.Errorf("which greet, outside any project, a name of a project's alone: %+v", unknown)
+	}
+
+	// In a project, a name is the project's or nobody's.
+	if theirs := rigged.hermetic(rigged.environ(), "which", "salute"); theirs.status != cli.ExitUnknown {
+		t.Errorf("which salute, in a project that does not provide it: %+v", theirs)
+	}
+
+	if mine := rigged.hermetic(rigged.environ(), "which", "--global", "greet"); mine.status != cli.ExitUnknown {
+		t.Errorf("which --global greet, a name of the project's alone: %+v", mine)
+	}
+
+	if ran := rigged.child(rigged.environ(), "exec", "--", "salute"); ran.status != cli.ExitNotFound {
+		t.Errorf("exec of a name of the global manifest's, in a project: %+v; want it not found", ran)
+	}
+}
+
+// add --global describes a tool into the global manifest and locks it there.
+func TestAddWritesTheGlobalManifestWhenTold(t *testing.T) {
+	t.Parallel()
+
+	rigged, project := unaddedRig(t)
+	written, lock := globalFiles(rigged)
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	early := rigged.hermetic(
+		rigged.environ(),
+		"add",
+		"--global",
+		"--opt-out",
+		"authenticity=a test's tool",
+		greetRepository,
+	)
+	if early.status != cli.ExitUnknown || !strings.Contains(early.stderr, "hermetic init --global") {
+		t.Errorf("add --global with no global manifest: %+v", early)
+	}
+
+	rigged.must("init", "--global", "--platforms", host.String(), "--system", "none")
+	rigged.must("add", "--global", "--opt-out", "authenticity=a test's tool", greetRepository)
+
+	if now := rigged.read(written); !strings.Contains(now, "[tools.greet]") {
+		t.Errorf("add --global did not write the tool in the global manifest:\n%s", now)
+	}
+
+	if _, err = os.Lstat(lock); err != nil {
+		t.Errorf("add --global wrote no lock in the root: %v", err)
+	}
+
+	if now := rigged.manifestText(); now != project {
+		t.Errorf("add --global changed the manifest of the project it was run in:\n%s", now)
+	}
+
+	if ran := strings.TrimSpace(rigged.must("which", "--global", "greet")); !strings.HasPrefix(ran, rigged.home) {
+		t.Errorf("which --global greet = %q; want a file of the root's store", ran)
+	}
+}
+
+// The global manifest is held to the rule of any manifest's names: two of its
+// packages that provide one name, but for its case, are refused before a lock
+// is written for it.
+func TestTheGlobalManifestIsRefusedWhenItsNamesClash(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	written, lock := globalFiles(rigged)
+
+	clashing := saluting(t, rigged) + `
+[tools.hail]
+source = "` + rigged.publisher.URL + `/greet/{version}/greet-{os}-{arch}{exe}"
+version = "v1.0.0"
+unpack = "none"
+provides = { Salute = "greet-{os}-{arch}{exe}" }
+opt-out.authenticity = "a test's tool, signed by nobody"
+`
+
+	if err := os.WriteFile(written, []byte(clashing), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, command := range [][]string{{"lock", "--global"}, {"list", "--global"}, {"which", "--global", "salute"}} {
+		refused := rigged.hermetic(rigged.environ(), command...)
+		if refused.status == 0 || !strings.Contains(refused.stderr, "differ by case alone") {
+			t.Errorf("%v: %+v; want the clash named", command, refused)
+		}
+	}
+
+	if _, err := os.Lstat(lock); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a refused lock left a lock: %v", err)
+	}
+}

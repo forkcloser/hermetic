@@ -89,7 +89,7 @@ type updating struct {
 func (a App) update(ctx context.Context, arguments []string) error {
 	offline, downgrade, replaced, noCooldown, acceptSigner := false, false, false, false, false
 
-	named, err := flags("update", arguments, func(set *flag.FlagSet) {
+	named, err := a.flags("update", arguments, func(set *flag.FlagSet) {
 		offlineFlag(set, &offline)
 		set.BoolVar(&downgrade, "allow-downgrade", false, "take a version older than the one locked")
 		set.BoolVar(&replaced, "allow-replaced", false,
@@ -414,7 +414,7 @@ func waiting(name string, found resolve.Published, cooldown time.Duration, resol
 func (a App) outdated(ctx context.Context, arguments []string) error {
 	offline := false
 
-	rest, err := flags("outdated", arguments, func(set *flag.FlagSet) { offlineFlag(set, &offline) })
+	rest, err := a.flags("outdated", arguments, func(set *flag.FlagSet) { offlineFlag(set, &offline) })
 	if err != nil || len(rest) != 0 {
 		return errUsage
 	}
