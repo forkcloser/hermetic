@@ -96,3 +96,29 @@ func TestLatestAmongVersionsWithWords(t *testing.T) {
 		t.Errorf("from numbers alone: %+v, %v; want 2.58.0", latest, err)
 	}
 }
+
+// So does one with a word against a number: a patch level moves to a later
+// patch level, and a release candidate never to the release.
+func TestLatestAmongVersionsWithAWordAgainstANumber(t *testing.T) {
+	t.Parallel()
+
+	rigged := newDated(t,
+		releasetest.Release{Tag: "v10.8", Published: at(18)},
+		releasetest.Release{Tag: "v10.8rc1", Published: at(18)},
+		releasetest.Release{Tag: "v10.7p1", Published: at(18)},
+		releasetest.Release{Tag: "v10.6p2", Published: at(2)},
+		releasetest.Release{Tag: "v10.6p1", Published: at(1)},
+	)
+
+	for from, want := range map[string]string{"10.6p1": "10.7p1", "10.6": "10.8"} {
+		latest, err := rigged.resolver.Latest(t.Context(), "fmt", rigged.at(t, from).Tools["fmt"], 0)
+		if err != nil || latest.Take == nil || latest.Take.Version != want {
+			t.Errorf("from %s: %+v, %v; want %s", from, latest, err, want)
+		}
+	}
+
+	latest, err := rigged.resolver.Latest(t.Context(), "fmt", rigged.at(t, "10.8rc1").Tools["fmt"], 0)
+	if err != nil || latest.Take != nil {
+		t.Errorf("from 10.8rc1: %+v, %v; want nothing later", latest, err)
+	}
+}

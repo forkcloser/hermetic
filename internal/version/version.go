@@ -5,12 +5,14 @@
 // after an optional "v"; then an optional pre-release ("-rc.1") and optional
 // build metadata ("+linux"), as Semantic Versioning writes them.
 //
-// A publisher may put a word between the numbers ("2.56.1.windows.1"). Such a
+// A publisher may put a word among the numbers, between dots
+// ("2.56.1.windows.1") or against a number ("10.6p2", "1.27rc1"). Such a
 // version is ordered against another with the same words at the same places,
-// and against no other: nothing says whether "2.56.1.windows.1" comes before
-// "2.56.1" or "2.56.1.linux.1", see [Version.Comparable].
+// written the same way, and against no other: nothing says whether "10.6p2"
+// comes before "10.6" or "10.6rc2", nor "1.27rc1" before "1.27", see
+// [Version.Comparable]. What a word means is never read.
 //
-// What is written otherwise ("1.27rc1", "nightly") is not ordered: nothing is
+// What is written otherwise ("nightly", "go1.27") is not ordered: nothing is
 // guessed about it.
 package version
 
@@ -24,9 +26,9 @@ import (
 // Version is a version that can be ordered.
 type Version struct {
 	numbers []uint64
-	// words is the version with each number left out, its words and dots
-	// kept: ".." for 1.27.0, "...windows." for 2.56.1.windows.1. Empty for a
-	// version of numbers alone, however many.
+	// words is the version with a mark in place of each number, its words
+	// and dots kept: "#.#.#.windows.#" for 2.56.1.windows.1, "#.#p#" for
+	// 10.6p2. Empty for a version of numbers alone, however many.
 	words string
 	// pre is the pre-release's identifiers; none for a version for general use.
 	pre []string
@@ -36,33 +38,14 @@ type Version struct {
 func Parse(written string) (Version, bool) {
 	written = strings.TrimPrefix(written, "v")
 	written, _, _ = strings.Cut(written, "+")
-	numbers, pre, hasPre := strings.Cut(written, "-")
+	numbered, pre, hasPre := strings.Cut(written, "-")
 
-	var (
-		parsed Version
-		words  []string
-		worded bool
-	)
-
-	for part := range strings.SplitSeq(numbers, ".") {
-		number, err := strconv.ParseUint(part, 10, 64)
-
-		switch {
-		// ParseUint takes a sign; a version has none.
-		case err == nil && !strings.ContainsAny(part, "+-"):
-			parsed.numbers = append(parsed.numbers, number)
-			words = append(words, "")
-		// A version starts with a number: "go.1" is a name and a number.
-		case len(parsed.numbers) > 0 && word(part):
-			words, worded = append(words, part), true
-		default:
-			return Version{}, false
-		}
+	numbers, words, ordered := read(numbered)
+	if !ordered {
+		return Version{}, false
 	}
 
-	if worded {
-		parsed.words = strings.Join(words, ".")
-	}
+	parsed := Version{numbers: numbers, words: words}
 
 	if !hasPre {
 		return parsed, true
@@ -77,15 +60,100 @@ func Parse(written string) (Version, bool) {
 	return parsed, true
 }
 
-// word reports whether part is letters of the alphabet and nothing else.
-func word(part string) bool {
-	for _, char := range part {
-		if (char < 'a' || char > 'z') && (char < 'A' || char > 'Z') {
-			return false
+// read reads what a version has before its pre-release: its numbers, and
+// where its words stand among them, empty when it has none.
+func read(numbered string) (numbers []uint64, words string, ordered bool) {
+	var (
+		shape  strings.Builder
+		worded bool
+		// between is whether nothing was read since the last dot, or the start.
+		between = true
+	)
+
+	for _, run := range split(numbered) {
+		switch {
+		case run == ".":
+			if between {
+				return nil, "", false
+			}
+
+			shape.WriteByte('.')
+		case digit(run[0]):
+			// A number too long to hold is no number to order by.
+			number, err := strconv.ParseUint(run, 10, 64)
+			if err != nil {
+				return nil, "", false
+			}
+
+			numbers = append(numbers, number)
+
+			shape.WriteByte('#')
+		// A version starts with a number: "go.1" is a name and a number. What
+		// is neither a letter nor a digit is in no version.
+		case len(numbers) == 0 || !letter(run[0]):
+			return nil, "", false
+		default:
+			shape.WriteString(run)
+
+			worded = true
 		}
+
+		between = run == "."
 	}
 
-	return part != ""
+	switch {
+	case between:
+		return nil, "", false
+	case !worded:
+		return numbers, "", true
+	}
+
+	return numbers, shape.String(), true
+}
+
+// split cuts a version into its numbers, its words and its dots, in order:
+// "10.6p2" is 10, a dot, 6, p and 2. Any other character is cut alone.
+func split(text string) []string {
+	var runs []string
+
+	for start := 0; start < len(text); {
+		end := start + 1
+
+		for end < len(text) && kind(text[end]) == kind(text[start]) && kind(text[start]) != kindOther {
+			end++
+		}
+
+		runs = append(runs, text[start:end])
+		start = end
+	}
+
+	return runs
+}
+
+// The kinds of character a version is cut by.
+const (
+	kindOther = iota
+	kindNumber
+	kindWord
+)
+
+func kind(char byte) int {
+	switch {
+	case digit(char):
+		return kindNumber
+	case letter(char):
+		return kindWord
+	}
+
+	return kindOther
+}
+
+func digit(char byte) bool {
+	return char >= '0' && char <= '9'
+}
+
+func letter(char byte) bool {
+	return (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z')
 }
 
 // Plain reports whether the version is numbers alone, with no word among them.

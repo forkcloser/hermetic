@@ -159,6 +159,9 @@ func TestAnOlderVersionNeedsADecision(t *testing.T) {
 		releasetest.Release{Tag: "v1.4.0", Published: at(1)},
 		releasetest.Release{Tag: "vnightly", Published: at(1)},
 		releasetest.Release{Tag: "v1.6.0.windows.1", Published: at(1)},
+		releasetest.Release{Tag: "v1.5p1", Published: at(1)},
+		releasetest.Release{Tag: "v1.5p2", Published: at(1)},
+		releasetest.Release{Tag: "v1.6rc1", Published: at(1)},
 	)
 
 	locked, err := rigged.resolver.Lock(t.Context(), rigged.at(t, "1.5.0"), lockfile.Lock{}, resolve.Allowed{})
@@ -171,6 +174,8 @@ func TestAnOlderVersionNeedsADecision(t *testing.T) {
 		"nightly": "cannot order nightly and 1.5.0",
 		// Later by its numbers, and nothing says what its word makes of it.
 		"1.6.0.windows.1": "cannot order 1.6.0.windows.1 and 1.5.0",
+		"1.5p1":           "cannot order 1.5p1 and 1.5.0",
+		"1.6rc1":          "cannot order 1.6rc1 and 1.5.0",
 	} {
 		_, err := rigged.resolver.Lock(t.Context(), rigged.at(t, version), locked, resolve.Allowed{})
 		if !errors.Is(err, resolve.ErrFreshness) || !strings.Contains(err.Error(), want) ||
@@ -182,6 +187,39 @@ func TestAnOlderVersionNeedsADecision(t *testing.T) {
 			resolve.Allowed{Downgrade: map[string]bool{"fmt": true}})
 		if err != nil || back.Tools["fmt"].Version != version {
 			t.Errorf("%s, allowed: got %v, %v", version, back.Tools["fmt"].Version, err)
+		}
+	}
+}
+
+// A word against a number is ordered among the versions that have it there:
+// the later is taken with no decision, and the earlier needs one.
+func TestAVersionWithAWordAgainstANumberIsOrderedAmongItsOwn(t *testing.T) {
+	t.Parallel()
+
+	rigged := newDated(t,
+		releasetest.Release{Tag: "v1.5p1", Published: at(1)},
+		releasetest.Release{Tag: "v1.5p2", Published: at(1)},
+		releasetest.Release{Tag: "v1.6p1", Published: at(1)},
+		releasetest.Release{Tag: "v1.5rc3", Published: at(1)},
+	)
+
+	locked, err := rigged.resolver.Lock(t.Context(), rigged.at(t, "1.5p2"), lockfile.Lock{}, resolve.Allowed{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	later, err := rigged.resolver.Lock(t.Context(), rigged.at(t, "1.6p1"), locked, resolve.Allowed{})
+	if err != nil || later.Tools["fmt"].Version != "1.6p1" {
+		t.Errorf("1.6p1 after 1.5p2: got %v, %v", later.Tools["fmt"].Version, err)
+	}
+
+	for version, want := range map[string]string{
+		"1.5p1":  "fmt 1.5p1 is older than 1.5p2, which is locked",
+		"1.5rc3": "cannot order 1.5rc3 and 1.5p2",
+	} {
+		_, err := rigged.resolver.Lock(t.Context(), rigged.at(t, version), locked, resolve.Allowed{})
+		if !errors.Is(err, resolve.ErrFreshness) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v", version, err)
 		}
 	}
 }
