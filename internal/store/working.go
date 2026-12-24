@@ -50,6 +50,39 @@ func (s *Store) working(ctx context.Context, kind string) (func(), error) {
 	}, nil
 }
 
+// A pruning holds the pruners file of a kind alone, so an entry leaves the store
+// by one hand. A rename is not enough to decide between two: Windows moves the
+// file a handle was opened on, wherever it is by then, and two prunings each
+// moved one entry, the second out of the first's hands.
+
+// pruners is the lock file of the prunings of a kind.
+func (s *Store) pruners(kind string) string {
+	return filepath.Join(s.base(kind), "pruners.lock")
+}
+
+// pruning takes the lock of the prunings of a kind, alone, then the writers'
+// as any writer does, and returns what gives both back. The wait ends with the
+// context.
+func (s *Store) pruning(ctx context.Context, kind string) (func(), error) {
+	alone, err := flock.Exclusive(ctx, s.pruners(kind))
+	if err != nil {
+		return nil, fmt.Errorf("lock the store: %w", err)
+	}
+
+	done, err := s.working(ctx, kind)
+	if err != nil {
+		_ = alone.Unlock()
+
+		return nil, err
+	}
+
+	return func() {
+		done()
+
+		_ = alone.Unlock()
+	}, nil
+}
+
 // sweep removes what dead writers left, unless a writer is alive: it cannot tell
 // one's from the other's, and what is left waits for a later sweep.
 func (s *Store) sweep(kind string) error {

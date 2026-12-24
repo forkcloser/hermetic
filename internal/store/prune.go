@@ -21,6 +21,10 @@ type Pruned struct {
 	Bytes        int64
 }
 
+// ErrLeft is the error of a pruning that removed what it could and left
+// entries the system would not let go of.
+var ErrLeft = errors.New("the store still holds what it could not remove")
+
 // Prune removes the entries no digest of keep names and that were committed
 // before a moment, and says what they were; with dry, it removes nothing and says
 // the same.
@@ -29,16 +33,26 @@ type Pruned struct {
 // may not have said yet what it is for. An entry leaves the store by one rename,
 // so that none is ever half there, and what a pruning that died leaves is what
 // any dead writer leaves.
+//
+// One pruning runs at a time, and another waits for it, with the context: an
+// entry is one pruning's to remove and to count.
+//
+// An entry the system refuses to move stays as it was, checked: Windows holds
+// the tree a running program was started from. The rest is removed and counted,
+// and the error is [ErrLeft], with each entry left and why.
 func (s *Store) Prune(ctx context.Context, keep map[digest.Digest]bool, before time.Time, dry bool) (Pruned, error) {
-	var removed Pruned
+	var (
+		removed Pruned
+		left    []error
+	)
 
 	for _, kind := range []string{trees, blobs} {
-		done, err := s.working(ctx, kind)
+		done, err := s.pruning(ctx, kind)
 		if err != nil {
 			return Pruned{}, err
 		}
 
-		count, size, err := s.unkept(kind, keep, before, dry)
+		swept, err := s.unkept(kind, keep, before, dry)
 
 		done()
 
@@ -46,68 +60,128 @@ func (s *Store) Prune(ctx context.Context, keep map[digest.Digest]bool, before t
 			return Pruned{}, err
 		}
 
-		removed.Bytes += size
+		removed.Bytes += swept.bytes
+		left = append(left, swept.left...)
 
 		if kind == trees {
-			removed.Trees = count
+			removed.Trees = swept.count
 		} else {
-			removed.Blobs = count
+			removed.Blobs = swept.count
 		}
+	}
+
+	if len(left) != 0 {
+		return removed, fmt.Errorf("%w: %w", ErrLeft, errors.Join(left...))
 	}
 
 	return removed, nil
 }
 
-// unkept removes the entries of one kind, and returns their count and size.
-func (s *Store) unkept(kind string, keep map[digest.Digest]bool, before time.Time, dry bool) (int, int64, error) {
+// swept is what pruning one kind of entry did: the count and size of those it
+// removed, and an error for each it could not.
+type swept struct {
+	count int
+	bytes int64
+	left  []error
+}
+
+// unkept removes the entries of one kind.
+func (s *Store) unkept(kind string, keep map[digest.Digest]bool, before time.Time, dry bool) (swept, error) {
 	// <algorithm>/<two digits>/<digest>
 	entries, err := filepath.Glob(filepath.Join(s.kind(kind), "*", "*", "*"))
 	if err != nil {
-		return 0, 0, fmt.Errorf("list the store: %w", err)
+		return swept{}, fmt.Errorf("list the store: %w", err)
 	}
 
-	var (
-		count int
-		total int64
-	)
+	var did swept
 
 	for _, path := range entries {
-		algorithm := filepath.Base(filepath.Dir(filepath.Dir(path)))
-
-		// What has no digest for a name is not an entry, and not the store's to
-		// remove.
-		name, err := digest.Parse(algorithm + ":" + filepath.Base(path))
-		if err != nil || keep[name] {
+		name, info, stale := unkeptAt(path, keep, before)
+		if !stale {
 			continue
 		}
 
-		info, err := os.Lstat(path)
-		if err != nil || !info.ModTime().Before(before) {
-			continue
+		held := size(path)
+
+		if !dry {
+			removed, err := s.remove(kind, name, path, info.Mode().Perm())
+			if err != nil {
+				did.left = append(did.left, err)
+			}
+
+			if !removed {
+				continue
+			}
 		}
 
-		total += size(path)
-		count++
-
-		if dry {
-			continue
-		}
-
-		if err := s.remove(kind, name, path); err != nil {
-			return 0, 0, err
-		}
+		did.bytes += held
+		did.count++
 	}
 
-	return count, total, nil
+	return did, nil
 }
 
-// remove takes one entry out of the store.
-func (s *Store) remove(kind string, name digest.Digest, path string) error {
-	// The record first: an entry never outlives the word that it was checked.
-	if err := os.Remove(s.mark(kind, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("remove %s from the store: %w", name, err)
+// unkeptAt is the entry at a path of the store, as it is listed, and whether a
+// pruning removes it.
+func unkeptAt(path string, keep map[digest.Digest]bool, before time.Time) (digest.Digest, fs.FileInfo, bool) {
+	algorithm := filepath.Base(filepath.Dir(filepath.Dir(path)))
+
+	// What has no digest for a name is not an entry, and not the store's to
+	// remove.
+	name, err := digest.Parse(algorithm + ":" + filepath.Base(path))
+	if err != nil || keep[name] {
+		return digest.Digest{}, nil, false
 	}
 
+	info, err := os.Lstat(path)
+	if err != nil || !info.ModTime().Before(before) {
+		return digest.Digest{}, nil, false
+	}
+
+	return name, info, true
+}
+
+// remove takes one entry out of the store, or leaves it as it was: mode is the
+// one it has. It reports whether the entry left by this call.
+func (s *Store) remove(kind string, name digest.Digest, path string, mode fs.FileMode) (bool, error) {
+	mark := s.mark(kind, name)
+	_, checked := os.Lstat(mark)
+
+	// The record first: an entry never outlives the word that it was checked.
+	if err := os.Remove(mark); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, fmt.Errorf("remove %s from the store: %w", name, err)
+	}
+
+	err := s.aside(kind, name, path)
+	if err == nil {
+		return true, nil
+	}
+
+	// Nothing of the store's but this pruning takes an entry out, so one that
+	// is gone was taken from outside: it is not left, and a record put back for
+	// it would vouch for whatever is put at its place next.
+	if _, gone := os.Lstat(path); errors.Is(gone, fs.ErrNotExist) {
+		return false, nil
+	}
+
+	// The entry never moved: what it was checked as, it still is. Without its
+	// record it would be read whole at its next use, by the program that kept
+	// it here.
+	failed := []error{err}
+
+	if kind == trees {
+		failed = append(failed, os.Chmod(path, mode))
+	}
+
+	if checked == nil {
+		failed = append(failed, s.record(kind, name))
+	}
+
+	return false, errors.Join(failed...)
+}
+
+// aside moves an entry out of the store, and discards it.
+func (s *Store) aside(kind string, name digest.Digest, path string) error {
 	// A directory moves to another only when it can be written.
 	if kind == trees {
 		if err := os.Chmod(path, directoryMode); err != nil { // #nosec G302 -- a directory, on its way out.
@@ -120,11 +194,11 @@ func (s *Store) remove(kind string, name digest.Digest, path string) error {
 		return fmt.Errorf("remove %s from the store: %w", name, err)
 	}
 
+	defer discard(aside)
+
 	if err := xos.Rename(path, filepath.Join(aside, "entry")); err != nil {
 		return fmt.Errorf("remove %s from the store: %w", name, err)
 	}
-
-	discard(aside)
 
 	return nil
 }

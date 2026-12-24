@@ -7,7 +7,12 @@ import (
 	"testing"
 )
 
-const writable = 0o755
+// The mode of a directory that can be removed, and the bits that let one be
+// written.
+const (
+	removable = 0o755
+	writable  = 0o222
+)
 
 // Writable has dir made writable again when the test ends. A store's entries are
 // read-only, directories included, and [testing.T.TempDir] cannot remove what it
@@ -26,7 +31,7 @@ func Writable(t *testing.T, dir string) {
 
 		_ = fs.WalkDir(under.FS(), ".", func(name string, item fs.DirEntry, err error) error {
 			if err == nil && item.IsDir() {
-				_ = under.Chmod(name, writable)
+				_ = under.Chmod(name, removable)
 			}
 
 			return nil
