@@ -246,6 +246,97 @@ func TestDoctorFindsTheLinksDirectoryHoweverPathWritesIt(t *testing.T) {
 	}
 }
 
+// A setup with nothing to repair replaces nothing: the launcher and each link
+// stay the files they were, and a name is there at every moment of it. A link
+// made again is a name missing meanwhile, for a shell as for doctor.
+func TestSetupLeavesWhatIsRightInPlace(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	links := filepath.Join(rigged.home, "bin")
+	link := filepath.Join(links, "greet"+tooltest.Exe())
+	launcher := filepath.Join(rigged.home, "libexec", "hermetic-launch"+tooltest.Exe())
+	was := map[string]os.FileInfo{}
+
+	for _, file := range []string{link, launcher} {
+		info, err := os.Lstat(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		was[file] = info
+	}
+
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		for range 20 {
+			if said := rigged.hermetic(rigged.environ("PATH="+links), "setup"); said.status != 0 {
+				t.Errorf("setup: %+v", said)
+
+				return
+			}
+		}
+	}()
+
+	for running := true; running; {
+		select {
+		case <-done:
+			running = false
+		default:
+		}
+
+		if _, err := os.Stat(link); err != nil {
+			t.Errorf("while setup ran, the link of a name: %v", err)
+
+			break
+		}
+	}
+
+	<-done
+
+	for file, before := range was {
+		after, err := os.Lstat(file)
+		if err != nil || !os.SameFile(before, after) {
+			t.Errorf("setup, with nothing to repair, replaced %s (%v)", file, err)
+		}
+	}
+}
+
+// A launcher that lost the mode of a program runs no name, whatever its bytes:
+// setup writes it again, though they are the ones shipped.
+func TestSetupRepairsALauncherThatIsNoProgram(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("a file's mode does not say whether it runs on Windows")
+	}
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	launcher := filepath.Join(rigged.home, "libexec", "hermetic-launch")
+
+	if err := os.Chmod(launcher, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rigged.must("setup")
+
+	info, err := os.Stat(launcher)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if info.Mode().Perm()&0o100 == 0 {
+		t.Errorf("setup left a launcher that is no program: %v", info.Mode())
+	}
+}
+
 // entries is every file and directory under a directory.
 func entries(t *testing.T, dir string) []string {
 	t.Helper()
