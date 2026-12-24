@@ -277,14 +277,23 @@ func (r rig) child(environ []string, args ...string) outcome {
 	command.Env = slices.Concat(environ, []string{asHermetic + "=1"})
 	command.Stdout, command.Stderr = &stdout, &stderr
 
-	err := command.Run()
+	return left(r.t, command, command.Run(), &stdout, &stderr)
+}
 
-	if exit, exited := errors.AsType[*exec.ExitError](err); exited {
+// left is what a child that was run left. One a signal ended has no status,
+// and no test expects one: the test fails, and says which signal it was.
+func left(t *testing.T, command *exec.Cmd, err error, stdout, stderr *bytes.Buffer) outcome {
+	t.Helper()
+
+	exit, exited := errors.AsType[*exec.ExitError](err)
+
+	switch {
+	case exited && !exit.Exited():
+		t.Fatalf("%q did not exit: %s\nstdout: %s\nstderr: %s", command.Args, exit, stdout, stderr)
+	case exited:
 		return outcome{exit.ExitCode(), stdout.String(), said(stderr.String())}
-	}
-
-	if err != nil {
-		r.t.Fatal(err)
+	case err != nil:
+		t.Fatal(err)
 	}
 
 	return outcome{0, stdout.String(), said(stderr.String())}

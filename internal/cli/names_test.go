@@ -31,17 +31,7 @@ func called(t *testing.T, dir string, environ []string, file, name string) outco
 	command.Env = environ
 	command.Stdout, command.Stderr = &stdout, &stderr
 
-	err := command.Run()
-
-	if exit, exited := errors.AsType[*exec.ExitError](err); exited {
-		return outcome{exit.ExitCode(), stdout.String(), said(stderr.String())}
-	}
-
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	return outcome{0, stdout.String(), said(stderr.String())}
+	return left(t, command, command.Run(), &stdout, &stderr)
 }
 
 // providing makes the project of a rig provide its tool under another name.
