@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/forkcloser/hermetic/internal/drawn"
 	"github.com/forkcloser/hermetic/internal/seal"
 )
 
@@ -92,7 +93,7 @@ func (a App) env(ctx context.Context, arguments []string) error {
 	// one asked for, and exec makes it whole.
 	if len(left) > 0 && !asJSON {
 		fmt.Fprintf(a.Stderr, "a shell cannot unset a variable of these names, and they stay: %s\n",
-			strings.Join(left, ", "))
+			drawn.Line(strings.Join(left, ", ")))
 	}
 
 	return a.write(asJSON, report, lines...)

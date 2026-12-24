@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"strings"
 
+	"github.com/forkcloser/hermetic/internal/drawn"
 	"github.com/forkcloser/hermetic/internal/lockfile"
 	"github.com/forkcloser/hermetic/internal/manifest"
 )
@@ -43,9 +45,19 @@ func (r Resolver) Again(ctx context.Context, from manifest.Manifest, locked lock
 	// The lock's own form is canonical: two entries are the same when they are
 	// written the same.
 	if was, is := recorded.Render(), found.Render(); !bytes.Equal(was, is) {
-		return fmt.Errorf("%w: %s resolves today to what the lock does not record\nlocked:\n%s\ntoday:\n%s",
-			ErrUnverified, name, was, is)
+		rows := append([]string{"locked:"}, written(was)...)
+		rows = append(append(rows, "today:"), written(is)...)
+
+		return drawn.Rows(
+			fmt.Errorf("%w: %s resolves today to what the lock does not record", ErrUnverified, name),
+			rows...,
+		)
 	}
 
 	return nil
+}
+
+// written is the rows of a lock as it is rendered.
+func written(lock []byte) []string {
+	return strings.Split(strings.TrimSuffix(string(lock), "\n"), "\n")
 }

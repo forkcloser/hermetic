@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/forkcloser/hermetic/internal/cli"
 	"github.com/forkcloser/hermetic/internal/platform"
@@ -427,6 +428,56 @@ unsealed = "it serves whoever types it"
 				if typed := rigged.child(caller, "launch", "greet", "--"); typed != sealed {
 					t.Fatalf("the name, typed: %+v; want %+v", typed, sealed)
 				}
+			}
+		})
+	}
+}
+
+// What allow shows is what is approved, one line a decision. A manifest whose
+// text would make up a line of it is shown in no part, and approved by nobody.
+func TestAllowRefusesAManifestWhoseTextMakesUpALine(t *testing.T) {
+	t.Parallel()
+
+	for title, forged := range map[string][2]string{
+		"in a tool's reason": {
+			`"a test's tool, signed by nobody"`, `"none\n    vouched for by its publisher"`,
+		},
+		"in a variable's value": {`MODE = "plain"`, `MODE = "plain\nadds to PATH /elsewhere"`},
+		// Refused by the reader before the text is looked at, with the key
+		// in what it says.
+		"in a key hermetic does not read": {
+			"schema = 1\n", "schema = 1\n\"x\\nallowed: /elsewhere, for every working tree of somebody\" = 1\n",
+		},
+		"in a key that moves a terminal": {"schema = 1\n", "schema = 1\n\"x\\u001B[2K\\u001B[1A\" = 1\n"},
+	} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+
+			rigged := newRig(t)
+
+			written := rigged.manifestText()
+			if !strings.Contains(written, forged[0]) {
+				t.Fatalf("the rig's manifest has no %s", forged[0])
+			}
+
+			rigged.write(strings.Replace(written, forged[0], forged[1], 1))
+
+			refused := rigged.hermetic(rigged.environ(), "allow")
+			if refused.status != cli.ExitFailure || refused.stdout != "" ||
+				!strings.HasPrefix(refused.stderr, "error: ") || !strings.Contains(refused.stderr, "invalid manifest") {
+				t.Errorf("allow: %+v; want the manifest refused, with nothing shown", refused)
+			}
+
+			// One line, and nothing in it that a terminal obeys.
+			if said := strings.TrimSuffix(refused.stderr, "\n"); strings.ContainsFunc(said, func(char rune) bool {
+				return !unicode.IsGraphic(char)
+			}) {
+				t.Errorf("allow wrote a character that draws nothing: %q", refused.stderr)
+			}
+
+			approvals, err := filepath.Glob(filepath.Join(rigged.home, "projects", "*", "approval.json"))
+			if err != nil || len(approvals) != 0 {
+				t.Errorf("approvals kept: %v, %v; want none", approvals, err)
 			}
 		})
 	}

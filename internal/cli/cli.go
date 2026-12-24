@@ -34,6 +34,7 @@ import (
 	"go.farcloser.world/filesystem/flock"
 	xos "go.farcloser.world/xos"
 
+	"github.com/forkcloser/hermetic/internal/drawn"
 	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/github"
 	"github.com/forkcloser/hermetic/internal/lockfile"
@@ -230,7 +231,10 @@ func (a App) Run(ctx context.Context) int {
 	reading := a
 	reading.chosen = &chosen{}
 
-	err := reading.dispatch(ctx)
+	// What an error says may be a file's own words, a manifest's or a lock's:
+	// its rows are the ones hermetic joined, with nothing in one that ends it
+	// or moves a terminal.
+	err := drawn.Error(reading.dispatch(ctx))
 
 	switch {
 	case err == nil:
@@ -568,7 +572,14 @@ func offlineFlag(set *flag.FlagSet, offline *bool) {
 }
 
 func (a App) report(line string) {
-	fmt.Fprintln(a.Stderr, line)
+	fmt.Fprintln(a.Stderr, drawn.Line(line))
+}
+
+// sayf writes to standard output a text in a format of hermetic's own, where no
+// text it holds ends its line or its column: a path, a version a forge
+// publishes, a variable of the caller's are not hermetic's words.
+func (a App) sayf(format string, held ...any) {
+	fmt.Fprint(a.Stdout, drawn.Sprintf(format, held...))
 }
 
 func (a App) lock(ctx context.Context, arguments []string) error {
@@ -804,12 +815,12 @@ func (a App) exec(ctx context.Context, arguments []string) error {
 			// What the caller passes may be a secret, and this output is kept in
 			// logs.
 			if variable.Layer.FromCaller() {
-				fmt.Fprintf(a.Stdout, "%s (value not shown)\t%s\n", variable.Name, variable.Layer)
+				a.sayf("%s (value not shown)\t%s\n", variable.Name, variable.Layer)
 
 				continue
 			}
 
-			fmt.Fprintf(a.Stdout, "%s=%s\t%s\n", variable.Name, variable.Value, variable.Layer)
+			a.sayf("%s=%s\t%s\n", variable.Name, variable.Value, variable.Layer)
 		}
 
 		return nil

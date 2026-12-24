@@ -240,7 +240,7 @@ func (a App) updateLocked(ctx context.Context, opened session, named []string, s
 	}
 
 	for _, change := range run.changes {
-		fmt.Fprintln(a.Stdout, change)
+		a.sayf("%s\n", change)
 	}
 
 	return nil
@@ -465,7 +465,7 @@ func (a App) outdatedIn(
 
 		latest, err := resolver.Latest(ctx, name, entry, cooldown)
 		if errors.Is(err, resolve.ErrUnlisted) || errors.Is(err, resolve.ErrUndated) {
-			fmt.Fprintf(a.Stdout, "%s %s: %v%s\n", name, entry.Version, err, whose)
+			a.sayf("%s %s: %v%s\n", name, entry.Version, err, whose)
 
 			continue
 		}
@@ -476,16 +476,16 @@ func (a App) outdatedIn(
 
 		switch {
 		case latest.Take == nil:
-			fmt.Fprintf(a.Stdout, "%s %s is the latest%s\n", name, entry.Version, whose)
+			a.sayf("%s %s is the latest%s\n", name, entry.Version, whose)
 		case latest.Take.Since.IsZero():
-			fmt.Fprintf(a.Stdout, "%s %s → %s%s\n", name, entry.Version, latest.Take.Version, whose)
+			a.sayf("%s %s → %s%s\n", name, entry.Version, latest.Take.Version, whose)
 		default:
-			fmt.Fprintf(a.Stdout, "%s %s → %s, published %s ago%s\n",
+			a.sayf("%s %s → %s, published %s ago%s\n",
 				name, entry.Version, latest.Take.Version, resolve.Period(resolver.Age(latest.Take.Since)), whose)
 		}
 
 		if latest.Waiting != nil {
-			fmt.Fprintln(a.Stdout, waiting(name, *latest.Waiting, cooldown, resolver))
+			a.sayf("%s\n", waiting(name, *latest.Waiting, cooldown, resolver))
 		}
 	}
 

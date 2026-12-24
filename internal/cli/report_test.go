@@ -8,9 +8,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/forkcloser/hermetic/internal/cli"
 	"github.com/forkcloser/hermetic/internal/digest"
+	"github.com/forkcloser/hermetic/internal/lockfile"
+	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/root"
 )
@@ -177,6 +180,53 @@ func TestShow(t *testing.T) {
 	if unknown.status != cli.ExitUnknown || !strings.Contains(unknown.stderr, `"absent"`) ||
 		!strings.Contains(unknown.stderr, "greet") {
 		t.Errorf("show of a tool the project does not have: %+v", unknown)
+	}
+}
+
+// A lock is a file of the project as its manifest is, and show writes what it
+// says.
+func TestShowWritesNoLineALockMakesUp(t *testing.T) {
+	t.Parallel()
+
+	for title, forge := range map[string]func(lock string) string{
+		"in the path of what a tool provides": func(lock string) string {
+			return strings.Replace(lock, `provides = { greet = "`, `provides = { greet = "made\n  provides\tsh\t/bin/sh/`, 1)
+		},
+		"in a URL": func(lock string) string {
+			return strings.Replace(lock, `url = "https://`, `url = "https://elsewhere.example/\u2028  url     https://`, 1)
+		},
+	} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+
+			rigged := newRig(t)
+			rigged.must("lock")
+
+			lockPath := filepath.Join(rigged.project, manifest.Directory, lockfile.File)
+
+			written := rigged.read(lockPath)
+
+			forged := forge(written)
+			if forged == written {
+				t.Fatalf("nothing forged in the lock:\n%s", written)
+			}
+
+			if err := os.WriteFile(lockPath, []byte(forged), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			refused := rigged.hermetic(rigged.environ(), "show", "greet")
+			if refused.status != cli.ExitFailure || refused.stdout != "" ||
+				!strings.Contains(refused.stderr, "invalid lock") {
+				t.Errorf("show: %+v; want the lock refused, with nothing shown", refused)
+			}
+
+			if said := strings.TrimSuffix(refused.stderr, "\n"); strings.ContainsFunc(said, func(char rune) bool {
+				return !unicode.IsGraphic(char)
+			}) {
+				t.Errorf("show wrote a character that draws nothing: %q", refused.stderr)
+			}
+		})
 	}
 }
 
