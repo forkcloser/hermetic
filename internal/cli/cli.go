@@ -356,13 +356,8 @@ func (a App) linking(err error) error {
 		return err
 	}
 
-	// The names of the global manifest are not typed yet: nothing resolves one.
-	if a.global() {
-		return nil
-	}
-
 	if settings, found, located := a.locate(); located == nil {
-		_ = a.link(settings.Root, names(found.Manifest))
+		_ = a.link(settings.Root, typed(found))
 	}
 
 	return nil

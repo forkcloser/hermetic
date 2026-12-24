@@ -67,8 +67,9 @@ type Rules struct {
 	// Set is the variables the project sets, with their values.
 	Set map[string]string
 	// Home is hermetic's root when it is one directory, and empty otherwise;
-	// Project is the project's directory. A command that calls hermetic gets
-	// the same ones.
+	// Project is the project's directory, and empty for the root's global
+	// manifest, which is no project. A command that calls hermetic gets the
+	// same ones.
 	Home, Project string
 	// Offline is whether hermetic runs offline, which such a command inherits.
 	Offline bool
@@ -107,7 +108,12 @@ func Environment(rules Rules, caller []string, goos string) []Variable {
 		sealed.put(homeVariable, rules.Home, LayerHermetic)
 	}
 
-	sealed.put(projectVariable, rules.Project, LayerHermetic)
+	// With no project to name, the variable is not an earlier layer's to set.
+	sealed.drop(projectVariable)
+
+	if rules.Project != "" {
+		sealed.put(projectVariable, rules.Project, LayerHermetic)
+	}
 
 	if rules.Offline {
 		sealed.put(offlineVariable, "1", LayerHermetic)
@@ -131,13 +137,18 @@ type building struct {
 
 // put sets a variable, replacing one an earlier layer set under the same name.
 func (b building) put(name, value string, layer Layer) {
+	b.drop(name)
+
+	b.variables[name] = Variable{Name: name, Value: value, Layer: layer}
+}
+
+// drop removes a variable, whatever layer set it.
+func (b building) drop(name string) {
 	for existing := range b.variables {
 		if b.same(existing, name) {
 			delete(b.variables, existing)
 		}
 	}
-
-	b.variables[name] = Variable{Name: name, Value: value, Layer: layer}
 }
 
 // pass lets in the caller's variables that one of patterns names.

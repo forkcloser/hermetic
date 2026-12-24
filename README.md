@@ -182,8 +182,14 @@ What is there, and holds:
   same store, made by `hermetic init --global` and worked on by any command given
   `--global`, whatever the directory. `hermetic which <name>` answers from it
   outside any project, as it does from a project inside one, so an installer
-  finds the file of a tool of the machine from anywhere. Nothing of it is in a
-  project's environment: under `exec` a name is the project's or is not found.
+  finds the file of a tool of the machine from anywhere. A name of one of its
+  tools is linked like a project's, and typed where no project runs it (outside
+  any project, in one that does not provide it, in one not allowed), it runs
+  that tool, sealed as the global manifest says: nobody allows the root's own
+  manifest. A program of the host it names is for its tools to call, and is
+  not typed. Nothing of it is in a project's environment: under `exec`, and
+  for any process that names its project with `HERMETIC_PROJECT`, a name is
+  the project's or is not found.
 - **`hermetic store prune` removes what nothing runs from.** Each prepared
   working tree records when, and which trees; a pruning spares those recorded
   within the window (`--unused-for`, thirty days), and whatever was committed in
@@ -299,9 +305,11 @@ What is there, and holds:
   at most, and reads no manifest.
 - An approval covers every working tree of the repository, and a later version of
   what was allowed. A changed source, signer, opt-out, variable or `PATH`
-  addition, or an earlier version, is not covered: the names then run what comes
-  next on `PATH`, and hermetic says so at each call. So do they outside any project, and
-  after `hermetic disallow`. `exec` needs no approval.
+  addition, or an earlier version, is not covered: the names then run as they do
+  outside any project, and hermetic says so at each call. So do they after
+  `hermetic disallow`. Outside any project a name runs the global manifest's
+  tool when that manifest provides it, and otherwise what comes next on `PATH`.
+  `exec` needs no approval.
 - A name is linked as soon as a command works on its project (`add`, `lock`,
   `update`, `install`), before anyone allows it: a link decides nothing, and a
   shell remembers where it first found a name. One typed before its link existed
@@ -433,9 +441,8 @@ What is not there:
   nothing records that it is emulated.
 - No locations, policy or mirrors. A directory a variable names (`TMPDIR`) is
   not made by hermetic.
-- The names of the global manifest are not typed: no link is made for one, and
-  a launcher asks nothing of it. `which` gives a name's file, and a caller runs
-  that. In a project, `which` answers for the project alone.
+- In a project, `which` answers for the project alone: the file of a name the
+  global manifest runs there is asked for with `--global`.
 - An include is of the project's own files: nothing fetches a manifest from
   another repository. `lock` refuses the versions that wait one manifest at a
   time, and `add` writes the project's own manifest alone.

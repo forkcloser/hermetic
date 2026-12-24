@@ -63,7 +63,8 @@ type Entry struct {
 	Inputs []Input `json:"inputs"`
 	// Through is whether the name is not the project's to run here: it is not
 	// allowed, or the project does not provide it. The name then stands for
-	// whatever comes next on PATH.
+	// what it does where there is no project: the global manifest's tool, and
+	// whatever comes next on PATH when that manifest's own entry is one too.
 	Through bool `json:"through,omitempty"`
 	// Says is what a name that stands aside says on standard error each time
 	// it does, and empty for one that says nothing: a project not allowed
@@ -178,6 +179,10 @@ type Root struct {
 	// Hermetic is the hermetic that wrote this, which the launcher calls when it
 	// has no fresh entry.
 	Hermetic string `json:"hermetic"`
+	// Global is where the root's global manifest is, or would be: a name no
+	// project runs is that manifest's, when the file is there. Empty, the root
+	// has none as far as the launcher goes.
+	Global string `json:"global,omitempty"`
 }
 
 // RootFile is the name of the file a [Root] is written to, in the root's data

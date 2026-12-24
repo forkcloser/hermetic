@@ -1,8 +1,9 @@
 // Command hermetic-launch is what every link in a root's links directory points
 // at. Called by a tool's name, it runs that tool as the project of the current
 // directory provides it, in the project's sealed environment, from what hermetic
-// last prepared; it calls hermetic when that is not current, and stands aside
-// for the next command of that name when no project provides it.
+// last prepared; where no project runs the name, as the root's global manifest
+// provides it; it calls hermetic when what was prepared is not current, and
+// stands aside for the next command of that name when neither provides it.
 //
 // It reads no manifest, opens no connection and grants nothing: it replays what
 // hermetic decided.
@@ -70,7 +71,22 @@ func launch(argv, environ []string) int {
 
 	command := append([]string{name}, argv[1:]...)
 
-	switch entry, state := prepared(root, name, environ); state {
+	entry, state := prepared(root, name, environ)
+
+	// A name no project runs here is the global manifest's to run, and what the
+	// project said of standing aside is said all the same.
+	said := ""
+	if state == through {
+		said = entry.Says
+		entry, state = global(root, name, environ)
+	}
+
+	// Hermetic, when it is asked, says it itself.
+	if said != "" && state != stale {
+		fmt.Fprintln(os.Stderr, said)
+	}
+
+	switch state {
 	case fresh:
 		command[0] = entry.Name
 
@@ -79,10 +95,6 @@ func launch(argv, environ []string) int {
 
 		return status(run.Command(command, seal.Strings(seal.Environment(rules, environ, runtime.GOOS))))
 	case through:
-		if entry.Says != "" {
-			fmt.Fprintln(os.Stderr, entry.Says)
-		}
-
 		next, err := run.After(name, root.Links, environ)
 		if err != nil {
 			return status(err)
@@ -173,7 +185,8 @@ const (
 	stale = iota
 	// fresh is an entry that says what the name runs.
 	fresh
-	// through is a name no project provides here.
+	// through is a name that is not run here by what was asked: no project
+	// runs it, or the global manifest does not provide it.
 	through
 )
 
@@ -213,6 +226,39 @@ func prepared(root index.Root, name string, environ []string) (index.Entry, int)
 		return index.Entry{}, stale
 	}
 
+	return replayed(path, name)
+}
+
+// global is what hermetic last wrote for a name in the root's global manifest,
+// when it can still be relied on.
+func global(root index.Root, name string, environ []string) (index.Entry, int) {
+	// A process that names its project sees that project alone: nothing of
+	// the global manifest is in a sealed environment, which always names one.
+	if root.Global == "" || value(environ, projectVariable) != "" {
+		return index.Entry{}, through
+	}
+
+	if _, err := os.Lstat(root.Global); err != nil {
+		return index.Entry{}, through
+	}
+
+	// Hermetic records the manifest under its directory as the system
+	// resolves it, as it does a project.
+	dir, err := filepath.EvalSymlinks(filepath.Dir(root.Global))
+	if err != nil {
+		return index.Entry{}, stale
+	}
+
+	path, err := index.Path(root.State, dir, dir, name)
+	if err != nil {
+		return index.Entry{}, stale
+	}
+
+	return replayed(path, name)
+}
+
+// replayed is the entry at path, when it is one for name that can be relied on.
+func replayed(path, name string) (index.Entry, int) {
 	entry, err := index.Read(path)
 	if err != nil || !entry.Fresh(name) {
 		return index.Entry{}, stale

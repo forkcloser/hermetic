@@ -40,7 +40,16 @@ const (
 // names is every name the manifest's tools are run by, and every program of
 // this host it runs by name, sorted.
 func names(from manifest.Manifest) []string {
-	provided := slices.Collect(maps.Keys(from.System[runtime.GOOS]))
+	provided := append(slices.Collect(maps.Keys(from.System[runtime.GOOS])), toolNames(from)...)
+
+	slices.Sort(provided)
+
+	return slices.Compact(provided)
+}
+
+// toolNames is every name the manifest's tools are run by, sorted.
+func toolNames(from manifest.Manifest) []string {
+	var provided []string
 
 	for _, entry := range from.Tools {
 		provided = append(provided, slices.Collect(maps.Keys(entry.Provides))...)
@@ -49,6 +58,18 @@ func names(from manifest.Manifest) []string {
 	slices.Sort(provided)
 
 	return slices.Compact(provided)
+}
+
+// typed is the names of a project that are run when typed. A project's are
+// all of its names. The global manifest's are its tools' alone: a program of
+// the host is named there for what its tools call, and typed where no project
+// is, it stays the caller's own, in the caller's environment.
+func typed(of project.Project) []string {
+	if of.Global {
+		return toolNames(of.Manifest)
+	}
+
+	return names(of.Manifest)
 }
 
 // decided is what a manifest decides for whoever types one of its names, as the
@@ -230,7 +251,10 @@ func (a App) launcher(kept root.Root) (string, error) {
 
 	home, _ := kept.Home()
 
-	pointer, err := index.Root{Home: home, State: kept.State(), Links: kept.Links(), Hermetic: self}.Encode()
+	pointer, err := index.Root{
+		Home: home, State: kept.State(), Links: kept.Links(), Hermetic: self,
+		Global: project.GlobalManifestPath(kept.Config()),
+	}.Encode()
 	if err != nil {
 		return "", err
 	}
@@ -302,9 +326,19 @@ func (a App) rules(ctx context.Context, opened session) (seal.Rules, error) {
 		Pass:    opened.project.Manifest.PassEnv,
 		Set:     opened.project.Manifest.Environment(opened.project.Dir, referred),
 		Home:    home,
-		Project: opened.project.Dir,
+		Project: itsProject(opened.project),
 		Offline: opened.settings.Offline,
 	}, nil
+}
+
+// itsProject is the directory a sealed environment names as its project: the
+// project's, and none for the global manifest, which no directory names.
+func itsProject(of project.Project) string {
+	if of.Global {
+		return ""
+	}
+
+	return of.Dir
 }
 
 // included is what the manifests a project includes, and their locks, look
@@ -357,7 +391,7 @@ func (a App) launch(ctx context.Context, arguments []string) error {
 	// them is stale as soon as one changes, even while this runs.
 	inputs, err := a.inputs(settings)
 	if errors.Is(err, locate.ErrNone) && settings.Project == "" {
-		return a.next(settings.Root, command)
+		return a.outside(ctx, settings, command)
 	}
 
 	if err != nil {
@@ -398,7 +432,7 @@ func (a App) launch(ctx context.Context, arguments []string) error {
 
 	if refused != nil && mine {
 		says = fmt.Sprintf(
-			"hermetic: %s: %v, so its names run what comes next on PATH; to see what it decides and allow it: hermetic allow",
+			"hermetic: %s: %v, so its names run as they do outside it; to see what it decides and allow it: hermetic allow",
 			opened.project.Dir,
 			refused,
 		)
@@ -407,6 +441,77 @@ func (a App) launch(ctx context.Context, arguments []string) error {
 	}
 
 	if err := record(where, index.Entry{Inputs: inputs, Through: true, Says: says, Name: name}); err != nil {
+		return err
+	}
+
+	return a.outside(ctx, settings, command)
+}
+
+// outside runs a name no project runs here: as the root's global manifest
+// provides it, sealed as a project's is, and as the next command of that name
+// when it does not. The global manifest is the root's own, and nobody allows
+// it: who can write it can write an approval too.
+func (a App) outside(ctx context.Context, settings root.Settings, command []string) error {
+	// A process that names its project sees that project alone: nothing of
+	// the global manifest is in a sealed environment, which always names one.
+	if settings.Project != "" {
+		return a.next(settings.Root, command)
+	}
+
+	dir, err := filepath.EvalSymlinks(settings.Root.Config())
+	if err != nil {
+		return a.next(settings.Root, command)
+	}
+
+	// From here the command is one on the global manifest, for whatever reads
+	// which manifest it works on.
+	a.chosen.global = true
+
+	global := project.Project{Dir: dir, Global: true}
+
+	// As they look before any is read ([App.launch]).
+	inputs := []index.Input{
+		index.Look(global.ManifestPath()),
+		index.Look(global.LockPath()),
+		index.Look(settings.Root.HostConfiguration()),
+	}
+
+	included, err := a.included()
+	if errors.Is(err, project.ErrNoGlobal) {
+		return a.next(settings.Root, command)
+	}
+
+	if err != nil {
+		return err
+	}
+
+	opened, err := a.open(false)
+	if err != nil {
+		return err
+	}
+
+	where, err := index.Path(settings.Root.State(), opened.project.Repository, opened.project.Dir, command[0])
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrUnknown, err)
+	}
+
+	provided := typed(opened.project)
+
+	if spelling, mine := spelled(provided, command[0]); mine {
+		return a.sealed(
+			ctx,
+			opened,
+			append([]string{spelling}, command[1:]...),
+			append(inputs, included...),
+			filepath.Dir(where),
+			provided,
+		)
+	}
+
+	if err := record(
+		where,
+		index.Entry{Inputs: append(inputs, included...), Through: true, Name: command[0]},
+	); err != nil {
 		return err
 	}
 

@@ -107,6 +107,24 @@ func TestLaterLayersWin(t *testing.T) {
 	}
 }
 
+// Rules that name no project, the global manifest's, leave the variable that
+// names one out, whatever an earlier layer says of it.
+func TestRulesWithNoProjectNameNone(t *testing.T) {
+	t.Parallel()
+
+	global := rules()
+	global.Project = ""
+	global.Host = []string{"HERMETIC_*"}
+	global.Pass = []string{"HERMETIC_PROJECT"}
+	global.Set = map[string]string{"HERMETIC_PROJECT": "/elsewhere"}
+
+	sealed := seal.Environment(global, []string{"HERMETIC_PROJECT=/caller"}, "linux")
+
+	if got, found := find(sealed, "HERMETIC_PROJECT"); found {
+		t.Errorf("HERMETIC_PROJECT = %v; want it not set", got)
+	}
+}
+
 func TestOffline(t *testing.T) {
 	t.Parallel()
 
