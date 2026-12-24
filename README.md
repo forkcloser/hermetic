@@ -178,7 +178,10 @@ What is there, and holds:
   within the window (`--unused-for`, thirty days), and whatever was committed in
   the last hour. Downloads go: a tree needs none. An entry leaves by one rename,
   and what was removed is fetched again at its next use. `--dry-run` says what
-  would go.
+  would go. A record it cannot read, or a directory of records it cannot list,
+  fails the pruning before anything is removed: what it would have spared is not
+  known. A directory of the store it cannot list stops it, after it has said
+  what it removed.
 - **A version is taken once it has been published for the cooldown**, three days
   unless the manifest says (`cooldown = { default = "7d", "github:acme/*" = "0" }`,
   by origin: `github:<owner>/<repository>` or `https://<host>`), and never one

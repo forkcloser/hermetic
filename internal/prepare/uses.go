@@ -75,9 +75,11 @@ func (p Preparer) use(owner project.Project, lock lockfile.Lock, target platform
 // Used is the trees that the working trees prepared under a root since a moment
 // run from. A record that cannot be read is [ErrUses].
 func Used(under root.Root, since time.Time) (map[digest.Digest]bool, error) {
-	records, err := filepath.Glob(under.Uses("*", "*"))
+	// A directory of records that cannot be read spares nothing it would have:
+	// it fails as a record does.
+	records, err := under.EveryUses()
 	if err != nil {
-		return nil, fmt.Errorf("list what is used: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrUses, err)
 	}
 
 	used := map[digest.Digest]bool{}
