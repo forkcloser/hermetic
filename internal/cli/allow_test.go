@@ -26,8 +26,13 @@ func installed(t *testing.T) string {
 
 	build := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(dir, "hermetic-launch"+tooltest.Exe()),
 		"github.com/forkcloser/hermetic/cmd/hermetic-launch")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build the launcher: %v\n%s", err, output)
+
+	var output bytes.Buffer
+
+	build.Stdout, build.Stderr = &output, &output
+
+	if err := tooltest.Run(build); err != nil {
+		t.Fatalf("build the launcher: %v\n%s", err, output.String())
 	}
 
 	return itself(t, dir)
@@ -77,7 +82,7 @@ func run(t *testing.T, dir string, environ []string, file string, args ...string
 	command.Env = environ
 	command.Stdout, command.Stderr = &stdout, &stderr
 
-	return left(t, command, command.Run(), &stdout, &stderr)
+	return left(t, command, tooltest.Run(command), &stdout, &stderr)
 }
 
 func TestATypedNameRunsSealedOnceTheProjectIsAllowed(t *testing.T) {

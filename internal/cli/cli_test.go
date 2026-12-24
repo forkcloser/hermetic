@@ -237,13 +237,13 @@ func (r rig) hermetic(environ []string, args ...string) outcome {
 
 	var stdout, stderr bytes.Buffer
 
-	status := cli.App{
+	status := here(r.t.Context(), cli.App{
 		Args: args, Environ: environ, Dir: r.project, Executable: os.Args[0],
 		Stdout: &stdout, Stderr: &stderr, Roots: r.publisher.Roots,
 		GitHub: r.publisher.URL, GitHubWeb: r.publisher.URL, Now: r.now,
 		TrustRoot:       verifytest.Read(r.t, verifytest.TrustRoot),
 		GitHubTrustRoot: verifytest.Read(r.t, verifytest.GitHubTrustRoot),
-	}.Run(r.t.Context())
+	})
 
 	return outcome{status, stdout.String(), stderr.String()}
 }
@@ -277,7 +277,7 @@ func (r rig) child(environ []string, args ...string) outcome {
 	command.Env = slices.Concat(environ, []string{asHermetic + "=1"})
 	command.Stdout, command.Stderr = &stdout, &stderr
 
-	return left(r.t, command, command.Run(), &stdout, &stderr)
+	return left(r.t, command, tooltest.Run(command), &stdout, &stderr)
 }
 
 // left is what a child that was run left. One a signal ended has no status,
@@ -412,12 +412,12 @@ func TestWithNoRootNamedTheRootIsWhereThePlatformSays(t *testing.T) {
 	run := func(args ...string) outcome {
 		var stdout, stderr bytes.Buffer
 
-		status := cli.App{
+		status := here(t.Context(), cli.App{
 			Args: args, Environ: []string{"HOME=" + rigged.home, "XDG_DATA_HOME=/somewhere"}, Dir: rigged.project,
 			Executable: os.Args[0],
 			Platform:   func() (root.Locations, error) { return places, nil },
 			Stdout:     &stdout, Stderr: &stderr, Roots: rigged.publisher.Roots,
-		}.Run(t.Context())
+		})
 
 		return outcome{status, stdout.String(), stderr.String()}
 	}
@@ -531,10 +531,10 @@ func TestRefusals(t *testing.T) {
 	} {
 		var stdout, stderr bytes.Buffer
 
-		status := cli.App{
+		status := here(t.Context(), cli.App{
 			Args: test.args, Environ: test.environ, Dir: test.dir,
 			Stdout: &stdout, Stderr: &stderr, Roots: rigged.publisher.Roots,
-		}.Run(t.Context())
+		})
 
 		if status != test.status || !strings.Contains(stderr.String(), test.says) || stdout.Len() != 0 {
 			t.Errorf("%s: exit %d, stderr %q, stdout %q; want exit %d naming %q",
@@ -578,10 +578,10 @@ func TestAManifestThatRequiresALaterHermeticIsRefused(t *testing.T) {
 	run := func(version string, args ...string) outcome {
 		var stdout, stderr bytes.Buffer
 
-		status := cli.App{
+		status := here(t.Context(), cli.App{
 			Args: args, Environ: rigged.environ(), Dir: rigged.project, Version: version,
 			Stdout: &stdout, Stderr: &stderr, Roots: rigged.publisher.Roots,
-		}.Run(t.Context())
+		})
 
 		return outcome{status, stdout.String(), stderr.String()}
 	}

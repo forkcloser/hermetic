@@ -31,7 +31,7 @@ func called(t *testing.T, dir string, environ []string, file, name string) outco
 	command.Env = environ
 	command.Stdout, command.Stderr = &stdout, &stderr
 
-	return left(t, command, command.Run(), &stdout, &stderr)
+	return left(t, command, tooltest.Run(command), &stdout, &stderr)
 }
 
 // providing makes the project of a rig provide its tool under another name.
