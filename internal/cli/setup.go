@@ -5,10 +5,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	xos "go.farcloser.world/xos"
@@ -59,7 +61,7 @@ func (a App) setup(arguments []string) error {
 
 	slices.Sort(names)
 
-	failed := a.link(settings.Root, slices.Compact(names))
+	failed := append(a.link(settings.Root, slices.Compact(names)), sweep(settings.Root.Links())...)
 
 	for _, each := range failed {
 		fmt.Fprintf(a.Stderr, "error: %v\n", drawn.Error(each))
@@ -124,6 +126,7 @@ func (a App) doctor(arguments []string) error {
 	report := doctorReport{Schema: reportSchema}
 	report.Checks = append(report.Checks, a.launcherCheck(kept), a.pointerCheck(kept), a.pathCheck(kept))
 	report.Checks = append(report.Checks, linkChecks(kept)...)
+	report.Checks = append(report.Checks, unfinishedChecks(kept)...)
 	report.Checks = append(report.Checks, storeCheck(kept), globalCheck(kept))
 
 	lines := make([]string, 0, len(report.Checks))
@@ -296,6 +299,75 @@ func linkChecks(kept root.Root) []check {
 	}
 
 	return []check{{What: fmt.Sprintf("the links, %d of them", len(names))}}
+}
+
+// unfinished is the links of a directory that were made aside and never became
+// their names: those of a process that is gone, which a command stopped while it
+// linked leaves. One of a process still there is a link being made, and what
+// has the name of one and is no link is somebody's.
+func unfinished(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("read the links directory: %w", err)
+	}
+
+	var left []string
+
+	for _, entry := range entries {
+		found := asidePattern.FindStringSubmatch(entry.Name())
+		if found == nil || !isLink(entry) {
+			continue
+		}
+
+		if pid, err := strconv.ParseInt(found[1], 10, 32); err == nil && gone(int(pid)) {
+			left = append(left, entry.Name())
+		}
+	}
+
+	return left, nil
+}
+
+// sweep removes the unfinished links of a directory, and returns what failed.
+func sweep(dir string) []error {
+	left, err := unfinished(dir)
+	if err != nil {
+		return []error{err}
+	}
+
+	var failed []error
+
+	for _, name := range left {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			failed = append(failed, fmt.Errorf("remove an unfinished link: %w", err))
+		}
+	}
+
+	return failed
+}
+
+// unfinishedChecks is a check for each unfinished link, and none when there is
+// none: what it finds wrong is a file, not a name.
+func unfinishedChecks(kept root.Root) []check {
+	left, err := unfinished(kept.Links())
+	if err != nil {
+		return []check{{What: "the links", Wrong: err.Error()}}
+	}
+
+	found := make([]check, 0, len(left))
+
+	for _, name := range left {
+		found = append(found, check{
+			What:   "the unfinished link " + filepath.Join(kept.Links(), name),
+			Wrong:  "a command was stopped while it made it, and it is no name",
+			Repair: setupCommand,
+		})
+	}
+
+	return found
 }
 
 // storeCheck is whether what is there of the store is one. It opens none: that

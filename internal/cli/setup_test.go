@@ -1,13 +1,18 @@
 package cli_test
 
 import (
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/forkcloser/hermetic/internal/cli"
@@ -348,6 +353,162 @@ func TestSetupRepairsALauncherThatIsNoProgram(t *testing.T) {
 	}
 }
 
+// held is the name of every entry of a directory.
+func held(t *testing.T, dir string) []string {
+	t.Helper()
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+
+	return names
+}
+
+// Commands that replace the link of one name at once each make it: none fails
+// for what another made aside, and none leaves there what it made.
+func TestSetupsAtOnceEachMakeTheLink(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	links := filepath.Join(rigged.home, "bin")
+	onPath := rigged.environ("PATH=" + links)
+	before := held(t, links)
+
+	for round := range 12 {
+		astray(t, filepath.Join(links, "greet"+tooltest.Exe()))
+
+		var setting sync.WaitGroup
+
+		// Each its own process, as two shells are: the name aside is a process's.
+		for range 6 {
+			setting.Go(func() {
+				if ran := rigged.child(onPath, "setup"); ran.status != 0 {
+					t.Errorf("round %d, setup with others at once: %+v", round, ran)
+				}
+			})
+		}
+
+		setting.Wait()
+
+		if now := held(t, links); !slices.Equal(now, before) {
+			t.Fatalf("round %d: the links directory holds %v; want %v", round, now, before)
+		}
+
+		healthy(t, rigged, onPath)
+	}
+}
+
+// aside is the name a process of that number makes the link of greet aside
+// under.
+func aside(pid int) string {
+	name := "greet" + tooltest.Exe() + "." + strconv.Itoa(pid) + "." + rand.Text() + ".new"
+	if runtime.GOOS == "windows" {
+		return name
+	}
+
+	return "." + name
+}
+
+// unfinished leaves in the links directory what a process of that number,
+// stopped while it linked greet, would have: the link it made aside.
+func unfinished(t *testing.T, links, launcher string, pid int) string {
+	t.Helper()
+
+	file := filepath.Join(links, aside(pid))
+
+	link := os.Symlink
+	if runtime.GOOS == "windows" {
+		link = os.Link
+	}
+
+	if err := link(launcher, file); err != nil {
+		t.Fatal(err)
+	}
+
+	return file
+}
+
+// ended is the number of a process that ran and is gone.
+func ended(t *testing.T) int {
+	t.Helper()
+
+	ran := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$")
+	if err := ran.Run(); err != nil {
+		t.Fatal(err)
+	}
+
+	return ran.ProcessState.Pid()
+}
+
+// A link made aside by a command that was stopped before it became its name
+// is no name: doctor says what it is, setup removes it, and neither takes it
+// for a link to make again. One of a process still there is a link being made,
+// and is left alone.
+func TestALinkLeftUnfinishedIsSaidAndRemoved(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	links := filepath.Join(rigged.home, "bin")
+	onPath := rigged.environ("PATH=" + links)
+	launcher := filepath.Join(rigged.home, "libexec", "hermetic-launch"+tooltest.Exe())
+
+	counted := ""
+
+	for line := range strings.Lines(rigged.hermetic(onPath, "doctor").stdout) {
+		if strings.HasPrefix(line, "ok\tthe links, ") {
+			counted = line
+		}
+	}
+
+	if counted == "" {
+		t.Fatal("doctor counts no links")
+	}
+
+	// A process that ran and is gone, and this one, which is there.
+	left := unfinished(t, links, launcher, ended(t))
+	making := unfinished(t, links, launcher, os.Getpid())
+	before := held(t, links)
+
+	found := rigged.hermetic(onPath, "doctor")
+	if found.status != cli.ExitFailure || !strings.Contains(found.stdout, "wrong\tthe unfinished link "+left+": ") ||
+		!strings.Contains(found.stdout, "to repair: hermetic setup") || !strings.Contains(found.stdout, counted) ||
+		strings.Contains(found.stdout, making) {
+		t.Errorf("doctor, with a link left unfinished: %+v", found)
+	}
+
+	if now := held(t, links); !slices.Equal(now, before) {
+		t.Errorf("doctor changed the links directory: %v, from %v", now, before)
+	}
+
+	rigged.must("setup")
+
+	if _, err := os.Lstat(left); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("setup left the unfinished link of a process that is gone: %v", err)
+	}
+
+	if _, err := os.Lstat(making); err != nil {
+		t.Errorf("setup removed the link a process still there is making: %v", err)
+	}
+
+	if now, want := held(t, links), slices.DeleteFunc(before, func(name string) bool {
+		return name == filepath.Base(left)
+	}); !slices.Equal(now, want) {
+		t.Errorf("after setup the links directory holds %v; want %v", now, want)
+	}
+
+	healthy(t, rigged, onPath)
+}
+
 // entries is every file and directory under a directory.
 func entries(t *testing.T, dir string) []string {
 	t.Helper()
@@ -462,5 +623,55 @@ func TestDoctorWritesALineACheck(t *testing.T) {
 	if !strings.Contains(said.stdout, `"1 bad" is not a variable's name\n`) ||
 		!strings.Contains(said.stdout, `"/elsewhere"`) {
 		t.Errorf("doctor does not say both faults of the global manifest on its line:\n%s", said.stdout)
+	}
+}
+
+// What has the name of a link made aside and is none is somebody's: setup
+// removes none of it and does not fail on it, and doctor finds nothing wrong
+// with it.
+func TestWhatIsNamedAsALinkAsideAndIsNoneIsLeftAlone(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	links := filepath.Join(rigged.home, "bin")
+	onPath := rigged.environ("PATH=" + links)
+	gone := ended(t)
+
+	empty := filepath.Join(links, aside(gone))
+	full := filepath.Join(links, aside(gone))
+
+	for _, dir := range []string{empty, full} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	theirs := []string{empty, full, filepath.Join(full, "kept")}
+
+	// Where a link is a file, nothing says a file so named apart from one.
+	if runtime.GOOS != "windows" {
+		theirs = append(theirs, filepath.Join(links, aside(gone)))
+	}
+
+	for _, file := range theirs[2:] {
+		if err := os.WriteFile(file, []byte("theirs"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if found := rigged.hermetic(onPath, "doctor"); found.status != 0 || strings.Contains(found.stdout, "unfinished") {
+		t.Errorf("doctor, with what is named as a link aside and is none: %+v", found)
+	}
+
+	if ran := rigged.hermetic(onPath, "setup"); ran.status != 0 {
+		t.Errorf("setup, with what is named as a link aside and is none: %+v", ran)
+	}
+
+	for _, file := range theirs {
+		if _, err := os.Lstat(file); err != nil {
+			t.Errorf("setup removed what it did not make: %v", err)
+		}
 	}
 }
