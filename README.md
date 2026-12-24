@@ -483,7 +483,13 @@ What is not there:
 - Versions are listed from the releases of GitHub the source is in, or from the
   tags of a repository the entry names (`versions = { github-tags = "golang/go" }`,
   read through `tag`: `tag = "go{version}"`); a source elsewhere with neither is
-  updated only by name. Only a release of GitHub is dated. A tag is not, so a
+  updated only by name. A release of GitHub is asked for by the name the entry
+  gives it, so a source there names the release the entry does: one that writes
+  the tag itself (`…/releases/download/v{version}/…`) with no `tag` line, or
+  beside another, is refused when it is locked, with the line to write. A tag
+  no `tag` line can say stays in the source, and that entry is not updated
+  (https://github.com/forkcloser/hermetic/issues/215). Only a release of
+  GitHub is dated. A tag is not, so a
   version from tags is taken by `update` when its origin's cooldown is `"0"`, and
   otherwise named and left; `lock` takes a new undated version on the same
   condition. Tags are read through GitHub's API, which has neither a
