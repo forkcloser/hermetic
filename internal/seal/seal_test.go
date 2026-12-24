@@ -160,6 +160,35 @@ func TestUnsealedIsTheCallersEnvironmentWithWhatIsSetOnTop(t *testing.T) {
 	}
 }
 
+// What a caller unsets to make its environment the sealed one is every
+// variable of its own the sealed one does not hold, by the system's rule for
+// names.
+func TestDroppedIsWhatTheSealedEnvironmentDoesNotHold(t *testing.T) {
+	t.Parallel()
+
+	sealed := []seal.Variable{{Name: "PATH"}, {Name: "HOME"}, {Name: "MODE"}}
+	caller := []string{"Path=/bin", "HOME=/home/me", "SECRET=x", "GOFLAGS=y", "SECRET=again", "=C:=C:\\work", "noise"}
+
+	if got, want := seal.Dropped(
+		sealed,
+		caller,
+		"linux",
+	), []string{
+		"GOFLAGS",
+		"Path",
+		"SECRET",
+	}; !slices.Equal(
+		got,
+		want,
+	) {
+		t.Errorf("Dropped on Linux = %v, want %v", got, want)
+	}
+
+	if got, want := seal.Dropped(sealed, caller, "windows"), []string{"GOFLAGS", "SECRET"}; !slices.Equal(got, want) {
+		t.Errorf("Dropped on Windows = %v, want %v", got, want)
+	}
+}
+
 func TestOffline(t *testing.T) {
 	t.Parallel()
 
