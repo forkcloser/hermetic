@@ -1,6 +1,8 @@
 package cli_test
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +12,7 @@ import (
 	"go.farcloser.world/trust/minisign/minisigntest"
 
 	"github.com/forkcloser/hermetic/internal/cli"
+	"github.com/forkcloser/hermetic/internal/machine/machinetest"
 	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/releasetest"
 )
@@ -316,6 +319,101 @@ func TestAddAtTheAddressOfAReleasesFileLeavesATagNoEntryCanSay(t *testing.T) {
 				t.Errorf("probe: %+v", ran)
 			}
 		})
+	}
+}
+
+// A file named for a platform whose program was built for another machine is
+// refused by add itself, which writes nothing: not by a later command.
+func TestAddRefusesAProgramBuiltForAnotherMachineUntilEmulationIsGivenUp(t *testing.T) {
+	t.Parallel()
+
+	rigged, written := unaddedRig(t)
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	another := "amd64"
+	if host.Arch() == another {
+		another = "arm64"
+	}
+
+	file := "/dl/v1.2.0/tool_1.2.0_" + host.OS() + "_" + host.Arch() + ".tar.gz"
+	rigged.publisher.Set(file, releasetest.TarGz(t, releasetest.File{
+		Name:       "bin/tool" + exe(host),
+		Body:       string(machinetest.Program(t, host.OS(), another)),
+		Executable: true,
+	}))
+
+	added := rigged.hermetic(rigged.environ(), "add", rigged.publisher.URL+file, "--version", "1.2.0",
+		"--exclude", other(t, host).String()+"=no build", "--opt-out", unsigned)
+	if added.status != cli.ExitFailure ||
+		!strings.Contains(
+			added.stderr,
+			"is a program built for "+host.OS()+"/"+another+", and "+host.String()+" runs",
+		) {
+		t.Errorf("add: %+v", added)
+	}
+
+	if now := rigged.manifestText(); now != written {
+		t.Errorf("a refused add changed the manifest:\n%s", now)
+	}
+
+	if _, err := os.Stat(filepath.Join(rigged.project, ".hermetic", "hermetic.lock")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a refused add left a lock: %v", err)
+	}
+
+	// The refusal says what takes it: emulation given up for that platform,
+	// and for no other, with a reason.
+	gives := "emulation@" + host.String()
+	if !strings.Contains(added.stderr, "--opt-out "+gives+`="<why>"`) {
+		t.Errorf("the refusal does not say how the program is taken: %s", added.stderr)
+	}
+
+	args := []string{
+		"add", rigged.publisher.URL + file, "--version", "1.2.0",
+		"--exclude", other(t, host).String() + "=no build", "--opt-out", unsigned, "--opt-out",
+	}
+
+	for title, bad := range map[string]string{
+		"for no platform":                    "emulation=built for one",
+		"for no reason":                      gives + "=",
+		"for a platform that is none":        "emulation@beos/arm64=built for one",
+		"for a platform the tool is not for": "emulation@" + other(t, host).String() + "=built for one",
+		"what a platform cannot give up":     "authenticity@" + host.String() + "=built for one",
+	} {
+		if got := rigged.hermetic(rigged.environ(), append(slices.Clone(args), bad)...); got.status != cli.ExitUsage {
+			t.Errorf("--opt-out %s, %s: %+v", bad, title, got)
+		}
+	}
+
+	if now := rigged.manifestText(); now != written {
+		t.Errorf("a refused add changed the manifest:\n%s", now)
+	}
+
+	taken := rigged.hermetic(rigged.environ(), append(slices.Clone(args), gives+"=built for one architecture")...)
+	if taken.status != 0 ||
+		!strings.Contains(taken.stdout, "gives up  emulation on "+host.String()+": built for one architecture\n") {
+		t.Fatalf("add, emulation given up: %+v", taken)
+	}
+
+	table := "[tools.tool.platform.\"" + host.String() + "\"]\nopt-out.emulation = \"built for one architecture\"\n"
+	if now := rigged.manifestText(); !strings.Contains(now, table) {
+		t.Errorf("the manifest has no %q:\n%s", table, now)
+	}
+
+	// What is given up is said wherever a tool's opt-outs are.
+	for _, command := range [][]string{{"list"}, {"show", "tool"}} {
+		if said := rigged.must(command...); !strings.Contains(said, "emulation on "+host.String()) {
+			t.Errorf("%v does not say that emulation is given up:\n%s", command, said)
+		}
+	}
+
+	strict := rigged.hermetic(rigged.environ(), "verify", "--no-opt-outs")
+	if strict.status != cli.ExitUnverified ||
+		!strings.Contains(strict.stderr, "tool gives up emulation on "+host.String()+": built for one architecture") {
+		t.Errorf("verify --no-opt-outs: %+v", strict)
 	}
 }
 

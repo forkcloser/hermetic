@@ -166,6 +166,10 @@ func (t Tool) render(table string, extract *bool) []byte {
 		pair(&text, "source", differs.Source)
 		pair(&text, "unpack", differs.Unpack)
 		inline(&text, "provides", differs.Provides)
+
+		for _, protection := range slices.Sorted(maps.Keys(differs.OptOut)) {
+			pair(&text, "opt-out."+key(protection), differs.OptOut[protection])
+		}
 	}
 
 	return []byte(text.String())

@@ -165,6 +165,10 @@ func TestAProgramTheHostLacksOrAToolProvidesIsRefused(t *testing.T) {
 	}
 }
 
+// elsewhereScript is the name of a file a test publishes for a platform that
+// is not the host's.
+const elsewhereScript = "greet-elsewhere"
+
 // A name is a tool's or the host's platform by platform: a tool the manifest
 // leaves out of a platform does not provide its name there, and the host's
 // program has it. One name is then a tool's where the tool is published and
@@ -185,13 +189,15 @@ func TestANameIsTheHostsWhereItsToolIsLeftOut(t *testing.T) {
 	}
 
 	file, prints, _ := hostProgram()
-	published := "greet-" + host.OS() + "-" + host.Arch() + tooltest.Exe()
 
 	rigged := newRig(t)
 	rigged.manifest(`version = "v1.0.0"` + "\n" + `exclude = { "` + host.String() + `" = "the host has its own" }`)
 
-	// The one file the rig publishes stands for the other platform's.
-	own := strings.ReplaceAll(rigged.manifestText(), "greet-{os}-{arch}{exe}", published)
+	// The other platform's file is a script: the host's program, where it is
+	// one built for the host, is no program of another system.
+	rigged.publisher.Set("/greet/v1.0.0/"+elsewhereScript, []byte("#!/bin/sh\necho elsewhere\n"))
+
+	own := strings.ReplaceAll(rigged.manifestText(), "greet-{os}-{arch}{exe}", elsewhereScript)
 	rigged.write(strings.Replace(own, `platforms = ["`, `platforms = ["`+other+`", "`, 1))
 	rigged.system(map[string]string{"greet": file})
 	rigged.must("lock")

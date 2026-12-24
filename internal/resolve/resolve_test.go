@@ -2,6 +2,7 @@ package resolve_test
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/lockfile"
+	"github.com/forkcloser/hermetic/internal/machine/machinetest"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/releasetest"
@@ -333,4 +335,162 @@ func newFetch(t *testing.T, options fetch.Options) *fetch.Client {
 	}
 
 	return client
+}
+
+// A program says what it was built for, and a platform runs its own: a file
+// whose name is right and whose program is another machine's is refused when
+// the lock is written, not the day it is run.
+func TestLockRefusesAProgramBuiltForAnotherMachine(t *testing.T) {
+	t.Parallel()
+
+	const (
+		both       = `platforms = ["darwin/arm64", "linux/amd64"]`
+		windowsARM = `platforms = ["windows/arm64"]`
+		direct     = `unpack = "none"`
+		hint       = `; a platform that runs it under emulation says so, in the platform's table of the entry ` +
+			`(platform.%[1]q): opt-out.emulation = "<why>", which add writes for ` +
+			`--opt-out emulation@%[1]s="<why>", in what `
+	)
+
+	emulating := func(target string) string {
+		return direct + "\n" + `platform."` + target + `".opt-out.emulation = "the publisher builds it for one"`
+	}
+
+	for title, test := range map[string]struct {
+		files map[string][]byte
+		edits []string
+		// refused is what the error says, and empty for a lock that is written.
+		refused string
+	}{
+		"its own": {
+			files: map[string][]byte{
+				"query-linux-amd64":  machinetest.Program(t, "linux", "amd64"),
+				"query-darwin-arm64": machinetest.Program(t, "darwin", "arm64"),
+			},
+		},
+		"a universal program of macOS": {
+			files: map[string][]byte{"query-darwin-arm64": machinetest.Program(t, "darwin", "amd64", "arm64")},
+		},
+		"another architecture's": {
+			files: map[string][]byte{"query-linux-amd64": machinetest.Program(t, "linux", "arm64")},
+			refused: `query, at "query-linux-amd64", is a program built for linux/arm64, and linux/amd64 runs one ` +
+				`built for linux/amd64` + fmt.Sprintf(hint, "linux/amd64"),
+		},
+		"another system's": {
+			files:   map[string][]byte{"query-linux-amd64": machinetest.Program(t, "darwin", "amd64")},
+			refused: "is a program built for darwin/amd64, and linux/amd64 runs one built for linux/amd64, in what ",
+		},
+		"an architecture of macOS hermetic has no platform for": {
+			files: map[string][]byte{"query-darwin-arm64": machinetest.Program(t, "darwin", "amd64")},
+			refused: "is a program built for darwin/amd64, and darwin/arm64 runs one built for darwin/arm64" +
+				fmt.Sprintf(hint, "darwin/arm64"),
+		},
+		"a universal program without the platform's": {
+			files:   map[string][]byte{"query-linux-amd64": machinetest.Program(t, "darwin", "amd64", "arm64")},
+			refused: "is a program built for darwin/amd64+arm64, and linux/amd64 runs one built for linux/amd64, in ",
+		},
+		"another architecture's, on Windows": {
+			files: map[string][]byte{"query-windows-arm64": machinetest.Program(t, "windows", "amd64")},
+			edits: []string{both, windowsARM},
+			refused: "is a program built for windows/amd64, and windows/arm64 runs one built for windows/arm64" +
+				fmt.Sprintf(hint, "windows/arm64"),
+		},
+		"another architecture's, where the platform gives emulation up": {
+			files: map[string][]byte{"query-windows-arm64": machinetest.Program(t, "windows", "amd64")},
+			edits: []string{both, windowsARM, direct, emulating("windows/arm64")},
+		},
+		"an architecture hermetic has no platform for, where the platform gives emulation up": {
+			files: map[string][]byte{
+				"query-linux-amd64":  machinetest.Program(t, "linux", "amd64"),
+				"query-darwin-arm64": machinetest.Program(t, "darwin", "amd64"),
+			},
+			edits: []string{direct, emulating("darwin/arm64")},
+		},
+		"another architecture's, where another platform gives emulation up": {
+			files: map[string][]byte{
+				"query-linux-amd64":  machinetest.Program(t, "linux", "arm64"),
+				"query-darwin-arm64": machinetest.Program(t, "darwin", "arm64"),
+			},
+			edits: []string{direct, emulating("darwin/arm64")},
+			refused: "is a program built for linux/arm64, and linux/amd64 runs one built for linux/amd64" +
+				fmt.Sprintf(hint, "linux/amd64"),
+		},
+		"another system's, where the platform gives emulation up": {
+			files:   map[string][]byte{"query-windows-arm64": machinetest.Program(t, "linux", "arm64")},
+			edits:   []string{both, windowsARM, direct, emulating("windows/arm64")},
+			refused: "is a program built for linux/arm64, and windows/arm64 runs one built for windows/arm64, in what ",
+		},
+	} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+
+			rigged := newRig(t)
+
+			for name, content := range test.files {
+				rigged.publisher.Set("/query/v0.9.0/"+name, content)
+			}
+
+			from := rigged.manifestFor(t, test.edits...)
+			delete(from.Tools, "fmt")
+
+			lock, err := rigged.resolver.Lock(t.Context(), from, lockfile.Lock{}, resolve.Allowed{})
+
+			if test.refused == "" {
+				if err != nil {
+					t.Fatalf("Lock = %v, want a lock", err)
+				}
+
+				// Giving emulation up changes no file: the platform's own.
+				for target, asset := range lock.Tools["query"].Assets {
+					if !strings.HasSuffix(asset.URL, "query-"+target.OS()+"-"+target.Arch()) {
+						t.Errorf("%s is locked to %s", target, asset.URL)
+					}
+				}
+
+				return
+			}
+
+			if !errors.Is(err, resolve.ErrDescription) || !strings.Contains(err.Error(), test.refused) {
+				t.Fatalf("Lock = %v, want a description refused saying %q", err, test.refused)
+			}
+		})
+	}
+}
+
+// A tool with no build for a platform is locked there to another's file, which
+// the platform's table names, once emulation is given up for it.
+func TestLockTakesAnotherPlatformsFileWhereEmulationIsGivenUp(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.publisher.Set("/query/v0.9.0/query-windows-amd64", machinetest.Program(t, "windows", "amd64"))
+
+	named := `unpack = "none"` + "\n" + `platform."windows/arm64" = { source = "` + rigged.publisher.URL +
+		`/query/{version}/query-windows-amd64", provides = { query = "query-windows-amd64" }`
+
+	lock := func(table string) (lockfile.Lock, error) {
+		from := rigged.manifestFor(t,
+			`platforms = ["darwin/arm64", "linux/amd64"]`, `platforms = ["windows/amd64", "windows/arm64"]`,
+			`unpack = "none"`, table)
+		delete(from.Tools, "fmt")
+
+		return rigged.resolver.Lock(t.Context(), from, lockfile.Lock{}, resolve.Allowed{})
+	}
+
+	_, refused := lock(named + " }")
+	if refused == nil || !errors.Is(refused, resolve.ErrDescription) || !strings.Contains(refused.Error(),
+		"is a program built for windows/amd64, and windows/arm64 runs one built for") {
+		t.Fatalf("Lock = %v, want the other platform's program refused", refused)
+	}
+
+	locked, err := lock(named + `, opt-out = { emulation = "no arm64 build" } }`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for target, asset := range locked.Tools["query"].Assets {
+		if !strings.HasSuffix(asset.URL, "/query-windows-amd64") {
+			t.Errorf("%s is locked to %s", target, asset.URL)
+		}
+	}
 }

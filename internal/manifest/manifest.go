@@ -80,6 +80,10 @@ const (
 	// OptOutTLSLegacy settles, with one host, for TLS as Go defaults it: it
 	// gives up TLS 1.3 and the long curves as well.
 	OptOutTLSLegacy = "tls-legacy"
+	// OptOutEmulation gives up, for one platform of one tool, that a program
+	// is built for the platform's architecture: one built for another
+	// architecture of the same system is taken, to run under emulation.
+	OptOutEmulation = "emulation"
 )
 
 // Protections is every protection a package's entry can give up.
@@ -90,6 +94,12 @@ func Protections() []string {
 // HostProtections is every protection a manifest can give up with a host.
 func HostProtections() []string {
 	return []string{OptOutTLSClassical, OptOutTLSLegacy}
+}
+
+// PlatformProtections is the protections a tool gives up for one platform, in
+// the platform's table.
+func PlatformProtections() []string {
+	return []string{OptOutEmulation}
 }
 
 // Host is what a project settles for with one host.
@@ -892,6 +902,10 @@ func checkOptOuts(table string, optOuts map[string]string) error {
 		case slices.Contains(HostProtections(), protection):
 			return fmt.Errorf("%w: %s.opt-out.%s: what is given up with a host is said once, for the project: "+
 				"[opt-out.%s], then \"<host>\" = \"<why>\"", ErrInvalid, table, protection, protection)
+		case slices.Contains(PlatformProtections(), protection):
+			return fmt.Errorf("%w: %s.opt-out.%s: what is given up for a platform is said for that platform: "+
+				"[%s.platform.\"<platform>\"], then opt-out.%s = \"<why>\"",
+				ErrInvalid, table, protection, table, protection)
 		case !slices.Contains(Protections(), protection):
 			return fmt.Errorf("%w: %s.opt-out.%s is not a protection (%s)",
 				ErrInvalid, table, protection, strings.Join(Protections(), ", "))

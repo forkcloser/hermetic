@@ -87,8 +87,8 @@ func optOuts(from manifest.Manifest, hosts map[string]manifest.Host, named []str
 			entry = from.Artifacts[name]
 		}
 
-		for _, protection := range slices.Sorted(maps.Keys(entry.OptOut)) {
-			given = append(given, fmt.Sprintf("%s gives up %s: %s", name, protection, entry.OptOut[protection]))
+		for _, each := range entry.GivenUp() {
+			given = append(given, fmt.Sprintf("%s gives up %s: %s", name, each, each.Reason))
 		}
 	}
 
