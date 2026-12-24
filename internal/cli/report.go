@@ -715,6 +715,13 @@ func (a App) named(offline bool) (session, error) {
 		return opened, err
 	}
 
+	// A process that names its project is answered by that project alone, as
+	// a name it types is ([App.outside]): where the directory it names is no
+	// project, there is none.
+	if settings, unread := root.Read(a.Environ, a.Platform); unread != nil || settings.Project != "" {
+		return session{}, err
+	}
+
 	// From here the command is one on the global manifest, for whatever reads
 	// which manifest it works on.
 	a.chosen.global = true

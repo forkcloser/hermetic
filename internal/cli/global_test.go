@@ -175,6 +175,18 @@ func TestWhichAnswersFromTheGlobalManifestOutsideAnyProject(t *testing.T) {
 		t.Errorf("which greet, outside any project, a name of a project's alone: %+v", unknown)
 	}
 
+	// A process that names its project is answered by that project alone, as
+	// the name it types is: a directory that is no project is none.
+	naming := outside.environ("HERMETIC_PROJECT=" + filepath.Join(outside.project, "gone"))
+	if named := outside.hermetic(naming, "which", "salute"); named.status != cli.ExitUnknown ||
+		!strings.Contains(named.stderr, "no project here") {
+		t.Errorf("which salute, by a process that names a project that is not there: %+v", named)
+	}
+
+	if told := outside.hermetic(naming, "which", "--global", "salute"); told.status != 0 {
+		t.Errorf("which --global salute, by the same process: %+v", told)
+	}
+
 	// In a project, a name is the project's or nobody's.
 	if theirs := rigged.hermetic(rigged.environ(), "which", "salute"); theirs.status != cli.ExitUnknown {
 		t.Errorf("which salute, in a project that does not provide it: %+v", theirs)
