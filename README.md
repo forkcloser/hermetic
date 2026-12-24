@@ -325,7 +325,8 @@ What is there, and holds:
   Windows a link keeps the launcher it was made from), links the names of the
   global manifest's tools, and says when `bin` is not on `PATH`.
   **`hermetic doctor`** repairs nothing, makes nothing, and checks what a typed
-  name depends on: the launcher against the one that ships, what the launcher
+  name depends on: the launcher against the one that ships and, on Unix, its
+  mode, what the launcher
   knows of the root, `bin` on `PATH` however an entry writes it, each link, what
   is there of the store, the global manifest and its names. It names what is
   wrong and the command that repairs it, and exits 1 when anything is.

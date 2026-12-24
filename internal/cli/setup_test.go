@@ -308,7 +308,7 @@ func TestSetupLeavesWhatIsRightInPlace(t *testing.T) {
 }
 
 // A launcher that lost the mode of a program runs no name, whatever its bytes:
-// setup writes it again, though they are the ones shipped.
+// doctor says so, and setup writes it again, though they are the ones shipped.
 func TestSetupRepairsALauncherThatIsNoProgram(t *testing.T) {
 	t.Parallel()
 
@@ -320,12 +320,23 @@ func TestSetupRepairsALauncherThatIsNoProgram(t *testing.T) {
 	rigged.must("lock")
 
 	launcher := filepath.Join(rigged.home, "libexec", "hermetic-launch")
+	onPath := rigged.environ("PATH=" + filepath.Join(rigged.home, "bin"))
 
-	if err := os.Chmod(launcher, 0o600); err != nil {
-		t.Fatal(err)
+	for _, mode := range []os.FileMode{0o600, 0o644} {
+		if err := os.Chmod(launcher, mode); err != nil {
+			t.Fatal(err)
+		}
+
+		found := rigged.hermetic(onPath, "doctor")
+		if found.status != cli.ExitFailure ||
+			!strings.Contains(found.stdout, "wrong\tthe launcher, "+launcher+": its mode is not 0700") ||
+			!strings.Contains(found.stdout, "to repair: hermetic setup") {
+			t.Errorf("doctor, with a launcher of mode %v: %+v", mode, found)
+		}
+
+		rigged.must("setup")
+		healthy(t, rigged, onPath)
 	}
-
-	rigged.must("setup")
 
 	info, err := os.Stat(launcher)
 	if err != nil {
