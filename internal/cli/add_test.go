@@ -3,9 +3,11 @@ package cli_test
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -603,5 +605,108 @@ func TestAddTakesAProgramOfAnotherArchitectureWhereEmulationIsGivenUp(t *testing
 		locked, "probe-1.0.0-linux-aarch64.tar.gz",
 	) {
 		t.Errorf("linux/arm64 is not locked to its own file:\n%s", locked)
+	}
+}
+
+// A file whose name says a system and no architecture is a platform's where
+// the release's other names show that it leaves one out, and add says that it
+// guessed. What says whether the program in it is the platform's is the
+// program: add refuses the one built for another, and writes nothing.
+func TestAddTakesAFileThatNamesNoArchitecture(t *testing.T) {
+	t.Parallel()
+
+	const (
+		repository = "acme/probe"
+		script     = "#!/bin/sh\necho probed\n"
+	)
+
+	for title, test := range map[string]struct {
+		platforms string
+		files     map[string]string
+		// source is the entry's, after the release's address, and guessed what
+		// add says of the file no name gave; refused, what a refusal says.
+		source, guessed, refused string
+	}{
+		"a universal program of macOS": {
+			platforms: `"darwin/arm64", "linux/amd64"`,
+			files: map[string]string{
+				"probe-1.0.0-macos-universal.tar.gz": string(machinetest.Program(t, "darwin", "amd64", "arm64")),
+				"probe-1.0.0-linux-x86_64.tar.gz":    string(machinetest.Program(t, "linux", "amd64")),
+			},
+			source:  "{tag}/probe-{version}-{os}-universal.tar.gz",
+			guessed: "probe-1.0.0-macos-universal.tar.gz is for darwin/arm64: its name says no architecture",
+		},
+		"the file that leaves out the architecture another says": {
+			platforms: `"linux/amd64", "linux/arm64"`,
+			files: map[string]string{
+				"probe-1.0.0-linux.tar.gz":         string(machinetest.Program(t, "linux", "amd64")),
+				"probe-1.0.0-linux-aarch64.tar.gz": string(machinetest.Program(t, "linux", "arm64")),
+			},
+			source:  "{tag}/probe-{version}-{os}.tar.gz",
+			guessed: "probe-1.0.0-linux.tar.gz is for linux/amd64: its name says no architecture",
+		},
+		"a program of the architecture another file says": {
+			platforms: `"linux/amd64", "linux/arm64"`,
+			files: map[string]string{
+				"probe-1.0.0-linux.tar.gz":         string(machinetest.Program(t, "linux", "arm64")),
+				"probe-1.0.0-linux-aarch64.tar.gz": string(machinetest.Program(t, "linux", "arm64")),
+			},
+			refused: `probe, at "bin/probe", is a program built for linux/arm64, and linux/amd64 runs one built for ` +
+				`linux/amd64`,
+		},
+		"a script under a word that may say an architecture": {
+			platforms: `"linux/amd64", "linux/arm64"`,
+			files: map[string]string{
+				"probe-1.0.0-x86_64-unknown-linux-gnu.tar.gz":    string(machinetest.Program(t, "linux", "amd64")),
+				"probe-1.0.0-riscv64gc-unknown-linux-gnu.tar.gz": script,
+			},
+			refused: "none is for linux/arm64 among ",
+		},
+		"a script alone, under a name that says no architecture": {
+			platforms: `"linux/amd64", "linux/arm64"`,
+			files:     map[string]string{"probe-1.0.0-linux.tar.gz": script},
+			refused:   "none is for linux/amd64 among ",
+		},
+	} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+
+			rigged, _ := unaddedRig(t)
+			rigged.publisher.Describe(t, repository, 4343, 77)
+			rigged.publisher.Publish(t, repository, releasetest.Release{
+				Tag: "v1.0.0", Published: march(1), Files: slices.Sorted(maps.Keys(test.files)),
+			})
+
+			for name, program := range test.files {
+				rigged.publisher.Set("/"+repository+"/releases/download/v1.0.0/"+name, releasetest.TarGz(t,
+					releasetest.File{Name: "bin/probe", Body: program, Executable: true}))
+			}
+
+			written := "schema = 1\nplatforms = [" + test.platforms + "]\n"
+			rigged.write(written)
+
+			added := rigged.hermetic(rigged.environ(), "add", repository, "--opt-out", unsigned)
+
+			if test.refused != "" {
+				if added.status != cli.ExitFailure || !strings.Contains(added.stderr, test.refused) {
+					t.Errorf("add: %+v", added)
+				}
+
+				if now := rigged.manifestText(); now != written {
+					t.Errorf("a refused add changed the manifest:\n%s", now)
+				}
+
+				return
+			}
+
+			if added.status != 0 || !strings.Contains(added.stdout, "  guessed   "+test.guessed+"\n") {
+				t.Fatalf("add: %+v", added)
+			}
+
+			release := rigged.publisher.URL + "/" + repository + "/releases/download/"
+			if now := rigged.manifestText(); !strings.Contains(now, `source = "`+release+test.source+`"`+"\n") {
+				t.Errorf("the manifest has no source %s%s:\n%s", release, test.source, now)
+			}
+		})
 	}
 }

@@ -69,6 +69,10 @@ type Added struct {
 	Waiting *Published
 	// Signers is who signed each kind of evidence found, by kind.
 	Signers map[string]string
+	// Unnamed is, for each platform whose file's name says no architecture,
+	// that file: the release's other names said it is every architecture's,
+	// and nothing in its own name that it is this platform's.
+	Unnamed map[platform.Platform]string
 }
 
 // Describe writes the entry of a tool from a release of its repository: the
@@ -136,7 +140,14 @@ func (r Resolver) Describe(ctx context.Context, wanted Wanted) (Added, error) {
 		return Added{}, err
 	}
 
-	return Added{Tool: entry, Source: source, Published: taken, Waiting: waiting, Signers: signers}, nil
+	unnamed := make(map[platform.Platform]string, len(recognised.Unnamed))
+	for _, target := range recognised.Unnamed {
+		unnamed[target] = recognised.Files[target]
+	}
+
+	return Added{
+		Tool: entry, Source: source, Published: taken, Waiting: waiting, Signers: signers, Unnamed: unnamed,
+	}, nil
 }
 
 // found is the release to add: the version it is, and a later one the cooldown
