@@ -40,6 +40,8 @@ var ErrLeft = errors.New("the store still holds what it could not remove")
 // An entry the system refuses to move stays as it was, checked: Windows holds
 // the tree a running program was started from. The rest is removed and counted,
 // and the error is [ErrLeft], with each entry left and why.
+//
+// A pruning that fails says what it had removed by then, with its error.
 func (s *Store) Prune(ctx context.Context, keep map[digest.Digest]bool, before time.Time, dry bool) (Pruned, error) {
 	var (
 		removed Pruned
@@ -49,7 +51,7 @@ func (s *Store) Prune(ctx context.Context, keep map[digest.Digest]bool, before t
 	for _, kind := range []string{trees, blobs} {
 		done, err := s.pruning(ctx, kind)
 		if err != nil {
-			return Pruned{}, err
+			return removed, err
 		}
 
 		swept, err := s.unkept(kind, keep, before, dry)
@@ -57,7 +59,7 @@ func (s *Store) Prune(ctx context.Context, keep map[digest.Digest]bool, before t
 		done()
 
 		if err != nil {
-			return Pruned{}, err
+			return removed, err
 		}
 
 		removed.Bytes += swept.bytes
@@ -87,10 +89,9 @@ type swept struct {
 
 // unkept removes the entries of one kind.
 func (s *Store) unkept(kind string, keep map[digest.Digest]bool, before time.Time, dry bool) (swept, error) {
-	// <algorithm>/<two digits>/<digest>
-	entries, err := filepath.Glob(filepath.Join(s.kind(kind), "*", "*", "*"))
+	entries, err := s.entries(kind)
 	if err != nil {
-		return swept{}, fmt.Errorf("list the store: %w", err)
+		return swept{}, err
 	}
 
 	var did swept
@@ -119,6 +120,58 @@ func (s *Store) unkept(kind string, keep map[digest.Digest]bool, before time.Tim
 	}
 
 	return did, nil
+}
+
+// entries is the paths the entries of one kind are at, among whatever else is
+// beside them: <algorithm>/<two digits>/<digest>.
+func (s *Store) entries(kind string) ([]string, error) {
+	const levels = 3
+
+	// The directories are read, one level after the other: the store's own
+	// path is no pattern, whatever its name holds.
+	level := []string{s.kind(kind)}
+
+	for range levels {
+		var below []string
+
+		for _, dir := range level {
+			held, err := listed(dir)
+			if err != nil {
+				return nil, err
+			}
+
+			below = append(below, held...)
+		}
+
+		level = below
+	}
+
+	return level, nil
+}
+
+// listed is the paths of what a directory holds, and none when it is not there
+// or is not a directory.
+func listed(dir string) ([]string, error) {
+	held, err := xos.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+
+	if err != nil {
+		if found, looked := os.Stat(dir); looked == nil && !found.IsDir() {
+			return nil, nil
+		}
+
+		return nil, fmt.Errorf("list the store: %w", err)
+	}
+
+	paths := make([]string, 0, len(held))
+
+	for _, each := range held {
+		paths = append(paths, filepath.Join(dir, each.Name()))
+	}
+
+	return paths, nil
 }
 
 // unkeptAt is the entry at a path of the store, as it is listed, and whether a

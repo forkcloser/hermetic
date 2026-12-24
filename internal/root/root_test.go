@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -223,5 +224,58 @@ func TestARootAnEarlierHermeticKeptIsRefused(t *testing.T) {
 
 	if _, err := root.Read([]string{root.HomeVariable + "=" + home}, nowhere); err != nil {
 		t.Errorf("a root with a global manifest: Read = %v", err)
+	}
+}
+
+// A root is a directory whatever its name holds: the records of what is used
+// under one named as a file pattern are its own, never those of the roots that
+// pattern would match.
+func TestEveryUsesReadsTheRootItIsOf(t *testing.T) {
+	t.Parallel()
+
+	beside := t.TempDir()
+
+	at := func(name string) root.Root {
+		settings, err := root.Read([]string{root.HomeVariable + "=" + filepath.Join(beside, name)}, nowhere)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return settings.Root
+	}
+
+	one := at("r1")
+	record := one.Uses("/repositories/one/.git", "/repositories/one")
+	checkouts := filepath.Dir(filepath.Dir(record))
+	projects := filepath.Dir(filepath.Dir(checkouts))
+
+	// A file where a directory is expected is no working tree's.
+	if err := errors.Join(
+		os.MkdirAll(filepath.Dir(record), 0o755),
+		os.WriteFile(record, nil, 0o600),
+		os.WriteFile(filepath.Join(checkouts, "stray"), nil, 0o600),
+		os.WriteFile(filepath.Join(projects, "stray"), nil, 0o600),
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	// A working tree prepared for nothing yet has its directory and no record:
+	// its file is named all the same.
+	unrecorded := one.Uses("/repositories/one/.git", "/repositories/one/worktree")
+	if err := os.MkdirAll(filepath.Dir(unrecorded), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{record, unrecorded}
+	slices.Sort(want)
+
+	if records, err := one.EveryUses(); err != nil || !slices.Equal(records, want) {
+		t.Errorf("EveryUses = %q, %v; want %q", records, err, want)
+	}
+
+	for _, name := range []string{"r[0-9]", "r[x", "nothing"} {
+		if records, err := at(name).EveryUses(); err != nil || len(records) != 0 {
+			t.Errorf("EveryUses of the root %s, which holds nothing = %q, %v; want none", name, records, err)
+		}
 	}
 }

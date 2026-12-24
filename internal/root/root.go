@@ -13,12 +13,19 @@ package root
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	xos "go.farcloser.world/xos"
+
 	"github.com/forkcloser/hermetic/internal/index"
 )
+
+// usesFile is the name of the file of [Root.Uses] in a working tree's directory.
+const usesFile = "uses"
 
 // The variables hermetic reads. Any other name starting with [Prefix] is refused.
 const (
@@ -253,14 +260,73 @@ func (r Root) Checkout(repository, checkout string) string {
 }
 
 // Uses is the file recording when a working tree was last prepared, and what
-// of the store it runs from. Both names are digests of paths, taken as given: a
-// pattern finds every record.
+// of the store it runs from.
 func (r Root) Uses(repository, checkout string) string {
-	if repository == "*" && checkout == "*" {
-		return filepath.Join(r.state, "projects", "*", "checkouts", "*", "uses")
+	return filepath.Join(r.Checkout(repository, checkout), usesFile)
+}
+
+// EveryUses is the file of [Root.Uses] for each working tree the root holds a
+// directory for, whether that file is there or not.
+func (r Root) EveryUses() ([]string, error) {
+	// The directories are read, one level after the other: the root's own path
+	// is no pattern, whatever its name holds.
+	repositories, err := directories(filepath.Join(r.state, "projects"))
+	if err != nil {
+		return nil, err
 	}
 
-	return filepath.Join(r.Checkout(repository, checkout), "uses")
+	var records []string
+
+	for _, repository := range repositories {
+		checkouts, err := directories(filepath.Join(repository, "checkouts"))
+		if err != nil {
+			return nil, err
+		}
+
+		for _, checkout := range checkouts {
+			records = append(records, filepath.Join(checkout, usesFile))
+		}
+	}
+
+	return records, nil
+}
+
+// directories is the directories a directory holds, and none when it is not
+// there or is not one.
+func directories(dir string) ([]string, error) {
+	held, err := xos.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+
+	if err != nil {
+		if found, looked := os.Stat(dir); looked == nil && !found.IsDir() {
+			return nil, nil
+		}
+
+		return nil, fmt.Errorf("list %s: %w", dir, err)
+	}
+
+	var dirs []string
+
+	for _, each := range held {
+		path := filepath.Join(dir, each.Name())
+
+		// A link to a directory is one, as it is for whoever writes under it,
+		// and a link to nothing is nothing. What cannot be looked at is not
+		// passed over: it may be a directory.
+		found, err := os.Stat(path)
+
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return nil, fmt.Errorf("list %s: %w", dir, err)
+		case found.IsDir():
+			dirs = append(dirs, path)
+		}
+	}
+
+	return dirs, nil
 }
 
 // Writing is the file a command locks while it writes the lock of the project

@@ -1432,6 +1432,64 @@ func TestPrune(t *testing.T) {
 	}
 }
 
+// A store is its directories whatever their names hold: a pruning of one whose
+// path is a file pattern is of that store, never of the stores that pattern
+// would match.
+func TestPruneIsOfTheStoreItIsOf(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	storetest.Writable(t, base)
+
+	at := func(name string) rig {
+		return reopen(t, filepath.Join(base, name, "store"), filepath.Join(base, name, "verified"))
+	}
+
+	held := at("r1")
+	blob := held.put(t, "another store's")
+
+	tree, err := held.Unpack(t.Context(), held.put(t, targz(t, tool()...)), store.FormatTarGz, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	later := time.Now().Add(time.Hour)
+
+	for _, name := range []string{"r[0-9]", "r[x"} {
+		for _, dry := range []bool{true, false} {
+			if removed, failed := at(name).Prune(t.Context(), nil, later, dry); failed != nil ||
+				removed != (store.Pruned{}) {
+				t.Errorf("Prune of the store %s, which holds nothing, dry %v = %+v, %v; want nothing removed",
+					name, dry, removed, failed)
+			}
+		}
+	}
+
+	if _, found, failed := held.Blob(blob); !found || failed != nil {
+		t.Errorf("the blob of the store beside: held %v, %v", found, failed)
+	}
+
+	if _, found, failed := held.Tree(tree); !found || failed != nil {
+		t.Errorf("the tree of the store beside: held %v, %v", found, failed)
+	}
+
+	// A file where the store keeps directories is no entry, and not the
+	// store's to remove.
+	stray := filepath.Join(held.dir, "blobs", "stray")
+	if failed := os.WriteFile(stray, nil, 0o600); failed != nil {
+		t.Fatal(failed)
+	}
+
+	removed, err := held.Prune(t.Context(), nil, later, false)
+	if err != nil || removed.Trees != 1 || removed.Blobs != 2 {
+		t.Errorf("Prune of the store itself = %+v, %v; want its tree and its two blobs", removed, err)
+	}
+
+	if _, gone := os.Lstat(stray); gone != nil {
+		t.Errorf("a file beside the store's directories after a pruning: %v", gone)
+	}
+}
+
 // An entry the system will not let go of stays as it was, checked, and the
 // pruning removes the rest: it does not stop there with the store half pruned.
 func TestPruneLeavesWhatTheSystemHolds(t *testing.T) {
