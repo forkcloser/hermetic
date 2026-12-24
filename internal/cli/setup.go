@@ -186,6 +186,8 @@ func (a App) launcherCheck(kept root.Root) check {
 		looked.Wrong = err.Error()
 	case !bytes.Equal(want, got):
 		looked.Wrong = "it is not the one that ships beside this hermetic, " + shipped
+	case !runnable(installedLauncher(kept)):
+		looked.Wrong = fmt.Sprintf("its mode is not %#o, as setup writes it: it may run no name", executableMode)
 	}
 
 	return looked
