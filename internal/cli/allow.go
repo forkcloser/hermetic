@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -246,8 +247,14 @@ func (a App) launcher(kept root.Root) (string, error) {
 		return "", fmt.Errorf("install the launcher, which ships beside hermetic: %w", err)
 	}
 
-	if err = write(installed, content, executableMode); err != nil {
-		return "", err
+	// A launcher that is the one shipped stays the file it is: on Windows each
+	// link is held to that file, and would be made again for every other. One
+	// that lost a program's mode is not it, whatever its bytes.
+	held, err := xos.ReadFile(installed) // #nosec G304 -- the launcher of the root.
+	if err != nil || !bytes.Equal(held, content) || !runnable(installed) {
+		if err = write(installed, content, executableMode); err != nil {
+			return "", err
+		}
 	}
 
 	home, _ := kept.Home()

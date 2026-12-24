@@ -76,3 +76,14 @@ func leads(launcher, path string) bool {
 
 	return err == nil && target == launcher
 }
+
+// runnable reports whether a program of the root has the mode it is written
+// with.
+func runnable(file string) bool {
+	info, err := os.Stat(file)
+	if err != nil {
+		return false
+	}
+
+	return info.Mode().Perm() == executableMode
+}
