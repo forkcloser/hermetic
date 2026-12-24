@@ -78,8 +78,10 @@ func TestACommandRunsWhatTheProjectNamesOfTheHostAndNothingElse(t *testing.T) {
 		t.Errorf("exec of a program of the host the project names: %+v", ran)
 	}
 
-	if where := strings.TrimSpace(rigged.must("which", "shell")); where != file {
-		t.Errorf("which shell = %q, want %q", where, file)
+	for _, name := range []string{"shell", "SHELL"} {
+		if where := strings.TrimSpace(rigged.must("which", name)); where != file {
+			t.Errorf("which %s = %q, want %q", name, where, file)
+		}
 	}
 
 	// One it does not name is not there, by the name the host has it under or
@@ -174,11 +176,13 @@ func TestAProgramAHostMayLackIsANameWhereItIsThere(t *testing.T) {
 
 	// The name is the project's, and the answer says so, with what is wrong: a
 	// name the project does not know is another answer, and another status.
-	found := rigged.hermetic(rigged.environ(), "which", "gone")
-	if found.status != cli.ExitFailure || found.stdout != "" ||
-		!strings.Contains(found.stderr, "system."+runtime.GOOS+".gone") || !strings.Contains(found.stderr, gone) ||
-		strings.Contains(found.stderr, "no tool provides") {
-		t.Errorf("which of a program the host may lack, and does: %+v", found)
+	for _, name := range []string{"gone", "GONE"} {
+		found := rigged.hermetic(rigged.environ(), "which", name)
+		if found.status != cli.ExitFailure || found.stdout != "" ||
+			!strings.Contains(found.stderr, "system."+runtime.GOOS+".gone") || !strings.Contains(found.stderr, gone) ||
+			strings.Contains(found.stderr, "no tool provides") {
+			t.Errorf("which %s, a program the host may lack, and does: %+v", name, found)
+		}
 	}
 
 	if unknown := rigged.hermetic(rigged.environ(), "which", "nobody"); unknown.status != cli.ExitUnknown {
