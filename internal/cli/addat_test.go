@@ -204,6 +204,121 @@ func TestAddTakesAnArtifactFromItsAddress(t *testing.T) {
 	}
 }
 
+// A file of a release of GitHub, added by its address, is described as the
+// repository's releases are: by the tag, which the entry says. An entry that
+// wrote "v{version}" where the tag is, and said no tag, has no release GitHub
+// knows, and takes "v1.1.0" for a version.
+func TestAddAtTheAddressOfAReleasesFileSaysItsTag(t *testing.T) {
+	t.Parallel()
+
+	rigged, _ := unaddedRig(t)
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	spelt := map[string]string{
+		"darwin": "macOS", "linux": "linux", "windows": "windows", "amd64": "x86_64", "arm64": "arm64",
+	}
+	release := rigged.publisher.URL + "/" + greetRepository + "/releases/download/"
+	file := "greet_1.0.0_" + spelt[host.OS()] + "_" + spelt[host.Arch()] + ".tar.gz"
+
+	rigged.must("add", release+"v1.0.0/"+file, "--version", "1.0.0", "--opt-out", unsigned)
+	rigged.must("add", release+"v1.0.0/"+file, "--artifact", "--name", "bundle", "--version", "1.0.0",
+		"--opt-out", unsigned)
+
+	// A file beside the release's, vouched for by a signature that is not
+	// named after it.
+	signer := minisigntest.New(t)
+	extra := releasetest.TarGz(t, releasetest.File{Name: "extra/a.txt", Body: "more"})
+	rigged.publisher.Set("/"+greetRepository+"/releases/download/v1.0.0/extra-1.0.0.tar.gz", extra)
+	rigged.publisher.Set("/"+greetRepository+"/releases/download/v1.0.0/extra.minisig", signer.Sign(extra))
+
+	rigged.must("add", release+"v1.0.0/extra-1.0.0.tar.gz", "--artifact", "--name", "extra", "--version", "1.0.0",
+		"--minisign-signature", release+"v1.0.0/extra.minisig", "--minisign-key", signer.Key())
+
+	written := rigged.manifestText()
+	for _, lines := range []string{
+		"[tools.greet]\nsource = \"" + release + "{tag}/greet_{version}_{os}_{arch}.tar.gz\"\n" +
+			"version = \"1.0.0\"\ntag = \"v{version}\"\n",
+		"[artifacts.bundle]\nsource = \"" + release + "{tag}/" + strings.Replace(file, "1.0.0", "{version}", 1) +
+			"\"\nversion = \"1.0.0\"\ntag = \"v{version}\"\n",
+		"[artifacts.extra]\nsource = \"" + release + "{tag}/extra-{version}.tar.gz\"\n" +
+			"version = \"1.0.0\"\ntag = \"v{version}\"\n",
+		`signature = "` + release + `{tag}/extra.minisig"` + "\n",
+	} {
+		if !strings.Contains(written, lines) {
+			t.Errorf("the manifest has no %q:\n%s", lines, written)
+		}
+	}
+
+	// The releases GitHub lists are this entry's, each by its version.
+	ran := rigged.hermetic(rigged.environ(), "update", "greet")
+	if ran.status != 0 || ran.stdout != "greet 1.0.0 → 1.1.0\n" {
+		t.Fatalf("update: %+v", ran)
+	}
+
+	if greeted := rigged.child(rigged.environ(), "exec", "--", "greet"); greeted.stdout != "greet 1.1.0\n" {
+		t.Errorf("greet: %+v", greeted)
+	}
+
+	if named := rigged.hermetic(rigged.environ(), "update", "greet@1.2.0"); named.status != 0 {
+		t.Errorf("update greet@1.2.0: %+v", named)
+	}
+
+	if ran = rigged.hermetic(rigged.environ(), "update", "bundle"); ran.status != 0 ||
+		ran.stdout != "bundle 1.0.0 → 1.1.0\n" {
+		t.Errorf("update bundle: %+v", ran)
+	}
+}
+
+// A tag an entry's tag line cannot say is left in the source as the address
+// writes it: the tool is added, and run.
+func TestAddAtTheAddressOfAReleasesFileLeavesATagNoEntryCanSay(t *testing.T) {
+	t.Parallel()
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tag := range []string{"probe@1.0.0", "v1.0.0!", "v=1.0.0", "(1.0.0)", "v1.0.0,x", "_1.0.0"} {
+		t.Run(tag, func(t *testing.T) {
+			t.Parallel()
+
+			rigged, _ := unaddedRig(t)
+
+			file := "probe_1.0.0_" + host.OS() + "_" + host.Arch() + ".tar.gz"
+			rigged.publisher.Set("/"+greetRepository+"/releases/download/"+tag+"/"+file, releasetest.TarGz(t,
+				releasetest.File{
+					Name: "bin/probe" + exe(host), Body: program(t, host, "#!/bin/sh\necho probed\n"), Executable: true,
+				}))
+
+			release := rigged.publisher.URL + "/" + greetRepository + "/releases/download/"
+
+			rigged.must("add", release+tag+"/"+file, "--version", "1.0.0",
+				"--exclude", other(t, host).String()+"=no build", "--opt-out", unsigned)
+
+			written := rigged.manifestText()
+			if !strings.Contains(written, `source = "`+release+strings.Replace(tag, "1.0.0", "{version}", 1)+
+				"/probe_{version}_") || strings.Contains(written, "\ntag = ") {
+				t.Errorf("the manifest:\n%s", written)
+			}
+
+			if ran := rigged.child(
+				rigged.environ(),
+				"exec",
+				"--",
+				"probe",
+			); ran.status != 0 ||
+				ran.stdout != "probed\n" {
+				t.Errorf("probe: %+v", ran)
+			}
+		})
+	}
+}
+
 func TestAddAtAnAddressRefusesWhatNobodyDecided(t *testing.T) {
 	t.Parallel()
 

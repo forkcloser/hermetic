@@ -514,15 +514,14 @@ func (a App) addAt(ctx context.Context, read asked) error {
 // entryAt is the entry of what the command line asks for at an address. A tool
 // no name was given is named after the one program it holds.
 func (a asked) entryAt(ctx context.Context, resolver resolve.Resolver, from manifest.Manifest) (manifest.Tool, error) {
-	evidence := resolve.EvidenceAt(a.evidence, a.address, a.version)
+	evidence := resolver.EvidenceAt(a.evidence, a.address, a.version)
 
 	if a.artifact {
-		source := a.address
-		if a.version != "" {
-			source = strings.ReplaceAll(source, a.version, "{version}")
-		}
+		source, tag := resolver.SourceAt(a.address, a.version)
 
-		return manifest.Tool{Source: source, Version: a.version, OptOut: a.optOut, Authenticity: evidence}, nil
+		return manifest.Tool{
+			Source: source, Version: a.version, Tag: tag, OptOut: a.optOut, Authenticity: evidence,
+		}, nil
 	}
 
 	excluded, err := a.excluded(from.Platforms)
