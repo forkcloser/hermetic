@@ -36,6 +36,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	xos "go.farcloser.world/xos"
 
@@ -139,18 +140,39 @@ func Check(places Places) error {
 	looked := &Store{places: places}
 
 	for _, each := range looked.directories() {
-		found, err := os.Lstat(each)
-
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-		case err != nil:
-			return fmt.Errorf("look at the store: %w", err)
-		case !found.IsDir():
-			return fmt.Errorf("%w: %s is not a directory", ErrPlace, each)
+		if err := makeable(each); err != nil {
+			return err
 		}
 	}
 
 	return nil
+}
+
+// makeable reports whether a directory is there, or can be made: what is there
+// of its path is as Open finds it, where a link to a directory is one, and a
+// link to nothing is in the way of the directory Open would make.
+func makeable(dir string) error {
+	for path := dir; ; path = filepath.Dir(path) {
+		found, err := os.Stat(path)
+
+		switch {
+		case err == nil && !found.IsDir():
+			return fmt.Errorf("%w: %s is not a directory", ErrPlace, path)
+		case err == nil:
+			return nil
+		case !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR):
+			return fmt.Errorf("look at the store: %w", err)
+		}
+
+		if _, linked := os.Lstat(path); linked == nil {
+			return fmt.Errorf("%w: %s is a link to nothing", ErrPlace, path)
+		}
+
+		// Nothing is there: what is above it decides.
+		if path == filepath.Dir(path) {
+			return nil
+		}
+	}
 }
 
 // base is the directory given for the blobs or for the trees.
