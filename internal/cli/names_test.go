@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -258,5 +259,107 @@ func TestANameNotHeldIsFetchedWhateverTheCaseItIsCalledIn(t *testing.T) {
 
 	if got := rigged.publisher.Requests(rigged.asset); got != before+1 {
 		t.Errorf("greet was fetched %d times, and %d before the call; want once more, to run", got, before)
+	}
+}
+
+// A manifest whose names no command could run is refused by whatever reads it,
+// lock first: locked, it would be a project that looks ready and runs nothing.
+func TestNamesNoCommandCouldRunAreRefusedBeforeALock(t *testing.T) {
+	t.Parallel()
+
+	one := `provides = { greet = "greet-{os}-{arch}{exe}" }`
+	shell, _, _ := strings.Cut(strings.TrimPrefix(hostShell(), "\n[system."+runtime.GOOS+"]\n"), " =")
+
+	for title, test := range map[string]struct{ provides, more, said string }{
+		"two names of a package but for case": {
+			`provides = { greet = "greet-{os}-{arch}{exe}", GREET = "greet-{os}-{arch}{exe}" }`, "",
+			"GREET and greet differ by case alone",
+		},
+		"two packages' names but for case": {
+			one, "\n[tools.salute]\nsource = \"https://example.org/salute-{version}\"\nversion = \"v1.0.0\"\n" +
+				"unpack = \"none\"\nprovides = { Greet = \"salute-{version}\" }\nopt-out.authenticity = \"a test's\"\n",
+			"greet of greet and Greet of salute differ by case alone",
+		},
+		"a package's name and the host's but for case": {
+			strings.Replace(one, "greet =", strings.ToUpper(shell)+" =", 1), "",
+			"system." + runtime.GOOS + "." + shell + " differ by case alone",
+		},
+		"hermetic's own name": {
+			strings.Replace(one, "greet =", "Hermetic =", 1), "", "the name is hermetic's own",
+		},
+	} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+
+			rigged := newRig(t)
+
+			written := rigged.manifestText()
+			if !strings.Contains(written, one) {
+				t.Fatal("the manifest of the rig does not provide greet as this test expects")
+			}
+
+			rigged.write(strings.Replace(written, one, test.provides, 1) + test.more)
+
+			for _, command := range [][]string{{"lock"}, {"exec", "--", "greet"}, {"list"}} {
+				refused := rigged.hermetic(rigged.environ(), command...)
+				if refused.status == 0 || !strings.Contains(refused.stderr, test.said) {
+					t.Errorf("%v: %+v; want %q", command, refused, test.said)
+				}
+			}
+
+			if _, err := os.Lstat(
+				filepath.Join(rigged.project, manifest.Directory, "hermetic.lock"),
+			); !errors.Is(
+				err,
+				fs.ErrNotExist,
+			) {
+				t.Errorf("a refused lock left a lock: %v", err)
+			}
+		})
+	}
+}
+
+// The same for a program of the host that two files of a project name in two
+// cases: no check of one file sees it.
+func TestAHostProgramNamedInTwoCasesByTwoFilesIsRefusedBeforeALock(t *testing.T) {
+	t.Parallel()
+
+	named := hostShell()
+	shell, _, _ := strings.Cut(strings.TrimPrefix(named, "\n[system."+runtime.GOOS+"]\n"), " =")
+	cased := strings.Replace(named, "\n"+shell+" =", "\n"+strings.ToUpper(shell)+" =", 1)
+	said := strings.ToUpper(shell) + " and " + shell + " differ by case alone"
+
+	const more = "shared/more.toml"
+
+	for title, write := range map[string]func(includingRig){
+		"the project's and an include's": func(rigged includingRig) {
+			rigged.file(baseline, rigged.header()+rigged.tool("greet", "v2.0.0")+cased)
+			rigged.own("[[include]]\npath = \""+baseline+"\"\n", named)
+		},
+		"two includes'": func(rigged includingRig) {
+			rigged.file(baseline, rigged.header()+rigged.tool("greet", "v2.0.0")+named)
+			rigged.file(more, rigged.header()+cased)
+			rigged.own("[[include]]\npath = \"" + baseline + "\"\n\n[[include]]\npath = \"" + more + "\"\n")
+		},
+	} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+
+			rigged := newIncludingRig(t)
+			write(rigged)
+
+			for _, command := range [][]string{{"lock"}, {"exec", "--", "greet"}, {"list"}} {
+				refused := rigged.hermetic(rigged.environ(), command...)
+				if refused.status == 0 || !strings.Contains(refused.stderr, said) {
+					t.Errorf("%v: %+v; want %q", command, refused, said)
+				}
+			}
+
+			if _, err := os.Lstat(
+				filepath.Join(rigged.project, manifest.Directory, "hermetic.lock"),
+			); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("a refused lock left a lock: %v", err)
+			}
+		})
 	}
 }

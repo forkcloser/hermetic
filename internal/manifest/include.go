@@ -220,7 +220,9 @@ func take(merged *Manifest, own Manifest, from Include, read Manifest) error {
 
 // takeSystem adds the programs of the host one include names to merged. Said
 // twice the same, a program is said once; said two ways, another file or one
-// a host may lack and one it may not, nothing decides between them.
+// a host may lack and one it may not, nothing decides between them. A name
+// that is another's but for its case is refused here as it is within one file:
+// no check of one file sees two.
 func takeSystem(merged *Manifest, from Include, read Manifest) error {
 	for system, programs := range read.System {
 		if merged.System[system] == nil {
@@ -252,6 +254,13 @@ func takeSystem(merged *Manifest, from Include, read Manifest) error {
 			}
 
 			merged.System[system][name] = file
+		}
+
+		if err := oneCase(
+			fmt.Sprintf("include %q: system.%s", from.Path, system),
+			slices.Collect(maps.Keys(merged.System[system])),
+		); err != nil {
+			return err
 		}
 	}
 
@@ -346,7 +355,8 @@ func (m Manifest) taken(own Manifest, from Include, read Manifest, name string) 
 }
 
 // shares reports whether a tool provides, on a platform of the project, a name
-// that a tool of an include provides there.
+// that a tool of an include provides there. In any case: two that differ by it
+// alone are one name, which [Manifest.Clash] then says of them.
 func shares(entry Tool, include, own Manifest) bool {
 	for _, target := range entry.For(own.Platforms) {
 		mine := entry.Asset(target).Provides
@@ -357,10 +367,21 @@ func shares(entry Tool, include, own Manifest) bool {
 			}
 
 			for name := range theirs.Asset(target).Provides {
-				if _, both := mine[name]; both {
+				if holds(mine, name) {
 					return true
 				}
 			}
+		}
+	}
+
+	return false
+}
+
+// holds reports whether provides has a name, whatever its case.
+func holds(provides map[string]string, name string) bool {
+	for provided := range provides {
+		if strings.EqualFold(provided, name) {
+			return true
 		}
 	}
 
@@ -372,6 +393,8 @@ func shares(entry Tool, include, own Manifest) bool {
 // program of the host the manifest runs: nothing decides whose it is. A name
 // two tools provide is the one's whose entry overrides the include the other is
 // from.
+//
+// Two names that differ by case alone are one name, on every system.
 func (m Manifest) Clash() error {
 	for _, target := range m.Platforms {
 		if err := m.clashOn(target); err != nil {
@@ -383,7 +406,9 @@ func (m Manifest) Clash() error {
 }
 
 func (m Manifest) clashOn(target platform.Platform) error {
-	owners := map[string]string{}
+	// By the name without its case: the tool it is of, and how that tool
+	// writes it.
+	owners, written := map[string]string{}, map[string]string{}
 
 	for _, tool := range slices.Sorted(maps.Keys(m.Tools)) {
 		entry := m.Tools[tool]
@@ -392,9 +417,13 @@ func (m Manifest) clashOn(target platform.Platform) error {
 		}
 
 		for _, name := range slices.Sorted(maps.Keys(entry.Asset(target).Provides)) {
-			other, taken := owners[name]
+			folded := strings.ToLower(name)
+			other, taken := owners[folded]
 
 			switch {
+			case taken && written[folded] != name:
+				return fmt.Errorf("%w: on %s, %s of %s and %s of %s differ by case alone, and are one name",
+					ErrInvalid, target, written[folded], m.whose(other), name, m.whose(tool))
 			case taken && m.overrides(other, tool):
 				continue
 			case taken && !m.overrides(tool, other):
@@ -402,15 +431,32 @@ func (m Manifest) clashOn(target platform.Platform) error {
 					ErrInvalid, target, name, m.whose(other), m.whose(tool))
 			}
 
-			owners[name] = tool
+			owners[folded], written[folded] = tool, name
 		}
 	}
 
+	return m.clashWithHost(target, owners, written)
+}
+
+// clashWithHost is the error of a program of the host whose name, on a
+// platform, a tool provides: owners and written are the tools' names there,
+// without their case.
+func (m Manifest) clashWithHost(target platform.Platform, owners, written map[string]string) error {
 	for _, name := range slices.Sorted(maps.Keys(m.System[target.OS()])) {
-		if tool, taken := owners[name]; taken {
-			return fmt.Errorf("%w: on %s, %s is provided by %s, and is system.%s.%s, a program of the host",
-				ErrInvalid, target, name, m.whose(tool), target.OS(), name)
+		folded := strings.ToLower(name)
+
+		tool, taken := owners[folded]
+		if !taken {
+			continue
 		}
+
+		if written[folded] != name {
+			return fmt.Errorf("%w: on %s, %s of %s and system.%s.%s differ by case alone, and are one name",
+				ErrInvalid, target, written[folded], m.whose(tool), target.OS(), name)
+		}
+
+		return fmt.Errorf("%w: on %s, %s is provided by %s, and is system.%s.%s, a program of the host",
+			ErrInvalid, target, name, m.whose(tool), target.OS(), name)
 	}
 
 	return nil

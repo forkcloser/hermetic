@@ -1,6 +1,8 @@
 package cli_test
 
 import (
+	"errors"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -123,10 +125,6 @@ func TestAProgramTheHostLacksOrAToolProvidesIsRefused(t *testing.T) {
 			map[string]string{"bin": filepath.Dir(file)},
 			[]string{"no such program on this host", "is not a file"},
 		},
-		"a name a tool provides": {
-			map[string]string{"greet": file},
-			[]string{"greet", "system." + runtime.GOOS + ".greet"},
-		},
 	} {
 		rigged := newRig(t)
 		rigged.system(test.programs)
@@ -144,6 +142,25 @@ func TestAProgramTheHostLacksOrAToolProvidesIsRefused(t *testing.T) {
 				t.Errorf("%s: the error does not name %q: %s", title, say, ran.stderr)
 			}
 		}
+	}
+
+	// A name a tool provides is nobody's on any host: the manifest is refused
+	// as it is read, and no lock is written for it.
+	rigged := newRig(t)
+	rigged.system(map[string]string{"greet": file})
+
+	refused := rigged.hermetic(rigged.environ(), "lock")
+	if refused.status == 0 || !strings.Contains(refused.stderr, "system."+runtime.GOOS+".greet") {
+		t.Errorf("lock of a project whose tool provides a name of the host's: %+v", refused)
+	}
+
+	if _, err := os.Lstat(
+		filepath.Join(rigged.project, manifest.Directory, "hermetic.lock"),
+	); !errors.Is(
+		err,
+		fs.ErrNotExist,
+	) {
+		t.Errorf("a refused lock left a lock: %v", err)
 	}
 }
 

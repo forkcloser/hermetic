@@ -89,7 +89,7 @@ type Preparer struct {
 
 // selfName is the name hermetic is run by in a tools directory. No tool provides
 // it.
-const selfName = "hermetic"
+const selfName = manifest.SelfName
 
 // Tools makes sure the store holds every tool of the project for a platform, and
 // returns the directory that holds one name per name those tools provide. The

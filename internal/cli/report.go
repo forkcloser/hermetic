@@ -31,7 +31,7 @@ import (
 const reportSchema = 1
 
 // selfName is the name hermetic itself is run by in a sealed environment.
-const selfName = "hermetic"
+const selfName = manifest.SelfName
 
 // ErrUnknown is the error for a tool or a name the project does not have.
 var ErrUnknown = errors.New("not in this project")

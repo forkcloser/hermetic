@@ -1,6 +1,8 @@
 package cli_test
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -64,10 +66,10 @@ func placed() string {
 	return ""
 }
 
-// unaddedRig is a project with no tool, and a GitHub the rig plays where
-// acme/greet released 1.0.0 and 1.1.0 long ago and 1.2.0 yesterday, each as an
-// archive for the host and for another platform, with no evidence.
-func unaddedRig(t *testing.T) (rig, string) {
+// releasing makes the GitHub a rig plays hold a repository whose releases are
+// each an archive of the program named after it, for the host and for another
+// platform, with no evidence: a version, and the day of March it came out.
+func releasing(t *testing.T, publisher *releasetest.Server, repository string, id int64, days map[string]int) {
 	t.Helper()
 
 	host, err := platform.Host()
@@ -83,41 +85,58 @@ func unaddedRig(t *testing.T) (rig, string) {
 		"amd64":   "x86_64",
 		"arm64":   "arm64",
 	}
+	_, name, _ := strings.Cut(repository, "/")
 	file := func(version string, target platform.Platform) string {
-		return "greet_" + version + "_" + spelt[target.OS()] + "_" + spelt[target.Arch()] + ".tar.gz"
+		return name + "_" + version + "_" + spelt[target.OS()] + "_" + spelt[target.Arch()] + ".tar.gz"
 	}
 
-	publisher := releasetest.Serve(t, nil)
-	publisher.Describe(t, greetRepository, 4242, 77)
+	publisher.Describe(t, repository, id, 77)
 
 	var releases []releasetest.Release
 
-	for version, day := range map[string]int{"1.0.0": 1, "1.1.0": 10, "1.2.0": 19} {
+	for version, day := range days {
 		releases = append(releases, releasetest.Release{
 			Tag: "v" + version, Published: march(day),
-			Files: []string{file(version, host), file(version, elsewhere), "checksums.txt", "greet.deb"},
+			Files: []string{file(version, host), file(version, elsewhere), "checksums.txt", name + ".deb"},
 		})
 
 		for _, target := range []platform.Platform{host, elsewhere} {
-			publisher.Set("/"+greetRepository+"/releases/download/v"+version+"/"+file(version, target),
+			publisher.Set("/"+repository+"/releases/download/v"+version+"/"+file(version, target),
 				releasetest.TarGz(
 					t,
 					releasetest.File{
-						Name:       "greet-" + version + "/bin/greet" + exe(target),
-						Body:       program(t, target, "#!/bin/sh\necho greet "+version+"\n"),
+						Name:       name + "-" + version + "/bin/" + name + exe(target),
+						Body:       program(t, target, "#!/bin/sh\necho "+name+" "+version+"\n"),
 						Executable: true,
 					},
 					releasetest.File{
-						Name:       "greet-" + version + "/libexec/helper" + exe(target),
+						Name:       name + "-" + version + "/libexec/helper" + exe(target),
 						Body:       program(t, target, "#!/bin/sh\n"),
 						Executable: true,
 					},
-					releasetest.File{Name: "greet-" + version + "/README", Body: "read me"},
+					releasetest.File{Name: name + "-" + version + "/README", Body: "read me"},
 				))
 		}
 	}
 
-	publisher.Publish(t, greetRepository, releases...)
+	publisher.Publish(t, repository, releases...)
+}
+
+// unaddedRig is a project with no tool, and a GitHub the rig plays where
+// acme/greet released 1.0.0 and 1.1.0 long ago and 1.2.0 yesterday, each as an
+// archive for the host and for another platform, with no evidence.
+func unaddedRig(t *testing.T) (rig, string) {
+	t.Helper()
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	elsewhere := other(t, host)
+
+	publisher := releasetest.Serve(t, nil)
+	releasing(t, publisher, greetRepository, 4242, map[string]int{"1.0.0": 1, "1.1.0": 10, "1.2.0": 19})
 
 	projectDir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -225,6 +244,33 @@ func TestAddRefusesANameTheProjectHasAlready(t *testing.T) {
 
 	if now := rigged.manifestText(); now != written {
 		t.Errorf("a refused add changed the manifest:\n%s", now)
+	}
+}
+
+// hermetic's own name is nobody's to provide: a package whose program is named
+// so would be written, locked, and leave a project in which nothing runs.
+func TestAddRefusesHermeticsOwnName(t *testing.T) {
+	t.Parallel()
+
+	rigged, written := unaddedRig(t)
+	releasing(t, rigged.publisher, "acme/hermetic", 4343, map[string]int{"1.0.0": 1})
+
+	refused := rigged.hermetic(rigged.environ(), "add", "--opt-out", "authenticity=a test's tool", "acme/hermetic")
+	if refused.status == 0 || !strings.Contains(refused.stderr, "the name is hermetic's own") {
+		t.Errorf("add of a tool whose program is named hermetic: %+v", refused)
+	}
+
+	if now := rigged.manifestText(); now != written {
+		t.Errorf("a refused add changed the manifest:\n%s", now)
+	}
+
+	if _, err := os.Lstat(
+		filepath.Join(rigged.project, ".hermetic", "hermetic.lock"),
+	); !errors.Is(
+		err,
+		fs.ErrNotExist,
+	) {
+		t.Errorf("a refused add left a lock: %v", err)
 	}
 }
 
@@ -348,11 +394,17 @@ func TestRemove(t *testing.T) {
 
 	rigged.must("add", greetRepository, "--opt-out", "authenticity=none")
 
-	// A second tool with the same program, as an owner writes one by hand: add
-	// refuses it.
+	// A second tool of the same release's files, as an owner writes one by
+	// hand, under a name of its own.
 	entry := rigged.manifestText()[len(written):]
-	rigged.write(rigged.manifestText() + strings.NewReplacer("[tools.greet]", "[tools.old]",
-		`version = "1.1.0"`, `version = "1.0.0"`).Replace(entry))
+
+	second := strings.NewReplacer("[tools.greet]", "[tools.old]", `version = "1.1.0"`, `version = "1.0.0"`,
+		"provides = { greet =", "provides = { salute =").Replace(entry)
+	if !strings.Contains(second, "salute =") {
+		t.Fatalf("the entry add wrote does not provide greet as this test expects:\n%s", entry)
+	}
+
+	rigged.write(rigged.manifestText() + second)
 	rigged.must("lock")
 
 	if got := rigged.hermetic(rigged.environ(), "remove", "absent"); got.status != cli.ExitUnknown {
@@ -376,8 +428,12 @@ func TestRemove(t *testing.T) {
 	}
 
 	// The project is not stale, and the name is gone from its environment.
-	if ran := rigged.child(rigged.environ(), "exec", "--", "greet"); ran.status != 0 || ran.stdout != "greet 1.0.0\n" {
-		t.Errorf("exec greet, which old provides: %+v", ran)
+	if ran := rigged.child(rigged.environ(), "exec", "--", "salute"); ran.status != 0 || ran.stdout != "greet 1.0.0\n" {
+		t.Errorf("exec salute, which old provides: %+v", ran)
+	}
+
+	if ran := rigged.child(rigged.environ(), "exec", "--", "greet"); ran.status == 0 {
+		t.Errorf("exec greet, which nothing provides any more: %+v", ran)
 	}
 
 	rigged.must("remove", "old")
