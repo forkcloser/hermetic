@@ -8,6 +8,7 @@
 package tooltest
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"os"
@@ -56,6 +57,57 @@ func Write(tb testing.TB, file string, program []byte) {
 	}
 }
 
+// programs is held for reading by what writes programs in this process, and for
+// writing by the start of a child: see [Writing].
+//
+//nolint:gochecknoglobals // one lock for the tests of a process.
+var programs sync.RWMutex
+
+// Writing is held by what writes, in this process, programs a test starts
+// afterwards: a command of hermetic's run here writes the launcher and the
+// tools it unpacks. It returns what ends it, and [Run] starts no child
+// meanwhile.
+//
+// A child started while a program is open for writing holds it open until it
+// becomes its own program, and Linux refuses to run a file that anyone has
+// open for writing ("text file busy"): the test that runs the program next is
+// the one that fails. [Write] keeps every child of the process away for the
+// time of one write; what holds Writing may itself open a socket or a pipe,
+// which waits for a child being started, and so keeps away the children [Run]
+// starts and no other.
+//
+// What holds it waits for nothing that calls [Run], [Program] or [Compiled],
+// a server's handler included, and takes it once: a child waiting to start
+// keeps a second Writing out, and the two wait for each other.
+func Writing() (written func()) {
+	programs.RLock()
+
+	return programs.RUnlock
+}
+
+// Run runs a child to its end, as its own Run does, and starts it while nothing
+// holds [Writing].
+//
+//nolint:wrapcheck // the errors are the command's, as its Run gives them.
+func Run(command *exec.Cmd) error {
+	if err := start(command); err != nil {
+		return err
+	}
+
+	return command.Wait()
+}
+
+// start starts a child. It has become its own program when Start returns: no
+// file of this process is open in it past that.
+//
+//nolint:wrapcheck // the error is the command's, as its Start gives it.
+func start(command *exec.Cmd) error {
+	programs.Lock()
+	defer programs.Unlock()
+
+	return command.Start()
+}
+
 // Program is the bytes of a file this system runs, that does what script, a
 // shell script, says: the script itself, and on Windows [Compiled].
 func Program(tb testing.TB, script string) []byte {
@@ -100,9 +152,12 @@ var built = sync.OnceValues(func() ([]byte, error) {
 	// #nosec G204 -- the Go command, building a package of this module.
 	build := exec.Command("go", "build", "-o", program, "github.com/forkcloser/hermetic/internal/tooltest/script")
 
-	output, err := build.CombinedOutput()
-	if err != nil {
-		return nil, fmt.Errorf("build the interpreter: %w: %s", err, output)
+	var output bytes.Buffer
+
+	build.Stdout, build.Stderr = &output, &output
+
+	if err = Run(build); err != nil {
+		return nil, fmt.Errorf("build the interpreter: %w: %s", err, output.String())
 	}
 
 	interpreter, err := os.ReadFile(program) // #nosec G304 -- the file just built.

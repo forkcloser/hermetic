@@ -14,6 +14,7 @@ import (
 	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/root"
 	"github.com/forkcloser/hermetic/internal/store/storetest"
+	"github.com/forkcloser/hermetic/internal/tooltest"
 )
 
 // fresh is a directory that is no project, and a root for the command line run
@@ -38,10 +39,10 @@ func (f fresh) run(dir string, extra []string, args ...string) outcome {
 
 	var stdout, stderr bytes.Buffer
 
-	status := cli.App{
+	status := here(f.t.Context(), cli.App{
 		Args: args, Environ: append([]string{root.HomeVariable + "=" + f.home, "HOME=" + f.home}, extra...),
 		Dir: dir, Stdout: &stdout, Stderr: &stderr,
-	}.Run(f.t.Context())
+	})
 
 	return outcome{status, stdout.String(), stderr.String()}
 }
@@ -236,7 +237,7 @@ func TestWhatInitNamesOfTheHostIsThere(t *testing.T) {
 	command.Env = []string{root.HomeVariable + "=" + made.home, "HOME=" + made.home, asHermetic + "=1"}
 	command.Stdout, command.Stderr = &stdout, &stderr
 
-	if err = command.Run(); err != nil || stdout.String() != "named\n" {
+	if err = tooltest.Run(command); err != nil || stdout.String() != "named\n" {
 		t.Errorf(
 			"a command in a project init made: %v, stdout %q, stderr %q",
 			err,
