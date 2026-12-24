@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/forkcloser/hermetic/internal/cli"
+	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/tooltest"
 )
 
@@ -268,5 +269,165 @@ func TestAllowKeepsTheApprovalWhenItCannotLink(t *testing.T) {
 	approvals, err := filepath.Glob(filepath.Join(rigged.home, "projects", "*", "approval.json"))
 	if err != nil || len(approvals) != 1 {
 		t.Errorf("approvals kept: %v, %v; want one", approvals, err)
+	}
+}
+
+// A tool that says it runs unsealed runs, by its typed name, in its caller's
+// own environment with the manifest's variables on top, once the project is
+// allowed to decide that. Under exec it is sealed like any other, and taking
+// the word back is another decision to allow, with nothing to lock again.
+func TestAToolThatSaysSoRunsUnsealedWhenTyped(t *testing.T) {
+	t.Parallel()
+
+	const (
+		version = `version = "v1.0.0"`
+		why     = "a test's tool, which serves whoever types it"
+	)
+
+	rigged := newRig(t)
+	rigged.manifest(version + "\n" + `unsealed = "` + why + `"`)
+	rigged.must("lock")
+
+	links := filepath.Join(rigged.home, "bin")
+	typed := filepath.Join(links, "greet"+tooltest.Exe())
+
+	elsewhere := t.TempDir()
+	tooltest.Write(
+		t,
+		filepath.Join(elsewhere, "greet"+tooltest.Exe()),
+		tooltest.Program(t, "#!/bin/sh\necho elsewhere\n"),
+	)
+
+	path := "PATH=" + links + string(os.PathListSeparator) + elsewhere + basePath()
+	caller := rigged.environ("TOKEN=secret", "SECRET=kept", "GOFLAGS=-mod=mod", "MODE=the caller's", path)
+	asked := append([]string{asHermetic + "=1"}, caller...)
+
+	if allowed := rigged.must("allow"); !strings.Contains(
+		allowed,
+		"runs in your own environment when typed, not sealed: "+why,
+	) {
+		t.Errorf("allow did not say the tool runs unsealed:\n%s", allowed)
+	}
+
+	if shown := rigged.must("show", "greet"); !strings.Contains(shown, "unsealed\t"+why) {
+		t.Errorf("show did not say the tool runs unsealed:\n%s", shown)
+	}
+
+	open := outcome{0, "MODE=plain WHERE=" + rigged.project + " GOFLAGS=-mod=mod TOKEN=secret SECRET=kept\n", ""}
+
+	// The first call has nothing to replay, and asks hermetic.
+	if first := run(t, rigged.project, asked, typed); first != open {
+		t.Errorf("the name, typed first: %+v; want %+v", first, open)
+	}
+
+	// The next has: with nothing to make this binary be hermetic, a call that
+	// reached it would run the tests instead.
+	if next := run(t, rigged.project, caller, typed); next != open {
+		t.Errorf("the name, typed again: %+v; want %+v", next, open)
+	}
+
+	sealed := outcome{0, "MODE=plain WHERE=" + rigged.project + " GOFLAGS=unset TOKEN=secret SECRET=unset\n", ""}
+
+	if under := rigged.child(caller, "exec", "--", "greet"); under != sealed {
+		t.Errorf("the name, under exec: %+v; want %+v", under, sealed)
+	}
+
+	// Sealed again is another decision, and the same lock.
+	rigged.manifest(version)
+	rigged.must("install")
+
+	back := run(t, rigged.project, asked, typed)
+	if back.status != 0 || back.stdout != "elsewhere\n" || !strings.Contains(back.stderr, "hermetic allow") {
+		t.Errorf("the name, once the manifest seals the tool again: %+v", back)
+	}
+
+	rigged.must("allow")
+
+	if again := run(t, rigged.project, asked, typed); again != sealed {
+		t.Errorf("the name, sealed again and allowed: %+v; want %+v", again, sealed)
+	}
+}
+
+// The word is the tool's that runs: a name another tool of the manifest
+// provides too, for another platform or under an entry that overrides its
+// include, is not unsealed by that other tool's word.
+func TestANameIsUnsealedByTheWordOfTheToolThatRunsItAlone(t *testing.T) {
+	t.Parallel()
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	other := "linux/arm64"
+	if host.String() == other {
+		other = "linux/amd64"
+	}
+
+	// A tool that provides greet too, in the file the rig publishes, and says
+	// it runs unsealed.
+	hail := func(more string) string {
+		file := "greet-" + host.OS() + "-" + host.Arch() + tooltest.Exe()
+
+		return `
+[tools.hail]
+source = "{publisher}/greet/{version}/` + file + `"
+version = "v1.0.0"
+unpack = "none"
+provides = { greet = "` + file + `" }
+opt-out.authenticity = "a test's tool, signed by nobody"
+unsealed = "it serves whoever types it"
+` + more
+	}
+
+	for title, written := range map[string]func(rig){
+		"a tool for another platform alone": func(rigged rig) {
+			rigged.manifest(`version = "v1.0.0"` + "\n" + `exclude = { "` + other + `" = "no build" }`)
+
+			own := strings.Replace(rigged.manifestText(), `platforms = ["`, `platforms = ["`+other+`", "`, 1)
+			rigged.write(own + strings.ReplaceAll(
+				hail(`exclude = { "`+host.String()+`" = "another platform's" }`+"\n"), "{publisher}", rigged.publisher.URL,
+			))
+		},
+		"a tool of an include the project's own overrides": func(rigged rig) {
+			rigged.manifest(`version = "v1.0.0"` + "\n" + `overrides = "shared/tools.toml"`)
+
+			own := rigged.manifestText()
+			header, _, _ := strings.Cut(own, "path = [")
+
+			shared := filepath.Join(rigged.project, "shared", "tools.toml")
+			if err := errors.Join(
+				os.MkdirAll(filepath.Dir(shared), 0o755),
+				os.WriteFile(shared, []byte(header+strings.ReplaceAll(hail(""), "{publisher}", rigged.publisher.URL)), 0o644),
+			); err != nil {
+				t.Fatal(err)
+			}
+
+			rigged.write(strings.Replace(own, "\n[tools.greet]", "\n[[include]]\npath = \"shared/tools.toml\"\n\n[tools.greet]", 1))
+		},
+	} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+
+			rigged := newRig(t)
+			written(rigged)
+			rigged.must("lock")
+			rigged.must("allow")
+
+			caller := rigged.environ("TOKEN=secret", "SECRET=kept", "GOFLAGS=-mod=mod")
+			sealed := outcome{
+				0,
+				"MODE=plain WHERE=" + rigged.project + " GOFLAGS=unset TOKEN=secret SECRET=unset\n",
+				"",
+			}
+
+			// Each call writes what a launcher replays anew: were the word taken
+			// from whichever tool provides the name, some of these would differ.
+			for range 16 {
+				if typed := rigged.child(caller, "launch", "greet", "--"); typed != sealed {
+					t.Fatalf("the name, typed: %+v; want %+v", typed, sealed)
+				}
+			}
+		})
 	}
 }

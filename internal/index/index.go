@@ -73,6 +73,9 @@ type Entry struct {
 	// Rules is the sealed environment the name runs in. Whether hermetic runs
 	// offline is not among them: the caller's environment says it at each run.
 	Rules seal.Rules `json:"rules"`
+	// Unsealed is whether the name's tool runs in the caller's own environment
+	// with what the rules set on top, and not in the sealed one.
+	Unsealed bool `json:"unsealed,omitempty"`
 	// Name is the name the entry is for: as the project writes it for one the
 	// project provides, which its tool is started under, since a caller may
 	// have spelled it in another case, and as it was called for any other.

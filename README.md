@@ -303,6 +303,12 @@ What is there, and holds:
   hermetic when the manifest, the lock, the approval or the host configuration
   changed since. It links the standard library, with `xos` and `filesystem`
   at most, and reads no manifest.
+- **A tool that serves whoever types it says `unsealed = "<why>"`** in its
+  entry: an editor, a pager, a client of the user's own agent. Typed, its names
+  run in the caller's environment, whole, with the manifest's `env` on top;
+  `allow` and `show` give the reason. Under `exec` it is sealed like any other:
+  there the caller's environment is the sealed one. The word is a decision to
+  allow, and nothing a lock was resolved for.
 - An approval covers every working tree of the repository, and a later version of
   what was allowed. A changed source, signer, opt-out, variable or `PATH`
   addition, or an earlier version, is not covered: the names then run as they do
@@ -418,8 +424,8 @@ What is not there:
   file; locking then holds every platform to it.
 - An artifact is written by hand: `add` knows tools alone. `{path:<name>}` is
   read in `env`, and nowhere else.
-- The launcher: no tool has an environment of its own or runs unsealed
-  (`unsealed`), nothing makes a project's names fail instead of standing aside
+- The launcher: no tool has an environment of its own (`env` in its entry),
+  nothing makes a project's names fail instead of standing aside
   (`fallthrough = "never"`). A link nothing provides any more stays. `allow` asks
   nothing: running it is the approval.
 - No registries: `source` is an https URL pattern. Its file's name may hold

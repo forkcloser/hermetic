@@ -1,6 +1,7 @@
 // Command hermetic-launch is what every link in a root's links directory points
 // at. Called by a tool's name, it runs that tool as the project of the current
-// directory provides it, in the project's sealed environment, from what hermetic
+// directory provides it, in the project's sealed environment, or in the
+// caller's for a tool the manifest says runs unsealed, from what hermetic
 // last prepared; where no project runs the name, as the root's global manifest
 // provides it; it calls hermetic when what was prepared is not current, and
 // stands aside for the next command of that name when neither provides it.
@@ -91,6 +92,11 @@ func launch(argv, environ []string) int {
 		command[0] = entry.Name
 
 		rules := entry.Rules
+
+		if entry.Unsealed {
+			return status(run.In(rules.Tools, command, seal.Unsealed(rules, environ, runtime.GOOS)))
+		}
+
 		rules.Offline = value(environ, offlineVariable) == "1"
 
 		return status(run.Command(command, seal.Strings(seal.Environment(rules, environ, runtime.GOOS))))

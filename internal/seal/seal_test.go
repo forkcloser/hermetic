@@ -125,6 +125,41 @@ func TestRulesWithNoProjectNameNone(t *testing.T) {
 	}
 }
 
+// A tool that runs unsealed gets its caller's environment, whole, with what
+// the rules set on top: each name once, as the system compares names.
+func TestUnsealedIsTheCallersEnvironmentWithWhatIsSetOnTop(t *testing.T) {
+	t.Parallel()
+
+	open := rules()
+	open.Set = map[string]string{"MODE": "plain", "ADDED": "yes"}
+
+	caller := []string{"HOME=/home/me", "MODE=callers", "PATH=/caller/bin", "HERMETIC_PROJECT=/caller", "SECRET=kept"}
+
+	want := []string{
+		"HOME=/home/me", "PATH=/caller/bin", "HERMETIC_PROJECT=/caller", "SECRET=kept", "ADDED=yes", "MODE=plain",
+	}
+	if got := seal.Unsealed(open, caller, "linux"); !slices.Equal(got, want) {
+		t.Errorf("Unsealed = %v, want %v", got, want)
+	}
+
+	// Windows takes two names that differ by case for one.
+	want = []string{"=C:=C:\\work", "Path=C:\\caller", "ADDED=yes", "MODE=plain"}
+	if got := seal.Unsealed(
+		open,
+		[]string{"=C:=C:\\work", "Mode=callers", "Path=C:\\caller"},
+		"windows",
+	); !slices.Equal(
+		got,
+		want,
+	) {
+		t.Errorf("Unsealed on Windows = %v, want %v", got, want)
+	}
+
+	if got := seal.Unsealed(open, []string{"Mode=callers"}, "linux"); !slices.Contains(got, "Mode=callers") {
+		t.Errorf("Unsealed on Linux = %v; want Mode kept, which is another name than MODE there", got)
+	}
+}
+
 func TestOffline(t *testing.T) {
 	t.Parallel()
 

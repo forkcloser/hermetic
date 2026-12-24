@@ -29,6 +29,12 @@ func (m Manifest) Decisions() digest.Digest {
 		if entry.Overrides != "" {
 			lines = append(lines, line("overrides."+name, entry.Overrides))
 		}
+
+		// What a name runs in is decided too. The reason is not part of it,
+		// as an opt-out's is not.
+		if entry.Unsealed != "" {
+			lines = append(lines, line("unsealed", name))
+		}
 	}
 
 	for name, entry := range m.Artifacts {
