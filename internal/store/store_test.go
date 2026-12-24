@@ -1842,4 +1842,76 @@ func TestCheckLooksAtAStoreWithoutMakingIt(t *testing.T) {
 	if err := store.Check(taken); !errors.Is(err, store.ErrPlace) {
 		t.Errorf("Check, with a file where the trees are kept = %v, want %v", err, store.ErrPlace)
 	}
+
+	above := store.Places{
+		Trees:    filepath.Join(taken.Trees, "trees", "under"),
+		Blobs:    places.Blobs,
+		Verified: places.Verified,
+	}
+
+	if err := store.Check(above); !errors.Is(err, store.ErrPlace) {
+		t.Errorf("Check, with a file above where the trees are kept = %v, want %v", err, store.ErrPlace)
+	}
+}
+
+// Check answers of a store what Open does with it: a directory reached by a
+// symbolic link is a directory to both, and a link to nothing stops both,
+// whether it is where a directory of the store is or above one.
+func TestCheckFollowsALinkAsOpenDoes(t *testing.T) {
+	t.Parallel()
+
+	for title, at := range map[string]string{
+		"the trees":                  filepath.Join("store", "trees"),
+		"the blobs":                  filepath.Join("store", "blobs"),
+		"the temporary files":        filepath.Join("store", "tmp"),
+		"the store's own directory":  "store",
+		"the records' own directory": "verified",
+		"above the store":            "root",
+	} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			under := dir
+
+			if at == "root" {
+				under = filepath.Join(dir, "root")
+			}
+
+			places := store.Places{
+				Trees: filepath.Join(under, "store"), Blobs: filepath.Join(under, "store"),
+				Verified: filepath.Join(under, "verified"),
+			}
+			elsewhere := filepath.Join(dir, "elsewhere")
+			linked := filepath.Join(dir, at)
+
+			if err := errors.Join(os.MkdirAll(elsewhere, 0o755), os.MkdirAll(filepath.Dir(linked), 0o755)); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := os.Symlink(elsewhere, linked); err != nil {
+				t.Skipf("no symbolic link can be made here: %v", err)
+			}
+
+			if err := store.Check(places); err != nil {
+				t.Errorf("Check, with a link to a directory = %v", err)
+			}
+
+			if _, err := store.Open(places, store.Limits{}); err != nil {
+				t.Errorf("Open, with a link to a directory = %v", err)
+			}
+
+			if err := os.RemoveAll(elsewhere); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := store.Check(places); !errors.Is(err, store.ErrPlace) {
+				t.Errorf("Check, with a link to nothing = %v, want %v", err, store.ErrPlace)
+			}
+
+			if _, err := store.Open(places, store.Limits{}); err == nil {
+				t.Error("Open, with a link to nothing, opened")
+			}
+		})
+	}
 }
