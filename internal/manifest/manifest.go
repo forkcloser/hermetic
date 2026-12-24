@@ -54,6 +54,7 @@ import (
 	toml "go.farcloser.world/toml"
 
 	"github.com/forkcloser/hermetic/internal/digest"
+	"github.com/forkcloser/hermetic/internal/drawn"
 	"github.com/forkcloser/hermetic/internal/locate"
 	"github.com/forkcloser/hermetic/internal/platform"
 )
@@ -271,22 +272,9 @@ var (
 // Parse reads a manifest. What it returns is valid: every name, value and
 // reference in it can be used without checking it again.
 func Parse(content []byte) (Manifest, error) {
-	var read file
-
-	if err := toml.Decode(content, &read); err != nil {
-		return Manifest{}, fmt.Errorf("%w: %w", ErrInvalid, err)
-	}
-
-	switch {
-	case read.Schema > Schema:
-		return Manifest{}, fmt.Errorf(
-			"%w: its schema is %d, and this hermetic reads up to %d",
-			ErrNewer,
-			read.Schema,
-			Schema,
-		)
-	case read.Schema != Schema:
-		return Manifest{}, fmt.Errorf("%w: schema = %d is required, and it says %d", ErrInvalid, Schema, read.Schema)
+	read, err := decode(content)
+	if err != nil {
+		return Manifest{}, err
 	}
 
 	platforms, err := parsePlatforms(read.Platforms)
@@ -359,6 +347,31 @@ func Parse(content []byte) (Manifest, error) {
 	}
 
 	return parsed, nil
+}
+
+// decode reads a manifest's document, of the one schema this hermetic reads and
+// in text that is all drawn; what the document says is not checked yet.
+func decode(content []byte) (file, error) {
+	var read file
+
+	// The reader names a key as the document writes it, whatever it holds.
+	if err := toml.Decode(content, &read); err != nil {
+		return file{}, fmt.Errorf("%w: %w", ErrInvalid, drawn.Error(err))
+	}
+
+	switch {
+	case read.Schema > Schema:
+		return file{}, fmt.Errorf(
+			"%w: its schema is %d, and this hermetic reads up to %d",
+			ErrNewer,
+			read.Schema,
+			Schema,
+		)
+	case read.Schema != Schema:
+		return file{}, fmt.Errorf("%w: schema = %d is required, and it says %d", ErrInvalid, Schema, read.Schema)
+	}
+
+	return read, checkText(content)
 }
 
 // The tables of a manifest that hold its packages.

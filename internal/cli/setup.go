@@ -13,6 +13,7 @@ import (
 
 	xos "go.farcloser.world/xos"
 
+	"github.com/forkcloser/hermetic/internal/drawn"
 	"github.com/forkcloser/hermetic/internal/index"
 	"github.com/forkcloser/hermetic/internal/project"
 	"github.com/forkcloser/hermetic/internal/root"
@@ -61,7 +62,7 @@ func (a App) setup(arguments []string) error {
 	failed := a.link(settings.Root, slices.Compact(names))
 
 	for _, each := range failed {
-		fmt.Fprintf(a.Stderr, "error: %v\n", each)
+		fmt.Fprintf(a.Stderr, "error: %v\n", drawn.Error(each))
 	}
 
 	if len(failed) > 0 {
@@ -84,14 +85,18 @@ type check struct {
 	Repair string `json:"repair,omitempty"`
 }
 
+// line is the check as doctor writes it: one line, whatever an error it
+// reports says.
 func (c check) line() string {
+	what, wrong := drawn.Line(c.What), drawn.Line(c.Wrong)
+
 	switch {
 	case c.Wrong == "":
-		return "ok\t" + c.What
+		return "ok\t" + what
 	case c.Repair == "":
-		return "wrong\t" + c.What + ": " + c.Wrong
+		return "wrong\t" + what + ": " + wrong
 	default:
-		return "wrong\t" + c.What + ": " + c.Wrong + "; to repair: " + c.Repair
+		return "wrong\t" + what + ": " + wrong + "; to repair: " + c.Repair
 	}
 }
 

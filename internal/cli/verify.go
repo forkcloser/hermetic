@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 
+	"github.com/forkcloser/hermetic/internal/drawn"
 	"github.com/forkcloser/hermetic/internal/manifest"
 )
 
@@ -96,5 +96,5 @@ func optOuts(from manifest.Manifest, hosts map[string]manifest.Host, named []str
 		return nil
 	}
 
-	return fmt.Errorf("%w:\n%s", ErrOptOuts, strings.Join(given, "\n"))
+	return drawn.Rows(ErrOptOuts, given...)
 }

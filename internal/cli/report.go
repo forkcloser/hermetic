@@ -17,6 +17,7 @@ import (
 	xos "go.farcloser.world/xos"
 
 	"github.com/forkcloser/hermetic/internal/digest"
+	"github.com/forkcloser/hermetic/internal/drawn"
 	"github.com/forkcloser/hermetic/internal/lockfile"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
@@ -92,7 +93,8 @@ func (a App) root(arguments []string) error {
 	}
 
 	return a.write(asJSON, report,
-		"config\t"+report.Config, "data\t"+report.Data, "state\t"+report.State, "cache\t"+report.Cache)
+		drawn.Sprintf("config\t%s", report.Config), drawn.Sprintf("data\t%s", report.Data),
+		drawn.Sprintf("state\t%s", report.State), drawn.Sprintf("cache\t%s", report.Cache))
 }
 
 // givenUp is a protection a tool's entry gives up, and the reason it states.
@@ -974,7 +976,7 @@ func (a App) locations(arguments []string) error {
 		report.Locations = append(report.Locations, shownLocation{
 			Name: name, Written: found.Manifest.Locations[name], Directory: places[name].Dir(),
 		})
-		lines = append(lines, name+"\t"+places[name].Dir())
+		lines = append(lines, drawn.Sprintf("%s\t%s", name, places[name].Dir()))
 	}
 
 	return a.write(asJSON, report, lines...)

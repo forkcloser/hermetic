@@ -144,3 +144,28 @@ func TestAShellThatEvaluatesEnvIsSealed(t *testing.T) {
 		t.Errorf("greet, in a shell that evaluated env: %+v; want %q", evaluated, want)
 	}
 }
+
+// What env says of a variable no shell can unset is one line, whatever the
+// caller named the variable.
+func TestEnvSaysWhatStaysOnOneLine(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("env writes for no shell of Windows, and says nothing of a variable there")
+	}
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	caller := rigged.environ("PATH=/opt/elsewhere/bin", "A\nallowed: /elsewhere=1", "B\x1b[1A=2")
+
+	said := rigged.hermetic(caller, "env")
+	if said.status != 0 {
+		t.Fatalf("env: %+v", said)
+	}
+
+	if strings.Count(said.stderr, "\n") != 1 || strings.ContainsRune(said.stderr, '\x1b') ||
+		!strings.Contains(said.stderr, `A\nallowed: /elsewhere`) {
+		t.Errorf("env said %q; want one line, with the names written as text", said.stderr)
+	}
+}

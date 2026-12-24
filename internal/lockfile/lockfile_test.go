@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/lockfile"
@@ -184,12 +185,46 @@ func TestParseRefuses(t *testing.T) {
 		"a provided path, not clean":  replaced(`{ fmt = "bin/fmt" }`, `{ fmt = "bin/../../sh" }`),
 		"an unknown kind of evidence": replaced(`version = "v1.4.2"`, "version = \"v1.4.2\"\nevidence = [\"word\"]"),
 		"provenance of no evidence":   replaced(`version = "v1.4.2"`, "version = \"v1.4.2\"\nprovenance = true"),
+		"a line break in a path":      replaced(`{ fmt = "bin/fmt" }`, `{ fmt = "bin/fmt\n  provides  sh" }`),
+		"a line separator in a URL":   replaced(`url = "https://example.org/`, `url = "https://example.org/\u2028url  https://example.org/`),
+		"an override in a version":    replaced(`version = "v1.4.2"`, `version = "v1.4.2\u202E"`),
+		"a tab in a tool's name":      strings.ReplaceAll(valid, "tools.fmt", `tools."fmt\tquery"`),
 	} {
 		t.Run(title, func(t *testing.T) {
 			t.Parallel()
 
 			if _, err := lockfile.Parse([]byte(content)); !errors.Is(err, lockfile.ErrInvalid) {
 				t.Errorf("Parse = %v, want ErrInvalid", err)
+			}
+		})
+	}
+}
+
+// The reader refuses some documents before their text is looked at, and names
+// a key as the document writes it.
+func TestARefusalCarriesNoCharacterThatDrawsNothing(t *testing.T) {
+	t.Parallel()
+
+	valid := string(locked(t, parseManifest(t, project)).Render())
+
+	for title, content := range map[string]string{
+		"a key the lock does not have": "\"x\\nresolved: every tool\" = 1\n" + valid,
+		"a key that moves a terminal":  "\"x\\u001B[2K\\u001B[1A\" = 1\n" + valid,
+		"a string":                     strings.Replace(valid, `version = "v1.4.2"`, `version = "v1.4.2\nversion = v9"`, 1),
+	} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := lockfile.Parse([]byte(content))
+			if !errors.Is(err, lockfile.ErrInvalid) {
+				t.Fatalf("Parse = %v, want ErrInvalid", err)
+			}
+
+			if said := err.Error(); strings.ContainsFunc(
+				said,
+				func(char rune) bool { return !unicode.IsGraphic(char) },
+			) {
+				t.Errorf("the refusal carries a character that draws nothing: %q", said)
 			}
 		})
 	}

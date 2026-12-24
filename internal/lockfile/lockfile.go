@@ -46,6 +46,7 @@ import (
 	toml "go.farcloser.world/toml"
 
 	"github.com/forkcloser/hermetic/internal/digest"
+	"github.com/forkcloser/hermetic/internal/drawn"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/store"
@@ -186,12 +187,17 @@ var providedName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
 func Parse(content []byte) (Lock, error) {
 	var read file
 
+	// The reader names a key as the document writes it, whatever it holds.
 	if err := toml.Decode(content, &read); err != nil {
-		return Lock{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+		return Lock{}, fmt.Errorf("%w: %w", ErrInvalid, drawn.Error(err))
 	}
 
 	if read.Schema != Schema {
 		return Lock{}, fmt.Errorf("%w: its schema is %d, and this hermetic reads %d", ErrInvalid, read.Schema, Schema)
+	}
+
+	if err := checkText(content); err != nil {
+		return Lock{}, err
 	}
 
 	parsed := Lock{Tools: map[string]Tool{}, Artifacts: map[string]Artifact{}}
@@ -215,6 +221,26 @@ func Parse(content []byte) (Lock, error) {
 	}
 
 	return parsed, nil
+}
+
+// checkText refuses a lock one of whose keys or strings holds a character that
+// draws nothing. A lock is a file of the project as its manifest is, written
+// by whoever wrote that, and what it says is written to a terminal as it is.
+//
+// It reads the document as written and not as [Parse] holds it, so that a key
+// added to the format is checked without being named here.
+func checkText(content []byte) error {
+	var written map[string]any
+
+	if err := toml.Decode(content, &written); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalid, drawn.Error(err))
+	}
+
+	if err := drawn.Document(written); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+
+	return nil
 }
 
 // checkArtifact checks one artifact's entry.

@@ -15,6 +15,7 @@ import (
 	xos "go.farcloser.world/xos"
 
 	"github.com/forkcloser/hermetic/internal/approval"
+	"github.com/forkcloser/hermetic/internal/drawn"
 	hostconfig "github.com/forkcloser/hermetic/internal/host"
 	"github.com/forkcloser/hermetic/internal/index"
 	"github.com/forkcloser/hermetic/internal/locate"
@@ -178,7 +179,7 @@ func (a App) allow(arguments []string) error {
 		return err
 	}
 
-	fmt.Fprintf(a.Stdout, "allowed: %s, for every working tree of %s\n", found.Dir, found.Repository)
+	a.sayf("allowed: %s, for every working tree of %s\n", found.Dir, found.Repository)
 
 	failed := a.link(settings.Root, names(found.Manifest))
 	if len(failed) == 0 {
@@ -189,7 +190,7 @@ func (a App) allow(arguments []string) error {
 
 	// The approval stands: what could not be linked is said, each by name.
 	for _, each := range failed {
-		fmt.Fprintf(a.Stderr, "error: %v\n", each)
+		fmt.Fprintf(a.Stderr, "error: %v\n", drawn.Error(each))
 	}
 
 	return fmt.Errorf("%w: %d of them; hermetic exec runs them all the same", ErrLinks, len(failed))
@@ -198,7 +199,7 @@ func (a App) allow(arguments []string) error {
 // offPath says where the links are when the caller's PATH does not hold them.
 func (a App) offPath(links string) {
 	if !onPath(a.Environ, links) {
-		fmt.Fprintf(a.Stderr, "the names are linked in %s, which is not on PATH\n", links)
+		fmt.Fprint(a.Stderr, drawn.Sprintf("the names are linked in %s, which is not on PATH\n", links))
 	}
 }
 
@@ -292,7 +293,7 @@ func (a App) disallow(arguments []string) error {
 		return fmt.Errorf("forget the approval: %w", err)
 	}
 
-	fmt.Fprintf(a.Stdout, "no longer allowed: %s\n", found.Repository)
+	a.sayf("no longer allowed: %s\n", found.Repository)
 
 	return nil
 }
@@ -457,11 +458,12 @@ func (a App) launch(ctx context.Context, arguments []string) error {
 	says := ""
 
 	if refused != nil && mine {
-		says = fmt.Sprintf(
+		// One line, at each call: the launcher writes it as it is.
+		says = drawn.Line(fmt.Sprintf(
 			"hermetic: %s: %v, so its names run as they do outside it; to see what it decides and allow it: hermetic allow",
 			opened.project.Dir,
 			refused,
-		)
+		))
 
 		fmt.Fprintln(a.Stderr, says)
 	}

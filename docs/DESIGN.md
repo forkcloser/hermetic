@@ -324,6 +324,22 @@ each name's version under the repository's key. `prepare` writes link-reachable
 index entries only when the current decisions match the record, a newer version of
 an approved name excepted (R7).
 
+What is shown is the manifest's own text, one line a decision. A manifest is
+therefore refused at reading when a key or a string of it holds a character
+that draws nothing: a line break in a reason would otherwise make up a line of
+what is approved. A lock is refused the same way: it is a file of the project
+as the manifest is, and `show` writes what it says. What hermetic says of a
+file it refuses is held to the same:
+the rows of an error are the ones hermetic wrote, and such a character in one
+is written as an escape, since a reader names a key as the file writes it. So is
+what a command writes among its own words that no manifest holds: the path
+of the project, which a repository names as it likes, a variable of the
+caller's, a version a forge publishes. A command that answers with one path
+and nothing else (`which`, `path`, `init`, `setup`) writes it as it is: it is
+for a program to use. A text long enough for the
+terminal to wrap is not refused, and what follows the wrap reads as a line:
+https://github.com/forkcloser/hermetic/issues/184.
+
 ## Running tools
 
 - **D14. The sealed `PATH` is a directory of names, not a list of store paths.** The

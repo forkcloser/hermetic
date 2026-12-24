@@ -329,6 +329,15 @@ What is there, and holds:
   knows of the root, `bin` on `PATH` however an entry writes it, each link, what
   is there of the store, the global manifest and its names. It names what is
   wrong and the command that repairs it, and exits 1 when anything is.
+- **A manifest's text is what is shown.** A key or a string of a manifest that
+  holds a character that draws nothing (a control character, a line break
+  among them, a line or paragraph separator, a character that changes how
+  its neighbours are laid out) is refused when the manifest is read, by every
+  command: what `allow` shows is one line a decision, and such a character
+  would make up a line, or hide one. A lock is refused the same way. In an
+  error such a character is written as an escape, whatever file the words are
+  from, so its rows are hermetic's own. A text long enough for the terminal to
+  wrap is not refused (https://github.com/forkcloser/hermetic/issues/184).
 - An approval covers every working tree of the repository, and a later version of
   what was allowed. A changed source, signer, opt-out, variable or `PATH`
   addition, or an earlier version, is not covered: the names then run as they do

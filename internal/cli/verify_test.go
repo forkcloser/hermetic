@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/forkcloser/hermetic/internal/cli"
+	"github.com/forkcloser/hermetic/internal/lockfile"
 	"github.com/forkcloser/hermetic/internal/manifest"
 )
 
@@ -60,5 +62,58 @@ func TestVerifyHoldsWhatASourceServesTodayToTheLock(t *testing.T) {
 
 	if after, err := os.ReadFile(lockPath); err != nil || !bytes.Equal(after, locked) {
 		t.Errorf("verify wrote the lock: %v\n%s", err, after)
+	}
+}
+
+// What hermetic says in several rows is written a row each: a line break of its
+// own is not one of a file's.
+func TestAnErrorOfSeveralRowsIsWrittenARowEach(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	gives := rigged.hermetic(rigged.environ(), "verify", "--no-opt-outs")
+	if want := "error: protections are given up\n" +
+		"greet gives up authenticity: a test's tool, signed by nobody\n"; gives.stderr != want {
+		t.Errorf("verify --no-opt-outs said %q, want %q", gives.stderr, want)
+	}
+
+	lockPath := filepath.Join(rigged.project, manifest.Directory, lockfile.File)
+	locked := rigged.read(lockPath)
+
+	resized := strings.Replace(locked, "size = ", "size = 1", 1)
+	if err := os.WriteFile(lockPath, []byte(resized), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	differs := rigged.hermetic(rigged.environ(), "verify")
+	rows := strings.Split(strings.TrimSuffix(differs.stderr, "\n"), "\n")
+
+	if differs.status != cli.ExitUnverified ||
+		!slices.Contains(
+			rows,
+			"error: nothing authenticates the tool: greet resolves today to what the lock does not record",
+		) ||
+		!slices.Contains(rows, "locked:") || !slices.Contains(rows, "today:") ||
+		!slices.Contains(rows, `version = "v1.0.0"`) || strings.Contains(differs.stderr, `\n`) {
+		t.Errorf("verify, the lock recording another size: %+v; want a row for each line of the two entries", differs)
+	}
+
+	if err := os.WriteFile(lockPath, []byte(locked), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	faulty := strings.NewReplacer(`MODE = "plain"`, `"1 bad" = "plain"`, `"{project}/scripts"`, `"/elsewhere"`).
+		Replace(rigged.manifestText())
+	rigged.write(faulty)
+
+	refused := rigged.hermetic(rigged.environ(), "allow")
+	rows = strings.Split(strings.TrimSuffix(refused.stderr, "\n"), "\n")
+
+	if refused.status != cli.ExitFailure || len(rows) != 2 ||
+		!strings.HasPrefix(rows[0], "error: ") || !strings.Contains(rows[0], `"1 bad" is not a variable's name`) ||
+		!strings.Contains(rows[1], `"/elsewhere"`) || strings.Contains(refused.stderr, `\n`) {
+		t.Errorf("allow, of a manifest with two faults: %+v; want a row a fault", refused)
 	}
 }

@@ -357,18 +357,18 @@ func clash(effective manifest.Manifest, name string, entry manifest.Tool) error 
 func (a App) added(name string, added resolve.Added, resolver resolve.Resolver, from manifest.Manifest) {
 	cooldown := from.CooldownOf(resolver.Origin(added.Tool))
 
-	fmt.Fprintf(a.Stdout, "%s %s, published %s ago\n",
+	a.sayf("%s %s, published %s ago\n",
 		name, added.Tool.Version, resolve.Period(resolver.Age(added.Published.Since)))
-	fmt.Fprintf(a.Stdout, "  from      %s (GitHub's repository %d, owner %d)\n",
+	a.sayf("  from      %s (GitHub's repository %d, owner %d)\n",
 		added.Source.Name, added.Source.ID, added.Source.OwnerID)
-	fmt.Fprintf(a.Stdout, "  provides  %s\n", strings.Join(slices.Sorted(maps.Keys(added.Tool.Provides)), ", "))
+	a.sayf("  provides  %s\n", strings.Join(slices.Sorted(maps.Keys(added.Tool.Provides)), ", "))
 
 	for _, kind := range slices.Sorted(maps.Keys(added.Signers)) {
-		fmt.Fprintf(a.Stdout, "  %s  signed by %s\n", kind, added.Signers[kind])
+		a.sayf("  %s  signed by %s\n", kind, added.Signers[kind])
 	}
 
 	for _, protection := range slices.Sorted(maps.Keys(added.Tool.OptOut)) {
-		fmt.Fprintf(a.Stdout, "  gives up  %s: %s\n", protection, added.Tool.OptOut[protection])
+		a.sayf("  gives up  %s: %s\n", protection, added.Tool.OptOut[protection])
 	}
 
 	if resolver.Age(added.Published.Since) < cooldown {
@@ -558,11 +558,11 @@ func (a App) addedAt(read asked, from manifest.Manifest) {
 	entry, _, _ := from.Package(read.name)
 
 	fmt.Fprintln(a.Stdout, strings.TrimSpace(read.name+" "+entry.Version))
-	fmt.Fprintf(a.Stdout, "  from      %s\n", entry.Source)
+	a.sayf("  from      %s\n", entry.Source)
 
 	switch {
 	case !read.artifact:
-		fmt.Fprintf(a.Stdout, "  provides  %s\n", strings.Join(slices.Sorted(maps.Keys(entry.Provides)), ", "))
+		a.sayf("  provides  %s\n", strings.Join(slices.Sorted(maps.Keys(entry.Provides)), ", "))
 	case read.extract:
 		fmt.Fprintln(a.Stdout, "  artifact  extracted, and never run")
 	default:
@@ -570,10 +570,10 @@ func (a App) addedAt(read asked, from manifest.Manifest) {
 	}
 
 	for _, kind := range entry.Evidence() {
-		fmt.Fprintf(a.Stdout, "  %s  verified, by the key named\n", kind)
+		a.sayf("  %s  verified, by the key named\n", kind)
 	}
 
 	for _, protection := range slices.Sorted(maps.Keys(entry.OptOut)) {
-		fmt.Fprintf(a.Stdout, "  gives up  %s: %s\n", protection, entry.OptOut[protection])
+		a.sayf("  gives up  %s: %s\n", protection, entry.OptOut[protection])
 	}
 }

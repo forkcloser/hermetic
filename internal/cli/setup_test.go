@@ -310,3 +310,55 @@ func TestDoctorMakesNothingInTheRoot(t *testing.T) {
 		t.Errorf("doctor, with a file where the store keeps its trees: %+v", taken)
 	}
 }
+
+// doctor writes a line a check, whatever an error it reports says: a global
+// manifest with two faults is one line, as the check it is.
+func TestDoctorWritesALineACheck(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	written, _ := globalFiles(rigged)
+	content := saluting(t, rigged)
+
+	faulty := strings.Replace(
+		content,
+		`env = { MODE = "global" }`,
+		"env = { \"1 bad\" = \"global\" }\npath = [\"/elsewhere\"]",
+		1,
+	)
+	if faulty == content {
+		t.Fatalf("the global manifest sets no variable to replace:\n%s", content)
+	}
+
+	if err := os.WriteFile(written, []byte(faulty), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	asData := rigged.hermetic(rigged.environ("PATH="+filepath.Join(rigged.home, "bin")), "doctor", "--json")
+
+	var report doctorSaid
+
+	if err := json.Unmarshal([]byte(asData.stdout), &report); err != nil {
+		t.Fatalf("doctor --json: %v\n%s", err, asData.stdout)
+	}
+
+	said := rigged.hermetic(rigged.environ("PATH="+filepath.Join(rigged.home, "bin")), "doctor")
+	lines := strings.Split(strings.TrimSuffix(said.stdout, "\n"), "\n")
+
+	if said.status != cli.ExitFailure || len(lines) != len(report.Checks) {
+		t.Fatalf("doctor wrote %d lines of %d checks:\n%s", len(lines), len(report.Checks), said.stdout)
+	}
+
+	for _, line := range lines {
+		if !strings.HasPrefix(line, "ok\t") && !strings.HasPrefix(line, "wrong\t") {
+			t.Errorf("doctor wrote a line that is no check: %q", line)
+		}
+	}
+
+	if !strings.Contains(said.stdout, `"1 bad" is not a variable's name\n`) ||
+		!strings.Contains(said.stdout, `"/elsewhere"`) {
+		t.Errorf("doctor does not say both faults of the global manifest on its line:\n%s", said.stdout)
+	}
+}
