@@ -13,6 +13,7 @@ import (
 
 	"github.com/forkcloser/hermetic/internal/cli"
 	"github.com/forkcloser/hermetic/internal/manifest"
+	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/tooltest"
 )
 
@@ -161,6 +162,49 @@ func TestAProgramTheHostLacksOrAToolProvidesIsRefused(t *testing.T) {
 		fs.ErrNotExist,
 	) {
 		t.Errorf("a refused lock left a lock: %v", err)
+	}
+}
+
+// A name is a tool's or the host's platform by platform: a tool the manifest
+// leaves out of a platform does not provide its name there, and the host's
+// program has it. One name is then a tool's where the tool is published and
+// the host's elsewhere, in one manifest.
+func TestANameIsTheHostsWhereItsToolIsLeftOut(t *testing.T) {
+	t.Parallel()
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Of another system: the host's programs are named by system, and a tool
+	// for this system's other architecture would provide the name there.
+	other := "linux/amd64"
+	if host.OS() == "linux" {
+		other = "darwin/arm64"
+	}
+
+	file, prints, _ := hostProgram()
+	published := "greet-" + host.OS() + "-" + host.Arch() + tooltest.Exe()
+
+	rigged := newRig(t)
+	rigged.manifest(`version = "v1.0.0"` + "\n" + `exclude = { "` + host.String() + `" = "the host has its own" }`)
+
+	// The one file the rig publishes stands for the other platform's.
+	own := strings.ReplaceAll(rigged.manifestText(), "greet-{os}-{arch}{exe}", published)
+	rigged.write(strings.Replace(own, `platforms = ["`, `platforms = ["`+other+`", "`, 1))
+	rigged.system(map[string]string{"greet": file})
+	rigged.must("lock")
+
+	environ := rigged.environ("PATH=" + os.Getenv("PATH"))
+
+	ran := rigged.child(environ, append([]string{"exec", "--", "greet"}, prints...)...)
+	if ran.status != 0 || strings.TrimSpace(ran.stdout) != "printed" || ran.stderr != "" {
+		t.Errorf("exec of a name the host has, and a tool provides on another platform alone: %+v", ran)
+	}
+
+	if where := strings.TrimSpace(rigged.must("which", "greet")); where != file {
+		t.Errorf("which greet = %q, want the host's %q", where, file)
 	}
 }
 
