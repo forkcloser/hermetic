@@ -7,7 +7,7 @@ require (
 	github.com/klauspost/compress v1.21.0
 	go.farcloser.world/filesystem v0.1.0
 	go.farcloser.world/integrity v0.0.0-20261223204445-39b8f0db8fb6
-	go.farcloser.world/toml v0.0.0-20261223204457-54aa8dc0656a
+	go.farcloser.world/toml v0.0.0-20261224021710-ed62708077de
 	go.farcloser.world/trust v0.0.0-20261223204635-816d7a2812f3
 	go.farcloser.world/xhttp v0.1.0
 	go.farcloser.world/xos v1.0.0-rc.2

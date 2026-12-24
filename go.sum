@@ -294,8 +294,8 @@ go.farcloser.world/filesystem v0.1.0 h1:ZoG7Z6DYrd+8Mgcyrtet/7JT19x1511sgwJUnJ4D
 go.farcloser.world/filesystem v0.1.0/go.mod h1:15rVO8DumlyxFZ/Ui+QPokvfZYmRcFiI+zNyX6pvWwU=
 go.farcloser.world/integrity v0.0.0-20261223204445-39b8f0db8fb6 h1:bjm5BN4XHIWLuHlYi6z5EGlJu6CdGYJWEAO1QScYW80=
 go.farcloser.world/integrity v0.0.0-20261223204445-39b8f0db8fb6/go.mod h1:hwY1PRCdATliXg5VZcOhWAGMKYuhLF/EReWL4K0FTuE=
-go.farcloser.world/toml v0.0.0-20261223204457-54aa8dc0656a h1:DO0rjqEMuFFaGXgzf82aEsVbwRltwS3t86E7Bsce+b8=
-go.farcloser.world/toml v0.0.0-20261223204457-54aa8dc0656a/go.mod h1:+zobbkDx0gIeTxafA5sLM4XHj1FGHsk2w6lxjV4j1C0=
+go.farcloser.world/toml v0.0.0-20261224021710-ed62708077de h1:nQO9/+Sa+m8Er/W9vFH7Acn9GtlZSi6tXqia4RYzV8E=
+go.farcloser.world/toml v0.0.0-20261224021710-ed62708077de/go.mod h1:+zobbkDx0gIeTxafA5sLM4XHj1FGHsk2w6lxjV4j1C0=
 go.farcloser.world/trust v0.0.0-20261223204635-816d7a2812f3 h1:rhIHjbL3M3T86lh8GzwOVeZ4rwtbognT0XL9xrL0+PY=
 go.farcloser.world/trust v0.0.0-20261223204635-816d7a2812f3/go.mod h1:zqBk7aUXlVT7ngHFKfj1UgVeXqMej10bSZrHpG2Uo4k=
 go.farcloser.world/xhttp v0.1.0 h1:qEFRFbk/RVsUBxi0oXsLgl8DazWQH0wdnuF8LWjQdRE=
