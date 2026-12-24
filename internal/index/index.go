@@ -20,6 +20,7 @@ import (
 
 	xos "go.farcloser.world/xos"
 
+	"github.com/forkcloser/hermetic/internal/location"
 	"github.com/forkcloser/hermetic/internal/seal"
 )
 
@@ -73,6 +74,10 @@ type Entry struct {
 	// Rules is the sealed environment the name runs in. Whether hermetic runs
 	// offline is not among them: the caller's environment says it at each run.
 	Rules seal.Rules `json:"rules"`
+	// Locations is the directories the project names for its tools to write
+	// to: each is made before the name runs, since a clean of the working tree
+	// takes one away and changes no file the entry was computed from.
+	Locations []location.Location `json:"locations,omitempty"`
 	// Unsealed is whether the name's tool runs in the caller's own environment
 	// with what the rules set on top, and not in the sealed one.
 	Unsealed bool `json:"unsealed,omitempty"`

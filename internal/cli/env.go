@@ -65,6 +65,11 @@ func (a App) env(ctx context.Context, arguments []string) error {
 		return err
 	}
 
+	// A shell that evaluates this runs the project's tools next.
+	if _, err := makeLocations(opened); err != nil {
+		return err
+	}
+
 	sealed := seal.Environment(rules, a.Environ, runtime.GOOS)
 	report := envReport{
 		Schema: reportSchema, Set: map[string]string{}, Pass: []string{},

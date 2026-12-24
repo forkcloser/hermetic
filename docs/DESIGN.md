@@ -428,6 +428,18 @@ an approved name excepted (R7).
   links on Windows. `prepare` adds a link when an allowed project or the global
   manifest first provides a name; `doctor` removes those nothing provides
   (not built: the root keeps no record of which project a link was made for).
+- **Locations are made by whoever starts the tool.** A location (R12) is under
+  `{project}`, `{state}` (`projects/<repository>/state`) or `{shared}`, and
+  those two roots are read in `[locations]` alone: a variable reaches one
+  through `{location:<name>}`, so the table is every directory the tools write
+  and `hermetic locations` lists it whole. `exec`, `env` and `hermetic launch`
+  make the directories; an index entry carries them, each with its root, and
+  the launcher makes them again at each replay, since a clean of the working
+  tree removes one and changes none of the files the entry was computed from.
+  Each is made beneath its root (`os.Root`): a working tree can carry a
+  symbolic link, so one that leads out of the root is not followed, by hermetic
+  or by the launcher, and the command stops. A location elsewhere, with a
+  reason, is not built: it is refused.
 
 ## Store
 

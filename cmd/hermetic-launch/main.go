@@ -89,17 +89,7 @@ func launch(argv, environ []string) int {
 
 	switch state {
 	case fresh:
-		command[0] = entry.Name
-
-		rules := entry.Rules
-
-		if entry.Unsealed {
-			return status(run.In(rules.Tools, command, seal.Unsealed(rules, environ, runtime.GOOS)))
-		}
-
-		rules.Offline = value(environ, offlineVariable) == "1"
-
-		return status(run.Command(command, seal.Strings(seal.Environment(rules, environ, runtime.GOOS))))
+		return replay(entry, command, environ)
 	case through:
 		next, err := run.After(name, root.Links, environ)
 		if err != nil {
@@ -114,6 +104,31 @@ func launch(argv, environ []string) int {
 
 		return status(run.File(root.Hermetic, asked, environ))
 	}
+}
+
+// replay runs a command as the entry of its name says: under the name the
+// project writes, with the project's locations made, in the sealed environment
+// or, for a tool that runs unsealed, in the caller's.
+func replay(entry index.Entry, command, environ []string) int {
+	command[0] = entry.Name
+
+	for _, each := range entry.Locations {
+		if err := each.Make(); err != nil {
+			fmt.Fprintf(os.Stderr, "hermetic: %s: a location of the project: %v\n", entry.Name, err)
+
+			return exitFailure
+		}
+	}
+
+	rules := entry.Rules
+
+	if entry.Unsealed {
+		return status(run.In(rules.Tools, command, seal.Unsealed(rules, environ, runtime.GOOS)))
+	}
+
+	rules.Offline = value(environ, offlineVariable) == "1"
+
+	return status(run.Command(command, seal.Strings(seal.Environment(rules, environ, runtime.GOOS))))
 }
 
 // within is the tools directory this launcher is a name of, when it is one,

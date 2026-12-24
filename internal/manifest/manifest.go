@@ -118,6 +118,10 @@ type Manifest struct {
 	PassEnv []string
 	// Path is the directories the project adds to PATH, as written.
 	Path []string
+	// Locations is the directories the project names for its tools to write
+	// to, by name, as written: each under {project}, {state} or {shared}.
+	// [Manifest.Places] says where each is.
+	Locations map[string]string
 	// System is the programs of the host the project runs by name: by
 	// operating system, as Go names it, then by name, the file each is. Nothing
 	// else of the host is on the sealed PATH.
@@ -212,6 +216,7 @@ type file struct {
 	Env       map[string]string            `toml:"env"`
 	PassEnv   []string                     `toml:"pass-env"`
 	Path      []string                     `toml:"path"`
+	Locations map[string]string            `toml:"locations"`
 	System    map[string]map[string]any    `toml:"system"`
 	OptOut    map[string]map[string]string `toml:"opt-out"`
 	Requires  requires                     `toml:"requires"`
@@ -301,7 +306,9 @@ func Parse(content []byte) (Manifest, error) {
 
 	system, optional, systemErr := checkSystem(read.System)
 
-	err = errors.Join(checkEnvironment(read.Env, read.PassEnv), checkPath(read.Path), systemErr)
+	err = errors.Join(
+		checkEnvironment(read.Env, read.PassEnv), checkPath(read.Path), checkLocations(read.Locations), systemErr,
+	)
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -316,6 +323,7 @@ func Parse(content []byte) (Manifest, error) {
 		Env:       read.Env,
 		PassEnv:   read.PassEnv,
 		Path:      read.Path,
+		Locations: read.Locations,
 		System:    system,
 		Optional:  optional,
 		Hosts:     hosts,

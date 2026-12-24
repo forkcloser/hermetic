@@ -116,6 +116,7 @@ func (m Manifest) Merge(read []Included) (Manifest, error) {
 	merged := m
 	merged.Tools, merged.Artifacts = maps.Clone(m.Tools), maps.Clone(m.Artifacts)
 	merged.Env, merged.PassEnv, merged.Path = maps.Clone(m.Env), slices.Clone(m.PassEnv), slices.Clone(m.Path)
+	merged.Locations = maps.Clone(m.Locations)
 	merged.From, merged.Hosts = map[string]string{}, maps.Clone(m.Hosts)
 	merged.System, merged.Optional = map[string]map[string]string{}, map[string]map[string]bool{}
 
@@ -285,6 +286,10 @@ func takeEnvironment(merged *Manifest, from Include, read Manifest) error {
 		merged.Env[name] = value
 	}
 
+	if err := takeLocations(merged, from, read); err != nil {
+		return err
+	}
+
 	for _, name := range read.PassEnv {
 		if !slices.Contains(merged.PassEnv, name) {
 			merged.PassEnv = append(merged.PassEnv, name)
@@ -298,6 +303,25 @@ func takeEnvironment(merged *Manifest, from Include, read Manifest) error {
 	}
 
 	return takeHosts(merged, from, read)
+}
+
+// takeLocations adds the locations one include names to merged. One named
+// twice the same way is one; named two ways, nothing decides between them.
+func takeLocations(merged *Manifest, from Include, read Manifest) error {
+	for name, where := range read.Locations {
+		if had, named := merged.Locations[name]; named && had != where {
+			return fmt.Errorf("%w: include %q: locations.%s is %q there, and %q already",
+				ErrInvalid, from.Path, name, where, had)
+		}
+
+		if merged.Locations == nil {
+			merged.Locations = map[string]string{}
+		}
+
+		merged.Locations[name] = where
+	}
+
+	return nil
 }
 
 // takeHosts adds the hosts one include settles for less with to merged. A host

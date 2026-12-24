@@ -929,3 +929,46 @@ func place(held *store.Store, lock lockfile.Lock, host platform.Platform, name s
 
 	return tree, nil
 }
+
+// shownLocation is one directory the manifest names for its tools to write to.
+type shownLocation struct {
+	Name string `json:"name"`
+	// Written is the directory as the manifest writes it, and Directory where
+	// that is for this project in this root.
+	Written   string `json:"written"`
+	Directory string `json:"directory"`
+}
+
+type locationsReport struct {
+	Schema    int             `json:"schema"`
+	Locations []shownLocation `json:"locations"`
+}
+
+// locations lists the directories the manifest names for its tools to write
+// to: what a sandbox lets a project's commands write. It makes none.
+func (a App) locations(arguments []string) error {
+	asJSON := false
+
+	rest, err := a.flags("locations", arguments, func(set *flag.FlagSet) { jsonFlag(set, &asJSON) })
+	if err != nil || len(rest) != 0 {
+		return errUsage
+	}
+
+	settings, found, err := a.locate()
+	if err != nil {
+		return err
+	}
+
+	places := found.Manifest.Places(roots(session{settings: settings, project: found}))
+	report := locationsReport{Schema: reportSchema, Locations: []shownLocation{}}
+	lines := make([]string, 0, len(places))
+
+	for _, name := range slices.Sorted(maps.Keys(places)) {
+		report.Locations = append(report.Locations, shownLocation{
+			Name: name, Written: found.Manifest.Locations[name], Directory: places[name].Dir(),
+		})
+		lines = append(lines, name+"\t"+places[name].Dir())
+	}
+
+	return a.write(asJSON, report, lines...)
+}
