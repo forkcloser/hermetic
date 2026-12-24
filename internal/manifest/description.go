@@ -55,6 +55,12 @@ func (t Tool) Release() string {
 	return strings.ReplaceAll(t.Tag, versionPlaceholder, t.Version)
 }
 
+// ReleaseName reports whether a tool's entry can say text as the name of a
+// release: its version, or its tag once the version is in it.
+func ReleaseName(text string) bool {
+	return version.MatchString(text)
+}
+
 // Asset is the tool's file for a platform.
 func (t Tool) Asset(target platform.Platform) Described {
 	source, unpack, provides := t.Source, t.Unpack, t.Provides
@@ -130,7 +136,7 @@ func checkDescription(table string, entry tool) (map[platform.Platform]Override,
 			return nil, err
 		}
 
-		if !version.MatchString(strings.ReplaceAll(entry.Tag, versionPlaceholder, entry.Version)) {
+		if !ReleaseName(strings.ReplaceAll(entry.Tag, versionPlaceholder, entry.Version)) {
 			return nil, fmt.Errorf("%w: %s.tag = %q does not name a release", ErrInvalid, table, entry.Tag)
 		}
 	}

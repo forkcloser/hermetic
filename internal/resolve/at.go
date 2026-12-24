@@ -62,14 +62,17 @@ func (r Resolver) DescribeAt(ctx context.Context, wanted At) (manifest.Tool, err
 		return manifest.Tool{}, fmt.Errorf("%w: nothing says who published %s", ErrUnverified, wanted.Address)
 	}
 
-	where := describe.Template(dir, wanted.Version, wanted.Version)
+	tag := r.tagAt(wanted.Address, wanted.Version)
+	entry.Tag = tagLine(tag, wanted.Version)
+
+	where := describe.Template(dir, wanted.Version, tag)
 
 	// A name that says no platform is every platform's file.
 	if _, platformed := describe.Beside(base, wanted.Version, wanted.Platforms[0]); !platformed {
-		entry.Source = where + describe.Template(base, wanted.Version, wanted.Version)
+		entry.Source = where + describe.Template(base, wanted.Version, tag)
 		entry.Unpack = describe.Unpack(base)
 	} else {
-		recognised, err := describe.Recognise(wanted.Version, wanted.Version, names, wanted.Platforms)
+		recognised, err := describe.Recognise(wanted.Version, tag, names, wanted.Platforms)
 		if err != nil {
 			return manifest.Tool{}, fmt.Errorf("%w: %s: %w", ErrDescription, wanted.Address, err)
 		}
@@ -87,7 +90,7 @@ func (r Resolver) DescribeAt(ctx context.Context, wanted At) (manifest.Tool, err
 		return manifest.Tool{}, err
 	}
 
-	err = r.provides(ctx, &entry, wanted.Version, Wanted{Name: wanted.Name, Platforms: wanted.Platforms}, blobs)
+	err = r.provides(ctx, &entry, tag, Wanted{Name: wanted.Name, Platforms: wanted.Platforms}, blobs)
 	if err != nil {
 		return manifest.Tool{}, err
 	}
@@ -132,10 +135,60 @@ func (r Resolver) beside(
 	)
 }
 
+// tagAt is the tag of the release the file at an address is of, when the
+// address is a file of a release of GitHub whose tag writes the version with
+// something around it ("v1.2.3" for 1.2.3). For any other address it is the
+// version: an entry then has no tag to say.
+//
+// An entry that wrote such a tag as "v{version}" in its source, and said no
+// tag, would have 1.2.3 for the tag of its release: GitHub knows none by that
+// name, and reads "v1.2.4" as a version.
+func (r Resolver) tagAt(address, version string) string {
+	if _, onGitHub := r.GitHub.Source(address); !onGitHub || version == "" {
+		return version
+	}
+
+	_, rest, _ := strings.Cut(address, "/releases/download/")
+
+	// A tag written over several segments, or escaped, is left as it is read;
+	// so is one a tool's entry cannot say ("name@1.2.3").
+	tag, file, found := strings.Cut(rest, "/")
+	if !found || strings.Contains(file, "/") || strings.Contains(tag, "%") || strings.Count(tag, version) != 1 ||
+		!manifest.ReleaseName(tag) {
+		return version
+	}
+
+	return tag
+}
+
+// tagLine is how an entry says a tag that is not its version, and empty for
+// one that is.
+func tagLine(tag, version string) string {
+	if tag == version {
+		return ""
+	}
+
+	return strings.Replace(tag, version, "{version}", 1)
+}
+
+// SourceAt writes the address of a file that is every platform's as an entry's
+// source does, and the tag the entry says with it, empty when it says none. An
+// address of no version is written as it is.
+func (r Resolver) SourceAt(address, version string) (source, tag string) {
+	if version == "" {
+		return address, ""
+	}
+
+	released := r.tagAt(address, version)
+
+	return describe.Template(address, version, released), tagLine(released, version)
+}
+
 // EvidenceAt writes the addresses of the evidence its owner named for the file
 // at an address as an entry does: one that begins as the file's does follows
-// it on every platform, and any other says the version by its placeholder.
-func EvidenceAt(named manifest.Authenticity, address, version string) manifest.Authenticity {
+// it on every platform, and any other says the version, and the tag of the
+// file's release, by their placeholders.
+func (r Resolver) EvidenceAt(named manifest.Authenticity, address, version string) manifest.Authenticity {
 	place := func(evidence string) string {
 		if rest, follows := strings.CutPrefix(evidence, address); follows {
 			return urlPlaceholder + rest
@@ -145,7 +198,7 @@ func EvidenceAt(named manifest.Authenticity, address, version string) manifest.A
 			return evidence
 		}
 
-		return describe.Template(evidence, version, version)
+		return describe.Template(evidence, version, r.tagAt(address, version))
 	}
 
 	if signed := named.Minisign; signed != nil {
