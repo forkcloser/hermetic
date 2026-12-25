@@ -13,6 +13,7 @@ import (
 	"go.farcloser.world/trust/minisign"
 
 	"github.com/forkcloser/hermetic/internal/digest"
+	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/verify"
@@ -20,6 +21,17 @@ import (
 
 // The longest bundle, and the longest file of checksums, read.
 const maxEvidence = 16 << 20
+
+// unverified is the failure of one kind of evidence to authenticate a file. A
+// request that failed is no verdict on the file, and is not [ErrUnverified]:
+// the evidence was not read, and nothing is known of what it says.
+func unverified(evidence string, err error) error {
+	if fetch.Failed(err) {
+		return fmt.Errorf("%s: %w", evidence, err)
+	}
+
+	return fmt.Errorf("%w: %s: %w", ErrUnverified, evidence, err)
+}
 
 // authenticate verifies every piece of evidence a tool's entry names for one
 // platform's file, named file and held in the store as blob. It reports whether
@@ -36,7 +48,7 @@ func (r Resolver) authenticate(
 	if who := entry.Authenticity.Attestation; who != nil {
 		built, err := r.attested(ctx, identity(*who, entry.Ref(who.Source)), blob)
 		if err != nil {
-			return false, fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceAttestation, err)
+			return false, unverified(manifest.EvidenceAttestation, err)
 		}
 
 		provenance = provenance || built
@@ -54,7 +66,7 @@ func (r Resolver) authenticate(
 			blob,
 		)
 		if err != nil {
-			return false, fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceSigstore, err)
+			return false, unverified(manifest.EvidenceSigstore, err)
 		}
 
 		provenance = provenance || statement.Provenance()
@@ -81,7 +93,7 @@ func (r Resolver) keyed(
 		signature, checksums := entry.Minisigned(target)
 
 		if err := r.minisigned(ctx, signed.Key, signature, checksums, file, blob); err != nil {
-			return fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceMinisign, err)
+			return unverified(manifest.EvidenceMinisign, err)
 		}
 	}
 
@@ -90,7 +102,7 @@ func (r Resolver) keyed(
 
 		err := r.openPGPSigned(ctx, pgp{signed.Fingerprint, key, signature, checksums}, file, blob)
 		if err != nil {
-			return fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceOpenPGP, err)
+			return unverified(manifest.EvidenceOpenPGP, err)
 		}
 	}
 
@@ -99,13 +111,13 @@ func (r Resolver) keyed(
 
 		err := r.cmsSigned(ctx, *signed, cmsServed{signature, root, timestampRoot}, blob)
 		if err != nil {
-			return fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceCMS, err)
+			return unverified(manifest.EvidenceCMS, err)
 		}
 	}
 
 	if from := entry.Authenticity.Release; from != nil {
 		if err := r.released(ctx, *from, entry.Release(), blob); err != nil {
-			return fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceRelease, err)
+			return unverified(manifest.EvidenceRelease, err)
 		}
 	}
 

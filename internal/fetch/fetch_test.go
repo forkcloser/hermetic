@@ -1,6 +1,7 @@
 package fetch_test
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -221,8 +222,8 @@ func TestGetSaysWhatToWriteOfAHostThatHangsUp(t *testing.T) {
 		_, err := get(t, at(client, address, level), address)
 
 		switch {
-		case err == nil || errors.Is(err, fetch.ErrTransport):
-			t.Errorf("at the level %s: %v; want a failure that is not ErrTransport", level, err)
+		case !errors.Is(err, fetch.ErrUnanswered) || errors.Is(err, fetch.ErrTransport):
+			t.Errorf("at the level %s: %v; want ErrUnanswered, and no ErrTransport", level, err)
 		case !strings.Contains(err.Error(), "ended during the TLS handshake") && written != "":
 			t.Errorf("at the level %s, the error does not say where the connection ended: %v", level, err)
 		case written != "" && (!strings.Contains(err.Error(), written) ||
@@ -375,12 +376,57 @@ func TestGetRefuses(t *testing.T) {
 		"a redirect to http":        {client, served.URL + "/to-http", fetch.ErrTransport},
 		"nothing there":             {client, served.URL + "/missing", fetch.ErrStatus},
 		"offline":                   {newFetch(t, fetch.Options{Offline: true, Roots: served.roots()}), served.URL + "/content", fetch.ErrOffline},
-		"a certificate not trusted": {newFetch(t, fetch.Options{}), served.URL + "/content", nil},
+		"a certificate not trusted": {newFetch(t, fetch.Options{}), served.URL + "/content", fetch.ErrTransport},
+		"nothing listening":         {client, nowhere, fetch.ErrUnanswered},
 	} {
 		read, err := get(t, test.client, test.address)
-		if err == nil || (test.want != nil && !errors.Is(err, test.want)) {
-			t.Errorf("%s: Get = %q, %v; want %v", title, read, err, test.want)
+		if !errors.Is(err, test.want) || !fetch.Failed(err) {
+			t.Errorf("%s: Get = %q, %v; want %v, and a request that failed", title, read, err, test.want)
 		}
+	}
+}
+
+// nowhere is an address of this machine no connection can be made to: port 0
+// is the one a listener is never given, so that no server of another test is
+// there by the time it is dialled.
+const nowhere = "https://127.0.0.1:0/content"
+
+// Content that stops before its end was not answered, and a request its caller
+// gave up is the caller's: both are requests that failed, and say nothing of
+// the content.
+func TestContentThatStopsAndARequestGivenUpAreRequestsThatFailed(t *testing.T) {
+	t.Parallel()
+
+	ctx, giveUp := context.WithCancel(t.Context())
+	defer giveUp()
+
+	served := serve(t, func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/waits" {
+			giveUp()
+			<-request.Context().Done()
+
+			return
+		}
+
+		// More is announced than is sent.
+		writer.Header().Set("Content-Length", "4096")
+		_, _ = io.WriteString(writer, "the beginning")
+	}, nil)
+
+	client := newFetch(t, fetch.Options{Roots: served.roots()})
+
+	if read, err := client.Read(t.Context(), served.URL+"/stops", 1<<20); !errors.Is(err, fetch.ErrUnanswered) ||
+		!fetch.Failed(err) || !strings.Contains(err.Error(), "not answered in full by "+host(served.URL)) {
+		t.Errorf("content that stops: Read = %q, %v; want ErrUnanswered, naming the host", read, err)
+	}
+
+	if _, err := client.Get(ctx, served.URL+"/waits"); !errors.Is(err, context.Canceled) ||
+		errors.Is(err, fetch.ErrUnanswered) || !fetch.Failed(err) {
+		t.Errorf("a request given up: Get = %v; want the caller's cancellation, and no ErrUnanswered", err)
+	}
+
+	if fetch.Failed(nil) || fetch.Failed(fetch.ErrTooLong) || fetch.Failed(io.ErrUnexpectedEOF) {
+		t.Error("Failed says of what is no request's failure that it is one")
 	}
 }
 

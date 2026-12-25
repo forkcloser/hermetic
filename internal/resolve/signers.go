@@ -65,7 +65,7 @@ func (r Resolver) signing(
 
 	if byWorkflow(attested) {
 		if found[manifest.EvidenceAttestation], err = r.attesting(ctx, entry, *attested, blob); err != nil {
-			return nil, fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceAttestation, err)
+			return nil, unverified(manifest.EvidenceAttestation, err)
 		}
 	}
 
@@ -74,7 +74,7 @@ func (r Resolver) signing(
 
 		bundle, covered, err := r.covered(ctx, bundleAddress, checksumsAddress, file, blob)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceSigstore, err)
+			return nil, unverified(manifest.EvidenceSigstore, err)
 		}
 
 		source := identity(signed.Identity, entry.Ref(signed.Source)).Source
@@ -86,7 +86,7 @@ func (r Resolver) signing(
 			source,
 			signed.Signer.Workflow,
 		); err != nil {
-			return nil, fmt.Errorf("%w: %s: %w", ErrUnverified, manifest.EvidenceSigstore, err)
+			return nil, unverified(manifest.EvidenceSigstore, err)
 		}
 	}
 
