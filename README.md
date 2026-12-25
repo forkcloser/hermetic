@@ -451,8 +451,9 @@ What is there, and holds:
   other host: a redirect to another host is held to that host's own. An include
   may say it; `list`, `allow` and `verify --no-opt-outs` show it, and a change
   of it asks for `allow` again.
-- An unknown `HERMETIC_` variable, an unknown manifest key, an archive entry that
-  leaves its tree: refused.
+- An unknown `HERMETIC_` variable, an unknown manifest key (one written in
+  another case than its own is unknown), an archive entry that leaves its tree:
+  refused.
 - Everything under the root is its principal's alone: directories `0700`, files
   `0600`, a store entry read-only for its owner and unreadable by anyone else.
 - hermetic's own failures exit with a status per kind: 10 not locked or stale, 11
