@@ -173,9 +173,13 @@ func New(options Options) (*Client, error) {
 // answered, or was answered by a server that failed for now, four times at
 // most, about half a second after the first and twice as long after each.
 //
-// The attempts are counted and their sum is not: each one keeps the
-// transport's own limits, so five of them last five times as long against a
-// host that stays silent to the end of each.
+// No attempt begins once forty-five seconds have passed since the first: the
+// retry is for a failure that passes in a moment. That is longer than the
+// thirty seconds a dial is given, so a connection that could not be made in
+// time is tried once more, and shorter than the minute a silent host is given,
+// which is not asked again. It ends no attempt, so a request lasts that and one
+// attempt at most, and it is no bound on the body. A redirect's target is
+// another request, counted from its own first attempt.
 //
 // A 429 is not among the statuses: a host that says it was asked too much is
 // left alone and reported as [ErrLimited], with what it says of when.
@@ -183,10 +187,11 @@ func again() retry.Options {
 	const (
 		retries = 4
 		longest = 8 * time.Second
+		within  = 45 * time.Second
 	)
 
 	return retry.Options{
-		Retries: retries, MaxBackoff: longest,
+		Retries: retries, MaxBackoff: longest, Within: within,
 		Statuses: []int{
 			http.StatusRequestTimeout, http.StatusInternalServerError, http.StatusBadGateway,
 			http.StatusServiceUnavailable, http.StatusGatewayTimeout,
