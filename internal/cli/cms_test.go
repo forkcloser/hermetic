@@ -60,10 +60,22 @@ func TestLockVerifiesACMSSignature(t *testing.T) {
 			t.Errorf("%s: the lock does not record cms, and no provenance:\n%s", name, lock)
 		}
 
-		want := "cms by the certificate of Greet Release (Greet), under the root " + publisher.Pin().Root
+		want := "cms by the certificate of Greet Release (Greet), under the pinned certificate " + publisher.Pin().Root
 		if shown := rigged.must("show", "greet"); !strings.Contains(shown, want) {
 			t.Errorf("%s: show does not name the signer and the root:\n%s", name, shown)
 		}
+	}
+
+	// An intermediate of the authority is a pin as its root is. The signature
+	// carries it, so nothing is served, and nothing above it is asked for.
+	rigged.authentic(manifest.EvidenceCMS, strings.Replace(
+		entry(base+"rootless.sig", "Greet", "", publisher), publisher.Pin().Root, publisher.Issuer(), 1,
+	))
+	rigged.must("lock")
+
+	under := "cms by the certificate of Greet Release (Greet), under the pinned certificate " + publisher.Issuer()
+	if shown := rigged.must("show", "greet"); !strings.Contains(shown, under) {
+		t.Errorf("an intermediate pinned: show does not name the signer and the certificate pinned:\n%s", shown)
 	}
 
 	for name, refused := range map[string]struct{ lines, says string }{
@@ -72,13 +84,17 @@ func TestLockVerifiesACMSSignature(t *testing.T) {
 			entry(base+"other-file.sig", "Greet", "", publisher), "the signed message digest is not the content's",
 		},
 		"the same subject under another root": {
-			entry(base+"other.sig", "Greet", "", publisher), "does not chain to the pinned root",
+			entry(base+"other.sig", "Greet", "", publisher), "does not chain to the pinned certificate",
 		},
 		"no root carried, none served": {
-			entry(base+"rootless.sig", "Greet", "", publisher), "does not chain to the pinned root",
+			entry(base+"rootless.sig", "Greet", "", publisher), "does not chain to the pinned certificate",
 		},
 		"another root served": {
-			entry(base+"rootless.sig", "Greet", "other.cer", publisher), "does not chain to the pinned root",
+			entry(base+"rootless.sig", "Greet", "other.cer", publisher), "does not chain to the pinned certificate",
+		},
+		"the intermediate of another publisher": {
+			strings.Replace(entry("{url}.sig", "Greet", "", publisher), publisher.Pin().Root, other.Issuer(), 1),
+			"does not chain to the pinned certificate",
 		},
 	} {
 		rigged.authentic(manifest.EvidenceCMS, refused.lines)
@@ -98,7 +114,7 @@ func TestLockVerifiesACMSSignature(t *testing.T) {
 	}
 
 	if late := rigged.hermetic(rigged.environ(), "lock"); late.status != cli.ExitUnverified ||
-		!strings.Contains(late.stderr, "does not chain to the pinned root") {
+		!strings.Contains(late.stderr, "does not chain to the pinned certificate") {
 		t.Errorf("a certificate that has expired: %+v", late)
 	}
 
@@ -150,10 +166,22 @@ func TestLockHoldsACMSSignatureToTheTimeAnAuthorityDatedIt(t *testing.T) {
 	rigged.authentic(manifest.EvidenceCMS, entry("{url}.sig", authority.Root()))
 	rigged.must("lock")
 
-	want := "cms by the certificate of Greet Release (Greet), under the root " + publisher.Pin().Root +
-		", dated by an authority under the root " + authority.Root()
+	want := "cms by the certificate of Greet Release (Greet), under the pinned certificate " + publisher.Pin().Root +
+		", dated by an authority under the pinned certificate " + authority.Root()
 	if shown := rigged.must("show", "greet"); !strings.Contains(shown, want) {
 		t.Errorf("show does not name the authority:\n%s", shown)
+	}
+
+	// The authority's intermediate is a pin as its root is, with nothing served:
+	// the timestamp carries it.
+	rigged.authentic(manifest.EvidenceCMS, "signature = \"{url}.sig\"\norganization = \"Greet\"\n"+
+		"common-name = \"Greet Release\"\nfingerprint = \""+publisher.Pin().Root+"\"\n"+
+		"timestamp = { fingerprint = \""+authority.Issuer()+"\" }\n")
+	rigged.must("lock")
+
+	if shown := rigged.must("show", "greet"); !strings.Contains(shown,
+		", dated by an authority under the pinned certificate "+authority.Issuer()) {
+		t.Errorf("an intermediate pinned: show does not name the authority's certificate:\n%s", shown)
 	}
 
 	for name, refused := range map[string]struct{ lines, says string }{

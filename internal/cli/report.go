@@ -224,11 +224,12 @@ type trusted struct {
 	// key's and no workflow's or account's.
 	Key string `json:"key,omitempty"`
 	// Organization is whom a certificate's authority vouches for, with Signer
-	// the name it gave it, and Root the fingerprint of the authority's root.
+	// the name it gave it, and Root the fingerprint of the certificate pinned:
+	// the authority's root, or one of its intermediates.
 	Organization string `json:"organization,omitempty"`
 	Root         string `json:"root,omitempty"`
-	// TimestampRoot is the fingerprint of the root of the authority trusted to
-	// say when a certificate signed.
+	// TimestampRoot is the fingerprint of the certificate pinned of the
+	// authority trusted to say when a certificate signed.
 	TimestampRoot string `json:"timestampRoot,omitempty"`
 }
 
@@ -250,11 +251,11 @@ func (t trusted) line() string {
 	}
 
 	if t.Root != "" {
-		said := fmt.Sprintf("%s by the certificate of %s (%s), under the root %s",
+		said := fmt.Sprintf("%s by the certificate of %s (%s), under the pinned certificate %s",
 			t.Evidence, t.Signer, t.Organization, t.Root)
 
 		if t.TimestampRoot != "" {
-			said += ", dated by an authority under the root " + t.TimestampRoot
+			said += ", dated by an authority under the pinned certificate " + t.TimestampRoot
 		}
 
 		return said

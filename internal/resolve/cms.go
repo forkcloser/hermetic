@@ -19,10 +19,11 @@ type cmsServed struct {
 }
 
 // cmsSigned verifies a detached CMS signature the publisher serves over the
-// file: by a code-signing certificate that chains to the root the entry pins
-// and whose subject is the organization and the name the entry writes. The
-// root's authority vouches for every one of its customers, so the subject is
-// the identity, and the chain only what makes it worth reading.
+// file: by a code-signing certificate that chains to the certificate the entry
+// pins, a root or an intermediate, and whose subject is the organization and
+// the name the entry writes. An authority vouches for every one of its
+// customers, so the subject is the identity, and the chain only what makes it
+// worth reading.
 //
 // The certificate is valid now; or, when the entry pins a timestamp authority,
 // at the time that authority says the signature was made.
