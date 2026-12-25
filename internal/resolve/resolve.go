@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -313,6 +314,11 @@ func (r Resolver) decided(
 		)
 	}
 
+	// Before the release is asked for by the name the entry gives it.
+	if err := r.named(entry); err != nil {
+		return fmt.Errorf("%s %s: %w", name, entry.Version, err)
+	}
+
 	return r.fresh(ctx, name, entry, locked, from.CooldownOf(r.Origin(entry)), allowed)
 }
 
@@ -376,6 +382,58 @@ func (r Resolver) runs(
 		" opt-out.%s = \"<why>\", which add writes for --opt-out %s@%s=\"<why>\"",
 		ErrDescription, name, file, built, target, target.OS(), target.Arch(), target.String(),
 		manifest.OptOutEmulation, manifest.OptOutEmulation, target)
+}
+
+// named refuses an entry whose file is in a release of GitHub that is not
+// the one the entry names. Its later versions are GitHub's releases, each read
+// by the tag the entry writes: with a tag written in the source alone, the
+// entry locks, and no later version is ever found under the name it asks by.
+// A tag no entry can say is left to the source, as add leaves it.
+func (r Resolver) named(entry manifest.Tool) error {
+	// The source as it is written for every platform. One a platform writes in
+	// its place is not looked at.
+	address := entry.Asset(platform.Platform{}).URL
+
+	repo, onGitHub := r.GitHub.Source(address)
+	if !onGitHub || entry.Versions.GitHubTags != "" {
+		return nil
+	}
+
+	// The release as the address says it, before anything is read of how it
+	// writes the version: tagAt answers the version for a tag the version is
+	// not in once ("nightly", "v1.1" for 1), and for one written escaped.
+	release := releaseAt(address)
+	if release == entry.Release() {
+		return nil
+	}
+
+	tag := r.tagAt(address, entry.Version)
+
+	switch {
+	case tag == entry.Release():
+		return nil
+	case entry.Tag == "":
+		return fmt.Errorf("%w: its file is in the release %s of %s, and the entry says no tag, so that its "+
+			"release is %s: say the tag, tag = %q, and write {tag} where the source writes it",
+			ErrDescription, tag, repo, entry.Version, tagLine(tag, entry.Version))
+	default:
+		return fmt.Errorf("%w: the entry's tag names its release %s, and its source is a file of the release %s of %s",
+			ErrDescription, entry.Release(), release, repo)
+	}
+}
+
+// releaseAt is the release that the file at an address of GitHub's is of, as
+// GitHub names it: what the address writes escaped is read as it stands for.
+func releaseAt(address string) string {
+	_, rest, _ := strings.Cut(address, "/releases/download/")
+
+	// A tag may hold a slash, and a file's name holds none.
+	release := rest[:max(strings.LastIndex(rest, "/"), 0)]
+	if plain, err := url.PathUnescape(release); err == nil {
+		return plain
+	}
+
+	return release
 }
 
 // asset fetches one platform's file into the store, authenticates it, unpacks

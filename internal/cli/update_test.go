@@ -312,3 +312,51 @@ func TestUpdateTakesAReplacedFileByName(t *testing.T) {
 
 	rigged.must("verify")
 }
+
+// A version that its tag also writes beside it (3, tagged v3.3) is taken: the
+// release its file is in is the one the tag names.
+func TestUpdateTakesAVersionItsTagWritesTwice(t *testing.T) {
+	t.Parallel()
+
+	const repository = "acme/twice"
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rigged := releasedRig(t)
+	rigged.publisher.Publish(t, repository,
+		releasetest.Release{Tag: "v3.3", Published: march(10)},
+		releasetest.Release{Tag: "v3.2", Published: march(1)},
+	)
+
+	for _, version := range []string{"2", "3"} {
+		rigged.publisher.Set(
+			"/"+repository+"/releases/download/v3."+version+"/greet-"+host.OS()+"-"+host.Arch()+tooltest.Exe(),
+			tooltest.Program(t, "#!/bin/sh\necho greet "+version+"\n"),
+		)
+	}
+
+	rigged.write(`schema = 1
+platforms = ["` + host.String() + `"]
+
+[tools.greet]
+source = "` + rigged.publisher.URL + `/` + repository + `/releases/download/{tag}/greet-{os}-{arch}{exe}"
+version = "2"
+tag = "v3.{version}"
+unpack = "none"
+provides = { greet = "greet-{os}-{arch}{exe}" }
+opt-out.authenticity = "a test's tool, signed by nobody"
+`)
+	rigged.must("lock")
+
+	ran := rigged.hermetic(rigged.environ(), "update")
+	if ran.status != 0 || ran.stdout != "greet 2 → 3\n" {
+		t.Fatalf("update: status %d, stdout %q, stderr %q", ran.status, ran.stdout, ran.stderr)
+	}
+
+	if got := rigged.locked(); got != "3" {
+		t.Errorf("the lock has greet at %q", got)
+	}
+}
