@@ -40,6 +40,8 @@ func TestRecognise(t *testing.T) {
 		on           []string
 		want         describe.Description
 		differs      map[string]describe.Differing
+		// unnamed is the platforms whose file's name says no architecture.
+		unnamed []string
 	}{
 		"hermetic's own names, one extension": {
 			version: "8.23.0.5", tag: "v8.23.0.5", on: everywhere,
@@ -113,6 +115,51 @@ func TestRecognise(t *testing.T) {
 				"windows/amd64": {Source: "x-win64-x64.zip", Unpack: "zip"},
 			},
 		},
+		"a file for every architecture of a system": {
+			version: "4.5.2", tag: "v4.5.2", on: everywhere,
+			files: []string{
+				"cmake-4.5.2-SHA-256.txt", "cmake-4.5.2-linux-aarch64.tar.gz", "cmake-4.5.2-linux-x86_64.tar.gz",
+				"cmake-4.5.2-macos-universal.tar.gz", "cmake-4.5.2-macos-universal.dmg",
+				"cmake-4.5.2-macos10.10-universal.tar.gz", "cmake-4.5.2-windows-x86_64.zip",
+			},
+			want: describe.Description{
+				Source: "cmake-{version}-{os}-{arch}.{ext}",
+				Ext:    map[string]string{"default": "tar.gz", "windows": "zip"},
+				Arch:   map[string]string{"amd64": "x86_64", "arm64": "aarch64"},
+			},
+			differs: map[string]describe.Differing{
+				"darwin/arm64": {Source: "cmake-{version}-macos-universal.tar.gz", Unpack: "tar.gz"},
+			},
+			unnamed: []string{"darwin/arm64"},
+		},
+		"the file that says the architecture before the one that says none": {
+			version: "1.13.2", tag: "v1.13.2", on: everywhere,
+			files: []string{"ninja-linux.zip", "ninja-linux-aarch64.zip", "ninja-mac.zip", "ninja-win.zip"},
+			want: describe.Description{
+				Source: "ninja-{os}.zip", Unpack: "zip",
+				OS: map[string]string{"darwin": "mac", "windows": "win"},
+			},
+			differs: map[string]describe.Differing{
+				"linux/arm64": {Source: "ninja-linux-aarch64.zip", Unpack: "zip"},
+			},
+			unnamed: []string{"darwin/arm64", "linux/amd64", "windows/amd64"},
+		},
+		"a file for every architecture, where the architecture comes first": {
+			version: "3.1.0", tag: "v3.1.0", on: []string{"linux/amd64", "darwin/arm64"},
+			files: []string{
+				"tool-3.1.0-x86_64-unknown-linux-gnu.tar.gz", "tool-3.1.0-universal2-apple-darwin.tar.gz",
+				"tool-3.1.0-riscv64gc-unknown-linux-gnu.tar.gz",
+			},
+			want: describe.Description{
+				Source: "tool-{version}-{arch}-{os}.tar.gz", Unpack: "tar.gz",
+				OS:   map[string]string{"linux": "unknown-linux-gnu"},
+				Arch: map[string]string{"amd64": "x86_64"},
+			},
+			differs: map[string]describe.Differing{
+				"darwin/arm64": {Source: "tool-{version}-universal2-apple-darwin.tar.gz", Unpack: "tar.gz"},
+			},
+			unnamed: []string{"darwin/arm64"},
+		},
 		"an extension that is no format's name": {
 			version: "1.0.0", tag: "v1.0.0", on: []string{"linux/amd64", "darwin/arm64"},
 			files: []string{"x_1.0.0_Linux_x86_64.tgz", "x_1.0.0_Darwin_arm64.tgz"},
@@ -145,6 +192,17 @@ func TestRecognise(t *testing.T) {
 			if len(got.Files) != len(test.on) {
 				t.Errorf("Files = %v, want one for each of %v", got.Files, test.on)
 			}
+
+			unnamed := []string{}
+			for _, target := range got.Unnamed {
+				unnamed = append(unnamed, target.String())
+			}
+
+			slices.Sort(unnamed)
+
+			if !slices.Equal(unnamed, slices.Sorted(slices.Values(test.unnamed))) {
+				t.Errorf("Unnamed = %v, want %v", unnamed, test.unnamed)
+			}
 		})
 	}
 }
@@ -165,6 +223,34 @@ func TestRecogniseRefusesAPlatformWithNoFile(t *testing.T) {
 		platforms(t, "linux/amd64", "darwin/arm64"))
 	if !errors.Is(err, describe.ErrUnrecognised) {
 		t.Errorf("Recognise = %v, want ErrUnrecognised", err)
+	}
+
+	// A name with a word hermetic does not know may say an architecture: it is
+	// a platform's only where the release shows that it says none, by a file
+	// of the same shape that says one. Alone, or beside a file that differs
+	// only by that word, it is nobody's.
+	for title, files := range map[string][]string{
+		"alone, 386":      {"tool_1.0.0_linux_386.tar.gz"},
+		"alone, armv8":    {"tool-1.0.0-linux-armv8.tar.gz"},
+		"alone, no word":  {"tool-1.0.0-linux.tar.gz"},
+		"alone, the word": {"tool-1.0.0-linux-universal.tar.gz"},
+		"beside one that says an architecture, armv7": {
+			"tool-1.0.0-linux-amd64.tar.gz", "tool-1.0.0-linux-armv7.tar.gz",
+		},
+		"beside one that says an architecture, a target of Rust": {
+			"tool-1.0.0-x86_64-unknown-linux-gnu.tar.gz", "tool-1.0.0-riscv64gc-unknown-linux-gnu.tar.gz",
+		},
+		"beside one that says an architecture, a count of bits": {
+			"tool_1.0.0_linux_x86_64.tar.gz", "tool_1.0.0_linux_64bit.tar.gz", "tool_1.0.0_linux_32.tar.gz",
+		},
+		"beside one that says an architecture, a word more": {
+			"tool-1.0.0-linux-amd64.tar.gz", "tool-1.0.0-linux-debug.tar.gz",
+		},
+	} {
+		if got, err := describe.Recognise("1.0.0", "v1.0.0", files,
+			platforms(t, "linux/arm64")); !errors.Is(err, describe.ErrUnrecognised) {
+			t.Errorf("%s: Recognise = %+v, %v; want ErrUnrecognised", title, got, err)
+		}
 	}
 }
 
@@ -214,6 +300,11 @@ func TestBesideNamesTheFileOfAnotherPlatform(t *testing.T) {
 	bare, _ := describe.Beside("fmt-linux-amd64", "1.4.2", target("windows/amd64"))
 	if !slices.Contains(bare, "fmt-windows-amd64.exe") {
 		t.Errorf("a bare program on windows: %v", bare)
+	}
+
+	// Nor has one that says a system and no architecture.
+	if names, ok := describe.Beside("cmake-4.5.2-macos-universal.tar.gz", "4.5.2", target("darwin/arm64")); ok {
+		t.Errorf("a name with a system and no architecture: %v", names)
 	}
 
 	// A name that says no platform has no other.

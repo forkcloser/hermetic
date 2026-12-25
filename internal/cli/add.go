@@ -431,6 +431,19 @@ func (a App) added(name string, added resolve.Added, resolver resolve.Resolver, 
 		a.sayf("  gives up  %s: %s\n", each, each.Reason)
 	}
 
+	// What no name said and no program's header can: a script, or the C
+	// library a program was linked against, is the owner's to look at.
+	files := map[string][]string{}
+	for target, file := range added.Unnamed {
+		files[file] = append(files[file], target.String())
+	}
+
+	for _, file := range slices.Sorted(maps.Keys(files)) {
+		slices.Sort(files[file])
+		a.sayf("  guessed   %s is for %s: its name says no architecture\n",
+			file, strings.Join(files[file], ", "))
+	}
+
 	if resolver.Age(added.Published.Since) < cooldown {
 		a.report(fmt.Sprintf("%s %s is inside the cooldown of %s; taken, as named",
 			name, added.Tool.Version, resolve.Period(cooldown)))

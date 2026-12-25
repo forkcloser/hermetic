@@ -471,10 +471,17 @@ What is not there:
   against sigstore's repository.
 - `add` takes a repository of GitHub and nothing else: no URL, no registry, no
   artifact. It recognises files named by an operating system, an architecture
-  and an extension; a release named otherwise, a tool with two programs of one
-  name, a signer that is an account or a runner GitHub does not host are entries
-  written by hand. It fetches every platform's file, and locking fetches them
-  again.
+  and an extension. A file that names a system and no architecture
+  (`cmake-4.5.2-macos-universal.tar.gz`, `ninja-linux.zip`) is taken for the
+  architectures of that system no other file names, when the release shows that
+  it leaves the architecture out: another of its files, which names one, is
+  named the same way but for that. `add` says which platforms it guessed so,
+  and refuses a program built for another. A word it does not know (`i386`,
+  `armv8`, `riscv64gc`) may be an architecture, so such a file is nobody's, as
+  is one with no file to compare it with. A release named otherwise, a
+  tool with two programs of one name, a signer that is an account or a runner
+  GitHub does not host are entries written by hand. It fetches every platform's
+  file, and locking fetches them again.
 - Versions are listed from the releases of GitHub the source is in, or from the
   tags of a repository the entry names (`versions = { github-tags = "golang/go" }`,
   read through `tag`: `tag = "go{version}"`); a source elsewhere with neither is

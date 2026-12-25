@@ -4,7 +4,10 @@
 //
 // It reads names and nothing else. What it recognises is the usual naming: an
 // operating system, an architecture and an extension somewhere in the name. A
-// release named otherwise is described by hand.
+// name that says a system and no architecture is every architecture's of that
+// system, after one that says the architecture, when another file of the
+// release has its shape and says one. A release named otherwise is described
+// by hand.
 package describe
 
 import (
@@ -81,6 +84,19 @@ func architectures() []spelling {
 	}
 }
 
+// every is the words publishers write where a file is for every architecture
+// of its system. The list is what is recognised: a word that is not in it, and
+// is none of ours, is read as nothing, and its file is no platform's.
+func every() []spelling {
+	return []spelling{
+		{theirs: "universal2"},
+		{theirs: "universal"},
+		{theirs: "noarch"},
+		{theirs: "all"},
+		{theirs: "any"},
+	}
+}
+
 // extensions maps what a file's name ends with to how the file is unpacked, the
 // preferred first.
 func extensions() []spelling {
@@ -100,9 +116,15 @@ type file struct {
 	// template is the name with what varies replaced by placeholders, and
 	// plain the name with the version and the tag alone replaced.
 	template, plain string
-	// system and architecture are the publisher's spellings, as written.
+	// system and architecture are the publisher's spellings, as written; a
+	// name that says no architecture has no architecture, and arch is empty.
 	system, architecture string
 	os, arch             string
+	// shape is the name with the version, the tag and the system replaced,
+	// the architecture left out with what sets it apart, and no extension:
+	// what a file for every architecture has in common with one for a single
+	// one, in a release that has both.
+	shape string
 	// ext is the extension as written, without its dot, and unpack what it
 	// means; a file with none is the executable itself.
 	ext, unpack string
@@ -126,6 +148,9 @@ type Description struct {
 	Differs map[platform.Platform]Differing
 	// Files is the file recognised for each platform, as released.
 	Files map[platform.Platform]string
+	// Unnamed is the platforms whose file's name says no architecture, in
+	// order: the name did not say the file is theirs.
+	Unnamed []platform.Platform
 }
 
 // Differing is the file of a platform that the description's Source does not
@@ -140,8 +165,26 @@ type Differing struct {
 func Recognise(version, tag string, names []string, platforms []platform.Platform) (Description, error) {
 	chosen := make(map[platform.Platform]file, len(platforms))
 
+	var (
+		files  []file
+		shapes = map[string]bool{}
+	)
+
+	for _, name := range slices.Sorted(slices.Values(names)) {
+		read, ok := read(name, version, tag)
+		if !ok {
+			continue
+		}
+
+		files = append(files, read)
+
+		if read.arch != "" {
+			shapes[read.shape] = true
+		}
+	}
+
 	for _, target := range platforms {
-		found, ok := choose(version, tag, names, target)
+		found, ok := choose(files, shapes, target)
 		if !ok {
 			return Description{}, fmt.Errorf("%w: none is for %s among %s",
 				ErrUnrecognised, target, strings.Join(slices.Sorted(slices.Values(names)), ", "))
@@ -171,8 +214,13 @@ func describe(chosen map[platform.Platform]file, platforms []platform.Platform) 
 		Differs: map[platform.Platform]Differing{}, Files: map[platform.Platform]string{},
 	}
 
-	for target, each := range chosen {
+	for _, target := range platforms {
+		each := chosen[target]
 		described.Files[target] = each.name
+
+		if each.arch == "" {
+			described.Unnamed = append(described.Unnamed, target)
+		}
 	}
 
 	var (
@@ -192,7 +240,7 @@ func describe(chosen map[platform.Platform]file, platforms []platform.Platform) 
 
 		agrees := each.template == shared &&
 			consistent(described.OS, each.os, each.system) &&
-			consistent(described.Arch, each.arch, each.architecture) &&
+			(each.arch == "" || consistent(described.Arch, each.arch, each.architecture)) &&
 			consistent(exts, each.os, each.ext) && (uniform || each.ext == each.unpack)
 
 		if !agrees {
@@ -201,7 +249,11 @@ func describe(chosen map[platform.Platform]file, platforms []platform.Platform) 
 			continue
 		}
 
-		described.OS[each.os], described.Arch[each.arch], exts[each.os] = each.system, each.architecture, each.ext
+		described.OS[each.os], exts[each.os] = each.system, each.ext
+
+		if each.arch != "" {
+			described.Arch[each.arch] = each.architecture
+		}
 
 		// One always does: of the files with the shared template, the first
 		// when they have one extension, and one whose extension is a format's
@@ -306,9 +358,16 @@ func mostShared(chosen map[platform.Platform]file, platforms []platform.Platform
 }
 
 // choose finds the file of a release for one platform: the one for its system
-// and architecture, statically linked before any other on Linux, an archive
-// before a bare executable.
-func choose(version, tag string, names []string, target platform.Platform) (file, bool) {
+// and architecture before the one for its system that says no architecture,
+// statically linked before any other on Linux, an archive before a bare
+// executable.
+//
+// A name that says no architecture is the platform's only when the release
+// shows that it leaves one out: another of its files, which says one, has its
+// shape. A word hermetic does not know may be an architecture's ("riscv64gc",
+// "armv8"), and no list of those is ever whole; such a name has the shape of
+// no file that says an architecture, and is nobody's.
+func choose(files []file, shapes map[string]bool, target platform.Platform) (file, bool) {
 	musl := strings.HasSuffix(target.String(), "-musl")
 
 	var (
@@ -317,9 +376,13 @@ func choose(version, tag string, names []string, target platform.Platform) (file
 		rank  = -1
 	)
 
-	for _, name := range slices.Sorted(slices.Values(names)) {
-		read, ok := read(name, version, tag)
-		if !ok || read.os != target.OS() || read.arch != target.Arch() || (musl && read.libc == "gnu") {
+	for _, read := range files {
+		switch {
+		case read.os != target.OS() || (musl && read.libc == "gnu"):
+			continue
+		case read.arch == "" && !shapes[read.shape]:
+			continue
+		case read.arch != "" && read.arch != target.Arch():
 			continue
 		}
 
@@ -331,9 +394,17 @@ func choose(version, tag string, names []string, target platform.Platform) (file
 	return best, found
 }
 
+// unnamed is what a file that says no architecture is ranked after: every file
+// that says the platform's.
+const unnamed = 100
+
 // rank orders the files that fit one platform: the lower, the better.
 func (f file) rank() int {
 	rank := 0
+
+	if f.arch == "" {
+		rank += unnamed
+	}
 
 	switch f.libc {
 	case "musl":
@@ -353,8 +424,10 @@ func (f file) rank() int {
 }
 
 // read reads a file's name as a tool's file. It is none when the name does not
-// say a system and an architecture, or ends as something that is not a tool:
-// a signature, a list of checksums, a system package.
+// say a system, or ends as something that is not a tool: a signature, a list
+// of checksums, a system package. One that says a system and none of our
+// architectures is read with no architecture; whether it is a platform's is
+// [choose]'s to say.
 func read(name, version, tag string) (file, bool) {
 	found := file{name: name, plain: Template(name, version, tag)}
 	rest := name
@@ -375,21 +448,25 @@ func read(name, version, tag string) (file, bool) {
 	system, okSystem := locate(rest, systems())
 	architecture, okArch := locate(rest, architectures())
 
-	if !okSystem || !okArch || overlap(system, architecture) || unwanted(rest) {
+	if !okSystem || (okArch && overlap(system, architecture)) || unwanted(rest) {
 		return file{}, false
 	}
 
 	found.os, found.system = system.ours, rest[system.start:system.end]
-	found.arch, found.architecture = architecture.ours, rest[architecture.start:architecture.end]
 
-	switch {
-	case strings.Contains(strings.ToLower(rest), "musl"):
-		found.libc = "musl"
-	case strings.Contains(strings.ToLower(rest), "gnu"):
-		found.libc = "gnu"
+	if okArch {
+		found.arch, found.architecture = architecture.ours, rest[architecture.start:architecture.end]
+		found.template = placed(rest, version, tag, system, architecture)
+		found.shape = without(found.template)
+	} else {
+		found.template, found.shape = unnamedIn(rest, version, tag, system)
 	}
 
-	found.template = placed(rest, version, tag, system, architecture)
+	if found.ext == "" && found.os == windowsOS {
+		found.shape = strings.TrimSuffix(found.shape, exe)
+	}
+
+	found.libc = libc(rest)
 
 	switch {
 	case found.ext != "":
@@ -404,6 +481,21 @@ func read(name, version, tag string) (file, bool) {
 	}
 
 	return found, true
+}
+
+// libc is the C library a name says its file was linked against: "musl",
+// "gnu", or empty for a name that says none.
+func libc(name string) string {
+	lower := strings.ToLower(name)
+
+	switch {
+	case strings.Contains(lower, "musl"):
+		return "musl"
+	case strings.Contains(lower, "gnu"):
+		return "gnu"
+	}
+
+	return ""
 }
 
 // unwanted reports whether a name that says a system and an architecture is
@@ -469,6 +561,41 @@ func alphanumeric(text string, at int) bool {
 	return char >= 'a' && char <= 'z' || char >= '0' && char <= '9'
 }
 
+// unnamedIn is the template and the shape of a name that says a system and no
+// architecture.
+func unnamedIn(name, version, tag string, system found) (template, shape string) {
+	template = Template(name[:system.start], version, tag) + osPlaceholder +
+		Template(name[system.end:], version, tag)
+
+	// The word for every architecture stands where one's name would.
+	if word, said := locate(name, every()); said && !overlap(system, word) {
+		return template, without(placed(name, version, tag, system, word))
+	}
+
+	return template, template
+}
+
+// without is a template with its architecture left out, and one of the marks
+// that set it apart from its neighbours: the one before it, or else the one
+// after.
+func without(template string) string {
+	start := strings.Index(template, archPlaceholder)
+	if start < 0 {
+		return template
+	}
+
+	end := start + len(archPlaceholder)
+
+	switch {
+	case start > 0 && strings.ContainsRune("-_.", rune(template[start-1])):
+		start--
+	case end < len(template) && strings.ContainsRune("-_.", rune(template[end])):
+		end++
+	}
+
+	return template[:start] + template[end:]
+}
+
 // placed is a name with its system, its architecture, its version and its tag
 // replaced by their placeholders.
 func placed(name, version, tag string, system, architecture found) string {
@@ -494,7 +621,7 @@ func placed(name, version, tag string, system, architecture found) string {
 // what the publisher serves.
 func Beside(name, version string, target platform.Platform) ([]string, bool) {
 	given, ok := read(name, version, version)
-	if !ok {
+	if !ok || given.arch == "" {
 		return nil, false
 	}
 
