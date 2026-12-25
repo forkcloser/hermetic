@@ -342,6 +342,42 @@ func (r Resolver) tool(
 	return resolved, nil
 }
 
+// runs refuses a program that was built for another system or architecture
+// than the platform's. One built for another architecture of the platform's
+// system is taken when the entry gives emulation up for that platform. A file
+// that is no program of a system (a script) says nothing of where it runs, and
+// is taken.
+func (r Resolver) runs(
+	entry manifest.Tool,
+	target platform.Platform,
+	tree digest.Digest,
+	name, file string,
+) error {
+	built, native, err := r.Store.Built(tree, file)
+	if err != nil {
+		return err
+	}
+
+	if !native || built.For(target.OS(), target.Arch()) {
+		return nil
+	}
+
+	if built.OS != target.OS() {
+		return fmt.Errorf("%w: %s, at %q, is a program built for %s, and %s runs one built for %s/%s",
+			ErrDescription, name, file, built, target, target.OS(), target.Arch())
+	}
+
+	if entry.Emulates(target) {
+		return nil
+	}
+
+	return fmt.Errorf("%w: %s, at %q, is a program built for %s, and %s runs one built for %s/%s; a platform that"+
+		" runs it under emulation says so, in the platform's table of the entry (platform.%q):"+
+		" opt-out.%s = \"<why>\", which add writes for --opt-out %s@%s=\"<why>\"",
+		ErrDescription, name, file, built, target, target.OS(), target.Arch(), target.String(),
+		manifest.OptOutEmulation, manifest.OptOutEmulation, target)
+}
+
 // asset fetches one platform's file into the store, authenticates it, unpacks
 // it, and checks that every name it should provide is an executable of the tree.
 // It also reports whether the evidence says how the file was built.
@@ -398,6 +434,10 @@ func (r Resolver) asset(
 		if _, err := r.Store.Runnable(tree, provides[provided], target.OS()); err != nil {
 			return lockfile.Asset{}, false, fmt.Errorf("%w: %s is not at %q in what %s unpacks to (%s): %w",
 				ErrDescription, provided, provides[provided], address, r.executables(tree, target.OS()), err)
+		}
+
+		if err := r.runs(entry, target, tree, provided, provides[provided]); err != nil {
+			return lockfile.Asset{}, false, fmt.Errorf("%w, in what %s unpacks to", err, address)
 		}
 	}
 

@@ -13,6 +13,7 @@ import (
 	xos "go.farcloser.world/xos"
 
 	"github.com/forkcloser/hermetic/internal/digest"
+	"github.com/forkcloser/hermetic/internal/machine"
 )
 
 // Inside a tree's entry: what was unpacked, and its listing beside it.
@@ -89,6 +90,41 @@ func (s *Store) Runnable(name digest.Digest, file, system string) (string, error
 	}
 
 	return filepath.Join(tree, filepath.FromSlash(file)), nil
+}
+
+// Built reads what a file of a tree the store holds was built for, and whether
+// it is a program of a system at all: see [machine.Read]. The path is followed
+// as [Store.Executable] follows it, and never out of the tree.
+func (s *Store) Built(name digest.Digest, file string) (machine.Built, bool, error) {
+	tree, held, err := s.Tree(name)
+	if err != nil {
+		return machine.Built{}, false, err
+	}
+
+	if !held {
+		return machine.Built{}, false, fmt.Errorf("the tree %s: %w", name, fs.ErrNotExist)
+	}
+
+	under, err := os.OpenRoot(tree)
+	if err != nil {
+		return machine.Built{}, false, fmt.Errorf("open the tree %s: %w", name, err)
+	}
+
+	defer under.Close() //nolint:errcheck // a directory handle: nothing to lose at close.
+
+	program, err := under.Open(filepath.FromSlash(file))
+	if err != nil {
+		return machine.Built{}, false, fmt.Errorf("%q in the tree %s: %w", file, name, err)
+	}
+
+	defer program.Close() //nolint:errcheck // read only: nothing to lose at close.
+
+	built, native, err := machine.Read(program)
+	if err != nil {
+		return machine.Built{}, false, fmt.Errorf("%q in the tree %s: %w", file, name, err)
+	}
+
+	return built, native, nil
 }
 
 // Unpack makes a tree of a blob the store holds, and returns the tree's digest: the

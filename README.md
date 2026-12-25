@@ -423,6 +423,24 @@ What is there, and holds:
   `{arch}`, `{ext}`, `{exe}`, the publisher's names for systems and
   architectures, an extension by system, and a table for the platform that
   differs.
+- **A program is checked against the platform it is locked for.** Writing the
+  lock reads, in each program a tool provides, what it was built for: an ELF,
+  Mach-O or PE file for another system or architecture than the platform's is
+  refused, by `add` and `update` as by `lock`, which then write nothing. A
+  universal program of macOS is each of its architectures'. A file that is no
+  such program, a script, says nothing and is taken; so is what a script runs,
+  and the C library a program of Linux was linked against is not read.
+- **A platform that runs another architecture's programs under emulation says
+  so**, in its table of the tool's entry and with a reason:
+  `[tools.git.platform."windows/arm64"]`, then
+  `opt-out.emulation = "upstream builds its MSYS programs for amd64"`
+  (`add --opt-out emulation@windows/arm64="<why>"`). Programs built for another
+  architecture of that platform's system are then taken there, in its own file
+  or in another platform's that its table names as `source`; one built for
+  another system is refused still. hermetic does not know whether a machine
+  emulates anything: the line is the owner's word that it does. It is an
+  opt-out like the others: `list`, `show`, `allow` and `verify --no-opt-outs`
+  say it, and adding or removing it is a decision to allow again.
 - A manifest that says `requires.hermetic` is refused by an earlier hermetic, which
   names the release to install.
 - Every connection is TLS 1.3 with the post-quantum hybrid key exchange. A

@@ -26,6 +26,9 @@ type Override struct {
 	Unpack string
 	// Provides maps each name the tool is run by to its path in that tree.
 	Provides map[string]string
+	// OptOut is the protections given up for the platform, each with its
+	// reason.
+	OptOut map[string]string
 }
 
 // Described is a tool's file for one platform, every placeholder replaced.
@@ -40,9 +43,10 @@ type Described struct {
 
 // override is an [Override] as TOML holds it.
 type override struct {
-	Source   string         `toml:"source"`
-	Unpack   string         `toml:"unpack"`
-	Provides map[string]any `toml:"provides"`
+	Source   string            `toml:"source"`
+	Unpack   string            `toml:"unpack"`
+	Provides map[string]any    `toml:"provides"`
+	OptOut   map[string]string `toml:"opt-out"`
 }
 
 // Release is the publisher's name for the release of the tool's version: its
@@ -172,7 +176,7 @@ func checkDescription(table string, entry tool) (map[platform.Platform]Override,
 // platform.
 func checkOverride(where string, differs override) (Override, error) {
 	switch {
-	case differs.Source == "" && differs.Unpack == "" && differs.Provides == nil:
+	case differs.Source == "" && differs.Unpack == "" && differs.Provides == nil && len(differs.OptOut) == 0:
 		return Override{}, fmt.Errorf("%w: %s says nothing that differs", ErrInvalid, where)
 	case differs.Source != "" && !strings.HasPrefix(differs.Source, "https://"):
 		return Override{}, fmt.Errorf("%w: %s.source = %q is not an https URL", ErrInvalid, where, differs.Source)
@@ -188,7 +192,17 @@ func checkOverride(where string, differs override) (Override, error) {
 		return Override{}, err
 	}
 
-	checked := Override{Source: differs.Source, Unpack: differs.Unpack}
+	for protection, reason := range differs.OptOut {
+		switch {
+		case !slices.Contains(PlatformProtections(), protection):
+			return Override{}, fmt.Errorf("%w: %s.opt-out.%s is not a protection given up for a platform (%s)",
+				ErrInvalid, where, protection, strings.Join(PlatformProtections(), ", "))
+		case strings.TrimSpace(reason) == "":
+			return Override{}, fmt.Errorf("%w: %s.opt-out.%s gives no reason", ErrInvalid, where, protection)
+		}
+	}
+
+	checked := Override{Source: differs.Source, Unpack: differs.Unpack, OptOut: differs.OptOut}
 
 	// No word on what is provided stays nil: an empty map would provide nothing
 	// there, in place of what the entry provides everywhere.
@@ -277,7 +291,65 @@ func (t Tool) described() []string {
 		for name, where := range differs.Provides {
 			lines = append(lines, line(prefix+"provides."+name, where))
 		}
+
+		// The reason is not part of it, as an entry's opt-out's is not.
+		for protection := range differs.OptOut {
+			lines = append(lines, line(prefix+"opt-out."+protection, ""))
+		}
 	}
 
 	return lines
+}
+
+// GivenUp is a protection an entry gives up, and the reason it states.
+type GivenUp struct {
+	Protection string
+	// Platform is the platform it is given up for, and empty for one given up
+	// for every platform.
+	Platform string
+	Reason   string
+}
+
+// String is the protection, and the platform it is given up for when it is
+// one's alone.
+func (g GivenUp) String() string {
+	if g.Platform == "" {
+		return g.Protection
+	}
+
+	return g.Protection + " on " + g.Platform
+}
+
+// GivenUp is every protection the entry gives up: those given up for every
+// platform, then those of each platform, in order.
+func (t Tool) GivenUp() []GivenUp {
+	given := make([]GivenUp, 0, len(t.OptOut))
+
+	for _, protection := range slices.Sorted(maps.Keys(t.OptOut)) {
+		given = append(given, GivenUp{Protection: protection, Reason: t.OptOut[protection]})
+	}
+
+	targets := slices.SortedFunc(maps.Keys(t.Platform), func(one, other platform.Platform) int {
+		return strings.Compare(one.String(), other.String())
+	})
+
+	for _, target := range targets {
+		differs := t.Platform[target]
+
+		for _, protection := range slices.Sorted(maps.Keys(differs.OptOut)) {
+			given = append(given, GivenUp{
+				Protection: protection, Platform: target.String(), Reason: differs.OptOut[protection],
+			})
+		}
+	}
+
+	return given
+}
+
+// Emulates reports whether the entry says that a platform runs programs built
+// for another architecture of its system.
+func (t Tool) Emulates(target platform.Platform) bool {
+	_, givenUp := t.Platform[target].OptOut[OptOutEmulation]
+
+	return givenUp
 }

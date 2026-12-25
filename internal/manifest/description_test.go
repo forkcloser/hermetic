@@ -25,6 +25,9 @@ opt-out.authenticity = "not signed"
 source = "https://example.org/fmt/{tag}/fmt_{version}_macOS_universal.pkg"
 unpack = "none"
 provides = { fmt = "fmt_{version}_macOS_universal.pkg" }
+
+[tools.fmt.platform."windows/amd64"]
+opt-out.emulation = "its helper is a program of .NET"
 `
 
 func TestAssetIsDescribedByPlatform(t *testing.T) {
@@ -79,6 +82,18 @@ func TestParseRefusesADescription(t *testing.T) {
 		"a platform that provides nothing": {`provides = { fmt = "fmt_{version}_macOS_universal.pkg" }`, `provides = {}`},
 		"a platform's path that climbs":    {`fmt = "fmt_{version}_macOS_universal.pkg"`, `fmt = "../fmt"`},
 		"an unknown key of a platform":     {`unpack = "none"`, `version = "2"`},
+		"a platform that gives up what a tool does": {
+			`opt-out.emulation = "its helper is a program of .NET"`, `opt-out.authenticity = "its helper is not signed"`,
+		},
+		"a platform that gives emulation up for no reason": {`"its helper is a program of .NET"`, `" "`},
+		"emulation given up for every platform": {
+			`opt-out.authenticity = "not signed"`,
+			`opt-out.authenticity = "not signed"` + "\n" + `opt-out.emulation = "it runs everywhere"`,
+		},
+		"emulation given up for a platform the tool is not for": {
+			`opt-out.authenticity = "not signed"`,
+			`opt-out.authenticity = "not signed"` + "\n" + `exclude = { "windows/amd64" = "no build" }`,
+		},
 	} {
 		t.Run(title, func(t *testing.T) {
 			t.Parallel()
@@ -111,6 +126,9 @@ func TestDecisionCoversTheDescription(t *testing.T) {
 		"another source of a platform": {`macOS_universal.pkg"\nunpack`, `macOS_all.pkg"\nunpack`},
 		"another format of a platform": {`unpack = "none"`, `unpack = "zip"`},
 		"another path of a platform":   {`fmt = "fmt_{version}_macOS_universal.pkg"`, `fmt = "fmt.pkg"`},
+		"emulation no longer given up": {
+			`[tools.fmt.platform."windows/amd64"]\nopt-out.emulation = "its helper is a program of .NET"`, ``,
+		},
 	} {
 		old := strings.ReplaceAll(change[0], `\n`, "\n")
 		if !strings.Contains(described, old) {
@@ -121,6 +139,29 @@ func TestDecisionCoversTheDescription(t *testing.T) {
 		if parse(t, changed).Tools["fmt"].Decision() == decided {
 			t.Errorf("%s decides the same", title)
 		}
+	}
+}
+
+func TestAPlatformGivesEmulationUp(t *testing.T) {
+	t.Parallel()
+
+	fmt := parse(t, described).Tools["fmt"]
+
+	if !fmt.Emulates(platformNamed(t, "windows/amd64")) || fmt.Emulates(platformNamed(t, "linux/amd64")) ||
+		fmt.Emulates(platformNamed(t, "darwin/arm64")) {
+		t.Errorf("emulation is given up for windows/amd64 alone: %+v", fmt.Platform)
+	}
+
+	given := fmt.GivenUp()
+	if len(given) != 2 || given[0].String() != "authenticity" || given[0].Reason != "not signed" ||
+		given[1].String() != "emulation on windows/amd64" || given[1].Reason != "its helper is a program of .NET" {
+		t.Errorf("GivenUp() = %+v", given)
+	}
+
+	// The reason is not what is decided.
+	reworded := strings.Replace(described, "its helper is a program of .NET", "a 32-bit helper", 1)
+	if parse(t, reworded).Tools["fmt"].Decision() != fmt.Decision() {
+		t.Error("the reason emulation is given up for changes what is decided")
 	}
 }
 

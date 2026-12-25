@@ -12,6 +12,7 @@ import (
 
 	"github.com/forkcloser/hermetic/internal/cli"
 	"github.com/forkcloser/hermetic/internal/lockfile"
+	"github.com/forkcloser/hermetic/internal/machine/machinetest"
 	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/releasetest"
 	"github.com/forkcloser/hermetic/internal/store/storetest"
@@ -551,5 +552,56 @@ func TestAddTakesAToolThatIsNotForEveryPlatform(t *testing.T) {
 
 	if ran := rigged.child(rigged.environ(), "exec", "--", "here"); ran.status != 0 || ran.stdout != "here\n" {
 		t.Errorf("exec here: %+v", ran)
+	}
+}
+
+// A release whose file for a platform holds a program of another architecture
+// is added once emulation is given up for that platform, and for it alone.
+func TestAddTakesAProgramOfAnotherArchitectureWhereEmulationIsGivenUp(t *testing.T) {
+	t.Parallel()
+
+	const repository = "acme/probe"
+
+	rigged, _ := unaddedRig(t)
+	rigged.publisher.Describe(t, repository, 4343, 77)
+	rigged.publisher.Publish(t, repository, releasetest.Release{
+		Tag: "v1.0.0", Published: march(1),
+		Files: []string{"probe-1.0.0-linux-aarch64.tar.gz", "probe-1.0.0-linux-x86_64.tar.gz"},
+	})
+
+	// The publisher builds for one architecture, and names a file for each.
+	for _, name := range []string{"probe-1.0.0-linux-aarch64.tar.gz", "probe-1.0.0-linux-x86_64.tar.gz"} {
+		rigged.publisher.Set("/"+repository+"/releases/download/v1.0.0/"+name, releasetest.TarGz(t,
+			releasetest.File{
+				Name: "bin/probe", Body: string(machinetest.Program(t, "linux", "amd64")), Executable: true,
+			}))
+	}
+
+	written := "schema = 1\nplatforms = [\"linux/amd64\", \"linux/arm64\"]\n"
+	rigged.write(written)
+
+	refused := rigged.hermetic(rigged.environ(), "add", repository, "--opt-out", unsigned)
+	if refused.status != cli.ExitFailure || !strings.Contains(refused.stderr,
+		`probe, at "bin/probe", is a program built for linux/amd64, and linux/arm64 runs one built for linux/arm64`) ||
+		!strings.Contains(refused.stderr, `--opt-out emulation@linux/arm64="<why>"`) {
+		t.Fatalf("add: %+v", refused)
+	}
+
+	if now := rigged.manifestText(); now != written {
+		t.Errorf("a refused add changed the manifest:\n%s", now)
+	}
+
+	rigged.must("add", repository, "--opt-out", unsigned, "--opt-out", "emulation@linux/arm64=no arm64 build")
+
+	now := rigged.manifestText()
+	if !strings.Contains(now, "[tools.probe.platform.\"linux/arm64\"]\nopt-out.emulation = \"no arm64 build\"\n") ||
+		strings.Contains(now, `platform."linux/amd64"`) {
+		t.Errorf("the manifest gives emulation up for linux/arm64 alone:\n%s", now)
+	}
+
+	if locked := rigged.read(filepath.Join(rigged.project, ".hermetic", "hermetic.lock")); !strings.Contains(
+		locked, "probe-1.0.0-linux-aarch64.tar.gz",
+	) {
+		t.Errorf("linux/arm64 is not locked to its own file:\n%s", locked)
 	}
 }

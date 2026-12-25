@@ -140,7 +140,7 @@ func described(kind string, entries map[string]manifest.Tool) []string {
 		}
 
 		for _, each := range said.GivesUp {
-			lines = append(lines, fmt.Sprintf("    gives up %s: %s", each.Protection, each.Reason))
+			lines = append(lines, fmt.Sprintf("    gives up %s: %s", each.what(), each.Reason))
 		}
 
 		for _, each := range said.Trusts {

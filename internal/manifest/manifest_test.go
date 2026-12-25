@@ -393,6 +393,30 @@ opt-out.authenticity = "unsigned"
 	}
 }
 
+// What a tool gives up for a platform is refused of an artifact for what it
+// is: the refusal sends nobody to a platform's table, which an artifact has
+// not.
+func TestAnArtifactGivesNothingUpForAPlatform(t *testing.T) {
+	t.Parallel()
+
+	_, err := manifest.Parse([]byte(`schema = 1
+platforms = ["linux/amd64"]
+
+[artifacts.words]
+source = "https://example.org/words.txt"
+opt-out.authenticity = "unsigned"
+opt-out.emulation = "built for one architecture"
+`))
+	if !errors.Is(err, manifest.ErrInvalid) {
+		t.Fatalf("Parse: %v, want ErrInvalid", err)
+	}
+
+	if said := err.Error(); !strings.Contains(said, "artifacts.words: opt-out.emulation") ||
+		!strings.Contains(said, "an artifact is never run") || strings.Contains(said, "platform.") {
+		t.Errorf("the refusal: %s", said)
+	}
+}
+
 func TestAToolIsNotForThePlatformsItExcludes(t *testing.T) {
 	t.Parallel()
 

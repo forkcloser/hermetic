@@ -100,7 +100,16 @@ func (a App) root(arguments []string) error {
 // givenUp is a protection a tool's entry gives up, and the reason it states.
 type givenUp struct {
 	Protection string `json:"protection"`
-	Reason     string `json:"reason"`
+	// Platform is the platform it is given up for, and absent for one given
+	// up for every platform.
+	Platform string `json:"platform,omitempty"`
+	Reason   string `json:"reason"`
+}
+
+// what is the protection, and the platform it is given up for when it is
+// one's alone.
+func (g givenUp) what() string {
+	return manifest.GivenUp{Protection: g.Protection, Platform: g.Platform}.String()
 }
 
 // summary is what list says of a tool, and what show starts with.
@@ -139,8 +148,10 @@ func summarise(name string, entry manifest.Tool, locked lockfile.Tool, platforms
 		Locked: locked.Resolves(entry, platforms), Unsealed: entry.Unsealed,
 	}
 
-	for _, protection := range slices.Sorted(maps.Keys(entry.OptOut)) {
-		said.GivesUp = append(said.GivesUp, givenUp{Protection: protection, Reason: entry.OptOut[protection]})
+	for _, each := range entry.GivenUp() {
+		said.GivesUp = append(said.GivesUp, givenUp{
+			Protection: each.Protection, Platform: each.Platform, Reason: each.Reason,
+		})
 	}
 
 	// What the lock says was verified counts only for the decision it was
@@ -284,7 +295,7 @@ func (s summary) line() string {
 	if len(s.GivesUp) > 0 {
 		protections := make([]string, len(s.GivesUp))
 		for i, each := range s.GivesUp {
-			protections[i] = each.Protection
+			protections[i] = each.what()
 		}
 
 		fields = append(fields, "gives up "+strings.Join(protections, ", "))
@@ -630,7 +641,7 @@ func (r showReport) lines() []string {
 	}
 
 	for _, each := range r.Tool.GivesUp {
-		lines = append(lines, "gives up\t"+each.Protection+": "+each.Reason)
+		lines = append(lines, "gives up\t"+each.what()+": "+each.Reason)
 	}
 
 	if r.Tool.Unsealed != "" {

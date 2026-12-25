@@ -360,10 +360,10 @@ func TestANameIsUnsealedByTheWordOfTheToolThatRunsItAlone(t *testing.T) {
 		other = "linux/amd64"
 	}
 
-	// A tool that provides greet too, in the file the rig publishes, and says
-	// it runs unsealed.
+	// A tool that provides greet too, in a file that is every platform's, and
+	// says it runs unsealed.
 	hail := func(more string) string {
-		file := "greet-" + host.OS() + "-" + host.Arch() + tooltest.Exe()
+		file := elsewhereScript
 
 		return `
 [tools.hail]
@@ -406,6 +406,7 @@ unsealed = "it serves whoever types it"
 			t.Parallel()
 
 			rigged := newRig(t)
+			rigged.publisher.Set("/greet/v1.0.0/"+elsewhereScript, []byte("#!/bin/sh\necho elsewhere\n"))
 			written(rigged)
 			rigged.must("lock")
 			rigged.must("allow")

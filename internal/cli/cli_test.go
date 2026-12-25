@@ -688,7 +688,8 @@ func TestAToolIsNotThereOnAPlatformItExcludes(t *testing.T) {
 
 	elsewhere := other(t, host)
 	file := "/absent/v1.0.0/absent-" + elsewhere.OS() + "-" + elsewhere.Arch()
-	rigged.publisher.Set(file, greeting(t))
+	// What elsewhere runs: this host's own program is refused there.
+	rigged.publisher.Set(file, []byte(program(t, elsewhere, greet)))
 
 	path := filepath.Join(rigged.project, manifest.Directory, manifest.File)
 

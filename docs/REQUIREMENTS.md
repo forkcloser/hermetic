@@ -235,7 +235,8 @@ already implies, asked before any typed name resolves to the project.
 - **U7b** A description can say, without a template language: that a tag carries a
   prefix (`go1.27.4`, `jq-1.8.2`); which tags are versions at all; that an asset is
   one file and not an archive; that one executable answers to many names; that a
-  platform runs another platform's build under emulation, which `show` reports.
+  platform runs programs built for another architecture of its system under
+  emulation, as a protection given up with a reason, which `list` and `show` report.
 - **U7c** On a forge, an asset pattern is matched against the release's own list of
   assets. Exactly one must match per platform; none or several is an error naming
   them.
@@ -514,7 +515,7 @@ provides = { fmt = "fmt" }
 hermetic init --platforms <list> [--system default|none] [--include <path>]…
 hermetic add [--global] <source> | <registry>:<alias>[@<version>] [--from <registry>] [--name <name>]
              [--signer <identity>] [--ref <ref>]
-             [--opt-out <protection>=<why>]… [--missing <record>=<why>]… [--exclude <platform>=<why>]…
+             [--opt-out <protection>[@<platform>]=<why>]… [--missing <record>=<why>]… [--exclude <platform>=<why>]…
 hermetic add <address> --version <version> [--name <name>] [evidence] […]
 hermetic add <address> --artifact --name <name> [--extract] [--version <version>] [evidence] […]
 hermetic update [<name>[@<version>]…] [--accept-signer] [--allow-downgrade] [--allow-replaced] [--no-cooldown]

@@ -207,7 +207,10 @@ synced, renamed, the directory synced.
     `none` for an asset that is the executable itself.
   - `provides` maps a name to a path, or a path to the list of names it answers to,
     for a multi-call executable with a hundred names.
-  - `run-as` maps a platform to the platform whose build it runs under emulation.
+  - A platform's table gives emulation up, with a reason (`opt-out.emulation`): the
+    platform then takes programs built for another architecture of its system, in
+    its own file or in the one its table names. Nothing else says that a platform
+    runs another's build.
 - **D12b. On a forge, an asset is found, not computed.** The pattern, which may hold
   `*`, is matched against the release's list of assets, and exactly one must match
   per platform (U7c). The lock records the name found. A release whose asset name
@@ -702,7 +705,7 @@ with the aqua-based hermetic today, and where each lands here. Read from limen a
 | limen's `pins.yaml` and `limen pins` fetch and verify archives by hand. | Artifacts (U9). |
 | Identities are tied to the exact tag (`release.yaml@refs/tags/{{.Version}}`). | `refs/tags/{version}` (V8b). |
 | cosign's releases are signed by a Google service account. | An account signer (V8). |
-| `coreutils` answers to 106 names; `rustup`, `docker` and `gtar` are second names for one file; `quint` and `rustup-init` are single files; Git for Windows is `tar.bz2`, with hard links and five links into `/proc`; quint has no Windows arm64 build. | D12: path to names, `unpack = "none"`, `tar.bz2`, `run-as`; D16: `outside-links`. |
+| `coreutils` answers to 106 names; `rustup`, `docker` and `gtar` are second names for one file; `quint` and `rustup-init` are single files; Git for Windows is `tar.bz2`, with hard links and five links into `/proc`; quint has no Windows arm64 build. | D12: path to names, `unpack = "none"`, `tar.bz2`, a platform's `opt-out.emulation`; D16: `outside-links`. |
 
 ### What is not served
 

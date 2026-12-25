@@ -46,6 +46,9 @@ type asked struct {
 	// exclude is the platforms the tool is not for, each with the reason.
 	exclude map[string]string
 	optOut  map[string]string
+	// platformOptOut is the protections given up for one platform, by the
+	// platform's name.
+	platformOptOut map[string]map[string]string
 	// address is the https URL of the file, when add is given one and no
 	// repository; artifact, that it is a file the project never runs, and
 	// extract that it is unpacked.
@@ -56,9 +59,47 @@ type asked struct {
 	evidence manifest.Authenticity
 }
 
+// giveUp reads what --opt-out says into the maps of what is asked: a
+// protection given up for the tool, or for one of its platforms, and why.
+func (a asked) giveUp(value string) error {
+	what, why, _ := strings.Cut(value, "=")
+	protection, target, scoped := strings.Cut(what, "@")
+
+	switch {
+	case slices.Contains(manifest.PlatformProtections(), protection):
+		if !scoped || strings.TrimSpace(why) == "" {
+			return fmt.Errorf("%w: --opt-out %s is given up for a platform, and says why: --opt-out"+
+				" %s@<platform>=\"<why>\"", errUsage, protection, protection)
+		}
+
+		if a.platformOptOut[target] == nil {
+			a.platformOptOut[target] = map[string]string{}
+		}
+
+		a.platformOptOut[target][protection] = why
+	case scoped:
+		return fmt.Errorf("%w: --opt-out %s: for one platform, a tool gives up one of %s",
+			errUsage, what, strings.Join(manifest.PlatformProtections(), ", "))
+	case slices.Contains(manifest.HostProtections(), protection):
+		return fmt.Errorf("%w: --opt-out %s: what is given up with a host is said in the manifest, once for "+
+			"the project: [opt-out.%s], then \"<host>\" = \"<why>\"", errUsage, protection, protection)
+	case !slices.Contains(manifest.Protections(), protection):
+		return fmt.Errorf("%w: --opt-out gives up one of %s, and %q is none",
+			errUsage, strings.Join(manifest.Protections(), ", "), protection)
+	case strings.TrimSpace(why) == "":
+		return fmt.Errorf("%w: --opt-out %s says why: --opt-out %s=\"<why>\"", errUsage, protection, protection)
+	default:
+		a.optOut[protection] = why
+	}
+
+	return nil
+}
+
 // readAdd reads the command line of add.
 func (a App) readAdd(arguments []string) (asked, error) {
-	read := asked{optOut: map[string]string{}, exclude: map[string]string{}}
+	read := asked{
+		optOut: map[string]string{}, exclude: map[string]string{}, platformOptOut: map[string]map[string]string{},
+	}
 
 	var bad error
 
@@ -77,20 +118,10 @@ func (a App) readAdd(arguments []string) (asked, error) {
 		})
 		set.StringVar(&read.ref, "ref", "", "the ref releases are built from, when not the release's tag")
 		addressed(set, &read)
-		set.Func("opt-out", "a protection given up, and why: <protection>=<why>", func(value string) error {
-			protection, why, _ := strings.Cut(value, "=")
-
-			switch {
-			case slices.Contains(manifest.HostProtections(), protection):
-				bad = fmt.Errorf("%w: --opt-out %s: what is given up with a host is said in the manifest, once for "+
-					"the project: [opt-out.%s], then \"<host>\" = \"<why>\"", errUsage, protection, protection)
-			case !slices.Contains(manifest.Protections(), protection):
-				bad = fmt.Errorf("%w: --opt-out gives up one of %s, and %q is none",
-					errUsage, strings.Join(manifest.Protections(), ", "), protection)
-			case strings.TrimSpace(why) == "":
-				bad = fmt.Errorf("%w: --opt-out %s says why: --opt-out %s=\"<why>\"", errUsage, protection, protection)
-			default:
-				read.optOut[protection] = why
+		set.Func("opt-out", "a protection given up, and why: <protection>=<why>, or for one platform:"+
+			" <protection>@<platform>=<why>", func(value string) error {
+			if err := read.giveUp(value); err != nil {
+				bad = err
 			}
 
 			return bad
@@ -184,6 +215,9 @@ func (a asked) checkedAt() (asked, error) {
 		return refuse("an artifact is named: --name <name>")
 	case a.artifact && len(a.exclude) > 0:
 		return refuse("an artifact is the same file on every platform: --exclude is for a tool")
+	case a.artifact && len(a.platformOptOut) > 0:
+		return refuse("an artifact is the same file on every platform, and none runs it: a platform's --opt-out is" +
+			" for a tool")
 	case !a.artifact && a.extract:
 		return refuse("--extract is for an artifact: a tool's file is unpacked as its name says")
 	case !a.artifact && a.version == "":
@@ -196,6 +230,28 @@ func (a asked) checkedAt() (asked, error) {
 	}
 
 	return a, nil
+}
+
+// givenUpFor writes into a tool's entry what the command line gives up for
+// one platform: each is a platform the tool is described for.
+func (a asked) givenUpFor(entry *manifest.Tool, described []platform.Platform) error {
+	for name, optOuts := range a.platformOptOut {
+		target, err := platform.Parse(name)
+		if err != nil || !slices.Contains(described, target) {
+			return fmt.Errorf("%w: --opt-out gives up for a platform the tool is described for, and %q is none",
+				errUsage, name)
+		}
+
+		if entry.Platform == nil {
+			entry.Platform = map[platform.Platform]manifest.Override{}
+		}
+
+		differs := entry.Platform[target]
+		differs.OptOut = optOuts
+		entry.Platform[target] = differs
+	}
+
+	return nil
 }
 
 // excluded is the platforms the command line says the tool is not for: each
@@ -287,6 +343,10 @@ func (a App) add(ctx context.Context, arguments []string) error {
 
 	added.Tool.Excluded = excluded
 
+	if err = read.givenUpFor(&added.Tool, added.Tool.For(from.Platforms)); err != nil {
+		return err
+	}
+
 	changed, err := manifest.Add(content, read.name, added.Tool)
 	if err != nil {
 		return err
@@ -367,8 +427,8 @@ func (a App) added(name string, added resolve.Added, resolver resolve.Resolver, 
 		a.sayf("  %s  signed by %s\n", kind, added.Signers[kind])
 	}
 
-	for _, protection := range slices.Sorted(maps.Keys(added.Tool.OptOut)) {
-		a.sayf("  gives up  %s: %s\n", protection, added.Tool.OptOut[protection])
+	for _, each := range added.Tool.GivenUp() {
+		a.sayf("  gives up  %s: %s\n", each, each.Reason)
 	}
 
 	if resolver.Age(added.Published.Since) < cooldown {
@@ -549,6 +609,10 @@ func (a asked) entryAt(ctx context.Context, resolver resolve.Resolver, from mani
 		}
 	}
 
+	if err = a.givenUpFor(&entry, entry.For(from.Platforms)); err != nil {
+		return manifest.Tool{}, err
+	}
+
 	return entry, nil
 }
 
@@ -572,7 +636,7 @@ func (a App) addedAt(read asked, from manifest.Manifest) {
 		a.sayf("  %s  verified, by the key named\n", kind)
 	}
 
-	for _, protection := range slices.Sorted(maps.Keys(entry.OptOut)) {
-		a.sayf("  gives up  %s: %s\n", protection, entry.OptOut[protection])
+	for _, each := range entry.GivenUp() {
+		a.sayf("  gives up  %s: %s\n", each, each.Reason)
 	}
 }
