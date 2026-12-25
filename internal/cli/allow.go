@@ -607,7 +607,7 @@ func (a App) shipped() string {
 
 	shipped := filepath.Join(filepath.Dir(self), file)
 
-	if info, err := xos.Stat(shipped); err != nil || !info.Mode().IsRegular() {
+	if info, err := os.Stat(shipped); err != nil || !info.Mode().IsRegular() {
 		return ""
 	}
 

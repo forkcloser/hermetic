@@ -157,7 +157,7 @@ func (s *Store) Unpack(
 
 	defer done()
 
-	work, err := xos.MkdirTemp(s.temporary(trees), "tree-")
+	work, err := os.MkdirTemp(s.temporary(trees), "tree-")
 	if err != nil {
 		return digest.Digest{}, fmt.Errorf("unpack %s: %w", blob, err)
 	}

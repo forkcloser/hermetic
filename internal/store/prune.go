@@ -242,7 +242,7 @@ func (s *Store) aside(kind string, name digest.Digest, path string) error {
 		}
 	}
 
-	aside, err := xos.MkdirTemp(s.temporary(kind), "pruned-")
+	aside, err := os.MkdirTemp(s.temporary(kind), "pruned-")
 	if err != nil {
 		return fmt.Errorf("remove %s from the store: %w", name, err)
 	}
