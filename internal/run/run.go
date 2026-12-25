@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -52,6 +53,11 @@ func Look(name string, environ []string) (string, error) {
 // follow dir in an environment's PATH, or in all of them when dir is not among
 // them; dir itself is never searched. It is what a name means to a caller once
 // the links in dir stand aside.
+//
+// A file the name was handed over to already, as the environment says of this
+// process ([Passing]), is passed over: it is a launcher that stood aside, of
+// this root or another, and found again it would hand the name back. PATH may
+// hold a links directory twice, around another root's.
 func After(name, dir string, environ []string) (string, error) {
 	entries := filepath.SplitList(lookup(environ, "PATH"))
 
@@ -63,13 +69,15 @@ func After(name, dir string, environ []string) (string, error) {
 		}
 	}
 
+	handed := tried(environ)
+
 	for _, entry := range entries {
 		if entry == "" || same(entry, dir) {
 			continue
 		}
 
 		for _, candidate := range candidates(name, environ) {
-			if file := filepath.Join(entry, candidate); runnable(file) {
+			if file := filepath.Join(entry, candidate); runnable(file) && !slices.Contains(handed, file) {
 				return file, nil
 			}
 		}
@@ -118,7 +126,8 @@ func own(base, name string) bool {
 	return strings.EqualFold(base, name) || strings.EqualFold(strings.TrimSuffix(base, filepath.Ext(base)), name)
 }
 
-// same reports whether two paths name one directory, by whatever links.
+// same reports whether two paths name one directory, or one file, by whatever
+// links.
 func same(one, other string) bool {
 	if filepath.Clean(one) == filepath.Clean(other) {
 		return true

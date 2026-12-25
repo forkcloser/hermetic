@@ -4,6 +4,7 @@ package run
 
 import (
 	"fmt"
+	"os"
 	"syscall"
 )
 
@@ -35,4 +36,11 @@ func File(file string, argv, environ []string) error {
 // command that ran: never here, where a command that runs takes the process.
 func Exited(error) (int, bool) {
 	return 0, false
+}
+
+// handed reports whether the process of a number handed over to this one with
+// nothing between: here a command takes the place of the process that runs
+// it, and keeps its number.
+func handed(by int) bool {
+	return by == os.Getpid()
 }

@@ -1,10 +1,12 @@
 package run_test
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -189,5 +191,267 @@ func TestInLooksInItsDirectoryAlone(t *testing.T) {
 	err := run.In(empty, []string{"tool"}, []string{"PATH=" + held})
 	if !errors.Is(err, run.ErrNotFound) {
 		t.Errorf("In a directory without the name = %v, want %v", err, run.ErrNotFound)
+	}
+}
+
+// handedBy is the number of the process whose word this one takes: its own,
+// which a command took the place of, and on Windows its parent's.
+func handedBy() int {
+	if runtime.GOOS == "windows" {
+		return os.Getppid()
+	}
+
+	return os.Getpid()
+}
+
+// another is the number of a process that did not hand over to this one.
+const another = 1
+
+// word is what the process of a number says a name was handed over to.
+func word(by int, taken bool, files ...string) string {
+	written := make([][]byte, 0, len(files))
+	for _, file := range files {
+		written = append(written, []byte(file))
+	}
+
+	said := map[string]any{"by": by, "files": written}
+	if taken {
+		said["taken"] = true
+	}
+
+	value, _ := json.Marshal(said)
+
+	return run.HandedVariable + "=" + string(value)
+}
+
+// told is an environment in which the process of a number says that a name
+// was handed over to files, with a PATH.
+func told(path string, by int, files ...string) []string {
+	return []string{"KEPT=1", word(by, false, files...), "PATH=" + path}
+}
+
+// took is [told], said as a launcher that took it for its own word says it.
+func took(path string, by int, files ...string) []string {
+	return []string{"KEPT=1", word(by, true, files...), "PATH=" + path}
+}
+
+// marks is how many times an environment says what a name was handed over to.
+func marks(environ []string) int {
+	times := 0
+
+	for _, entry := range environ {
+		if strings.HasPrefix(entry, run.HandedVariable+"=") {
+			times++
+		}
+	}
+
+	return times
+}
+
+// relayed is an environment as the process it is written for reads it: what
+// this process says in it is said by the one that hands over to the reader,
+// which on Windows is the reader's parent and not this process.
+func relayed(t *testing.T, environ []string) []string {
+	t.Helper()
+
+	var (
+		said struct {
+			By    int      `json:"by"`
+			Files [][]byte `json:"files"`
+		}
+		files []string
+		path  string
+	)
+
+	for _, entry := range environ {
+		if value, found := strings.CutPrefix(entry, run.HandedVariable+"="); found {
+			if err := json.Unmarshal([]byte(value), &said); err != nil || said.By != os.Getpid() {
+				t.Fatalf("%s: %v; want it said by this process", entry, err)
+			}
+		}
+
+		if value, found := strings.CutPrefix(entry, "PATH="); found {
+			path = value
+		}
+	}
+
+	for _, file := range said.Files {
+		files = append(files, string(file))
+	}
+
+	return told(path, handedBy(), files...)
+}
+
+// twoOnPath is two directories that each hold a command named tool, the files
+// and the PATH that lists them in that order.
+func twoOnPath(t *testing.T) (first, second, path string) {
+	t.Helper()
+
+	first, second = filepath.Join(t.TempDir(), tool("tool")), filepath.Join(t.TempDir(), tool("tool"))
+
+	for _, file := range []string{first, second} {
+		if err := os.WriteFile(file, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	return first, second, filepath.Dir(first) + string(os.PathListSeparator) + filepath.Dir(second)
+}
+
+func TestAfterPassesOverWhatTheNameWasHandedOverTo(t *testing.T) {
+	t.Parallel()
+
+	first, second, path := twoOnPath(t)
+	none := filepath.Join(t.TempDir(), "links")
+	environ := []string{"KEPT=1", "PATH=" + path}
+
+	if file, err := run.After("tool", none, environ); err != nil || file != first {
+		t.Fatalf("After, nothing handed over = %q, %v; want %q", file, err, first)
+	}
+
+	// What a launcher was told, and took, is not its next command; what it
+	// hands the name over to in turn is said after it.
+	environ = run.Started(first, told(path, handedBy(), first))
+	if file, err := run.After("tool", none, environ); err != nil || file != second || marks(environ) != 1 {
+		t.Errorf("After, the first handed over = %q, %v (%v); want %q", file, err, environ, second)
+	}
+
+	environ = run.Started(second, relayed(t, run.Passing(second, environ)))
+	if file, err := run.After("tool", none, environ); !errors.Is(err, run.ErrNotFound) || marks(environ) != 1 {
+		t.Errorf("After, both handed over = %q, %v (%v); want ErrNotFound", file, err, environ)
+	}
+
+	if !slices.Contains(environ, "KEPT=1") {
+		t.Errorf("a variable is lost: %v", environ)
+	}
+
+	// What no launcher took is no word to this process: a file another
+	// process handed over, and one this process says it hands over.
+	for name, environ := range map[string][]string{
+		"another process handed over": told(path, another, first, second),
+		"this process hands over":     run.Passing(first, []string{"PATH=" + path}),
+	} {
+		if file, err := run.After("tool", none, environ); err != nil || file != first {
+			t.Errorf("After, files %s = %q, %v; want %q", name, file, err, first)
+		}
+	}
+}
+
+func TestALauncherTakesTheWordWhenTheLastFileIsItsOwn(t *testing.T) {
+	t.Parallel()
+
+	first, second, path := twoOnPath(t)
+	none := filepath.Join(t.TempDir(), "links")
+
+	type shape struct {
+		environ []string
+		self    string
+		// kept is whether the launcher takes what it was told, and next the
+		// command it then finds.
+		kept bool
+		next string
+	}
+
+	shapes := map[string]shape{
+		"whose file is the last handed over to": {told(path, handedBy(), first), first, true, second},
+		// A command that is no launcher started this one in its own place,
+		// under whatever argv[0]: it was the last file, and this is another.
+		"whose file is not the last, which a program is": {told(path, handedBy(), first), second, false, first},
+		"whose file is an earlier one":                   {told(path, handedBy(), first, second), first, false, first},
+		"that cannot say its own file":                   {told(path, handedBy(), first), "", false, first},
+		// No file has the empty name, and the directory a process is in is
+		// not the file it runs: neither is what such a launcher is.
+		"that cannot say its own file, told of no name":     {told(path, handedBy(), first, ""), "", false, first},
+		"that cannot say its own file, told of where it is": {told(path, handedBy(), first, "."), "", false, first},
+		"told by a process that did not hand over":          {told(path, another, first), first, false, first},
+		"told by no process":                                {told(path, -1, first), first, false, first},
+		"told nothing of a file":                            {told(path, handedBy()), first, false, first},
+		"told in no form of hermetic's": {
+			[]string{run.HandedVariable + "=" + first, "PATH=" + path}, first, false, first,
+		},
+		"told nothing": {[]string{"PATH=" + path}, first, false, first},
+		"told twice": {
+			append(told(path, handedBy(), first), told(path, handedBy(), first)...), first, false, first,
+		},
+		"told what a launcher took already": {took(path, handedBy(), first), first, false, first},
+	}
+
+	// By whatever link: Windows makes one for who has the privilege to.
+	if link := filepath.Join(t.TempDir(), tool("tool")); os.Symlink(first, link) == nil {
+		shapes["whose file the last is a link to"] = shape{told(path, handedBy(), second, link), first, true, first}
+		shapes["whose file is a link to the last"] = shape{told(path, handedBy(), first), link, true, second}
+	}
+
+	for name, written := range shapes {
+		started := run.Started(written.self, written.environ)
+
+		times := 0
+		if written.kept {
+			times = 1
+		}
+
+		if file, err := run.After(
+			"tool",
+			none,
+			started,
+		); err != nil || file != written.next ||
+			marks(started) != times {
+			t.Errorf(
+				"a launcher %s: the next command is %q, %v, and it says %d times what it was told (%v); want %q, %d",
+				name,
+				file,
+				err,
+				marks(started),
+				started,
+				written.next,
+				times,
+			)
+		}
+	}
+}
+
+// A path is bytes, and the word says them as they are: one that is no text is
+// still the launcher's own file.
+func TestTheWordHoldsAPathThatIsNoText(t *testing.T) {
+	t.Parallel()
+
+	file := filepath.Join(string(filepath.Separator)+"links\xff\xfe", tool("tool"))
+
+	passed := relayed(t, run.Passing(file, []string{"PATH=" + filepath.Dir(file)}))
+	if started := run.Started(file, passed); marks(started) != 1 {
+		t.Errorf("a launcher whose file is %q, the last handed over to, dropped the word: %v", file, passed)
+	}
+}
+
+func TestHermeticTakesTheWordOfTheLauncherThatAsked(t *testing.T) {
+	t.Parallel()
+
+	first, second, path := twoOnPath(t)
+	none := filepath.Join(t.TempDir(), "links")
+
+	// The launcher took what it was told, and asks: on Windows this process
+	// is not its child, and its word is written as the parent's.
+	taken := run.Started(first, told(path, handedBy(), first))
+	if runtime.GOOS == "windows" {
+		taken = took(path, handedBy(), first)
+	}
+
+	asked := run.Asked(taken)
+	if file, err := run.After("tool", none, asked); err != nil || file != second || marks(asked) != 1 {
+		t.Errorf("asked by a launcher told of the first file: the next command is %q, %v (%v); want %q",
+			file, err, asked, second)
+	}
+
+	// A launcher that knows nothing of the word passes it on as it was
+	// written, for the launcher and not for hermetic; and no launcher asked.
+	for name, environ := range map[string][]string{
+		"a launcher that took nothing": told(path, handedBy(), first),
+		"no launcher":                  took(path, another, first),
+		"no process":                   took(path, 0, first),
+	} {
+		asked = run.Asked(environ)
+		if file, err := run.After("tool", none, asked); err != nil || file != first || marks(asked) != 0 {
+			t.Errorf("asked by %s: the next command is %q, %v (%v); want %q", name, file, err, asked, first)
+		}
 	}
 }

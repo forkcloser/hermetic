@@ -152,3 +152,25 @@ func TestRunStartsNoChildWhileAProgramIsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A compiled program runs a command of its script's where a variable is not
+// set, as the shell does for the same line: here itself, by its name, once.
+func TestACompiledProgramRunsACommandOnce(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	program := filepath.Join(dir, "again"+tooltest.Exe())
+	tooltest.Write(t, program, tooltest.Compiled(t,
+		"#!/bin/sh\n[ -n \"$ONCE\" ] || ONCE=1 again\necho \"ran${ONCE:-, the first}\"\n"))
+
+	var said bytes.Buffer
+
+	command := exec.CommandContext(t.Context(), program)
+
+	command.Env = append(os.Environ(), "ONCE=", "PATH="+dir)
+	command.Stdout, command.Stderr = &said, &said
+
+	if err := tooltest.Run(command); err != nil || said.String() != "ran1\nran, the first\n" {
+		t.Errorf("the program said %q (%v); want itself run once, then its own line", said.String(), err)
+	}
+}

@@ -353,6 +353,12 @@ What is there, and holds:
   outside any project, and hermetic says so at each call. So do they after
   `hermetic disallow`. Outside any project a name runs the global manifest's
   tool when that manifest provides it, and otherwise what comes next on `PATH`.
+  What comes next is the first command that is no link of hermetic's: another
+  root's link for the name, or a link made to one, hands it on in turn, and the
+  name is not found when nothing else is there. That command is started with
+  one variable more than its caller's environment, `_HERMETIC_HANDED`, by which
+  the links tell one another what the name was handed over to already; it is
+  no setting, and what the command starts inherits it as any variable.
   `exec` needs no approval.
 - A name is linked as soon as a command works on its project (`add`, `lock`,
   `update`, `install`), before anyone allows it: a link decides nothing, and a

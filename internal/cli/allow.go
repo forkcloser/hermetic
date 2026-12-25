@@ -643,12 +643,16 @@ func (a App) shipped() string {
 // next runs a command as what follows a links directory on the caller's PATH,
 // in the caller's own environment: the name is nobody's here.
 func (a App) next(links string, command []string) error {
-	file, err := run.After(command[0], links, a.Environ)
+	// What the launcher that asked was told of the name: the files it was
+	// handed over to already are not the next command.
+	environ := run.Asked(a.Environ)
+
+	file, err := run.After(command[0], links, environ)
 	if err != nil {
 		return err
 	}
 
-	return run.File(file, byPath(file, command), a.Environ)
+	return run.File(file, byPath(file, command), run.Passing(file, environ))
 }
 
 // byPath is a command as its file is started for it when the command's name
