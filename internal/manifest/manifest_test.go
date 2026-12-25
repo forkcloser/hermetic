@@ -155,6 +155,8 @@ func TestParseRefuses(t *testing.T) {
 		"a newer schema":                     {with("schema = 1", "schema = 2"), manifest.ErrNewer},
 		"an unknown key":                     {with("schema = 1", "schema = 1\nsystem-path = false"), manifest.ErrInvalid},
 		"an unknown key of a tool":           {with(`version = "v1.4.2"`, "version = \"v1.4.2\"\nsealed = false"), manifest.ErrInvalid},
+		"a key in another case":              {with(`pass-env = ["GITHUB_TOKEN"]`, `Pass-Env = ["GITHUB_TOKEN"]`), manifest.ErrInvalid},
+		"an include that is a table":         {valid + "\n[include]\npath = \"base.toml\"\n", manifest.ErrInvalid},
 		"a tool unsealed for no reason":      {with(`version = "v1.4.2"`, "version = \"v1.4.2\"\nunsealed = \" \""), manifest.ErrInvalid},
 		"a tool unsealed by a switch":        {with(`version = "v1.4.2"`, "version = \"v1.4.2\"\nunsealed = true"), manifest.ErrInvalid},
 		"a value of the wrong type":          {with(`pass-env = ["GITHUB_TOKEN"]`, `pass-env = "GITHUB_TOKEN"`), manifest.ErrInvalid},

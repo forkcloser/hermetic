@@ -169,6 +169,7 @@ func TestParseRefuses(t *testing.T) {
 		"not TOML":                    "schema = ",
 		"another schema":              replaced("schema = 1", "schema = 2"),
 		"an unknown key":              replaced("schema = 1", "schema = 1\nextra = true"),
+		"a key in another case":       replaced("schema = 1", "Schema = 1"),
 		"no version":                  replaced(`version = "v1.4.2"`, `version = ""`),
 		"an outside link that climbs": replaced(`outside-links = ["dev/fd", "etc/mtab"]`, `outside-links = ["../dev/fd"]`),
 		"a malformed decision":        replaced(`decision = "sha256:`, `decision = "sha512:`),

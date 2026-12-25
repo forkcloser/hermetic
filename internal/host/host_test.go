@@ -44,6 +44,7 @@ func TestParseRefuses(t *testing.T) {
 		"no schema":                 `pass-env = ["HOME"]`,
 		"another schema":            "schema = 2",
 		"an unknown key":            "schema = 1\nmirrors = []",
+		"a key in another case":     "Schema = 1",
 		"a name that is not one":    "schema = 1\npass-env = [\"A B\"]",
 		"a star that is not last":   "schema = 1\npass-env = [\"A*B\"]",
 		"every variable":            "schema = 1\npass-env = [\"*\"]",

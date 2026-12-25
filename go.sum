@@ -44,8 +44,8 @@ go.farcloser.world/filesystem v0.1.0 h1:ZoG7Z6DYrd+8Mgcyrtet/7JT19x1511sgwJUnJ4D
 go.farcloser.world/filesystem v0.1.0/go.mod h1:15rVO8DumlyxFZ/Ui+QPokvfZYmRcFiI+zNyX6pvWwU=
 go.farcloser.world/integrity v1.0.0-rc.1 h1:h0e52GJlCPEDMbfkUSLtSSxRxzuncR2UMxHroTGqmzc=
 go.farcloser.world/integrity v1.0.0-rc.1/go.mod h1:hwY1PRCdATliXg5VZcOhWAGMKYuhLF/EReWL4K0FTuE=
-go.farcloser.world/toml v0.0.0-20261224195032-eb3b04963eee h1:E5qWylme1hJFyw3fkl1DqvsOsspobiLzYDobFhmERfg=
-go.farcloser.world/toml v0.0.0-20261224195032-eb3b04963eee/go.mod h1:+zobbkDx0gIeTxafA5sLM4XHj1FGHsk2w6lxjV4j1C0=
+go.farcloser.world/toml v0.0.0-20261225052635-2b2d312973c8 h1:dUEwSeL9Rb+d9CdZZHJ7ipXoy8taeYsnRYYKTCu/C0w=
+go.farcloser.world/toml v0.0.0-20261225052635-2b2d312973c8/go.mod h1:+zobbkDx0gIeTxafA5sLM4XHj1FGHsk2w6lxjV4j1C0=
 go.farcloser.world/trust v0.0.0-20261224231631-e24709c171af h1:jdVhvDLLbetgA0Cxmkbx9yV+5Pvm+UaL9j7J8YQ13Ug=
 go.farcloser.world/trust v0.0.0-20261224231631-e24709c171af/go.mod h1:BSqbDrZzE4Oy00JYsA7T4vizEF0j1plUqMuFeitAux0=
 go.farcloser.world/xhttp v0.1.0 h1:qEFRFbk/RVsUBxi0oXsLgl8DazWQH0wdnuF8LWjQdRE=
