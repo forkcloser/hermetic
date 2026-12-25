@@ -11,6 +11,7 @@ package fetch
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -33,6 +34,10 @@ var (
 	// ErrTransport is the error for a request that could not be made under the
 	// transport's rules.
 	ErrTransport = errors.New("transport refused")
+	// ErrUnanswered is the error for a request no server answered, or answered
+	// to the end: no connection could be made, or the one made ended before
+	// the answer did.
+	ErrUnanswered = errors.New("not answered")
 	// ErrStatus is the error for a request the server did not answer with the
 	// content. One the server says it does not have is [fs.ErrNotExist] as well.
 	ErrStatus = errors.New("unexpected status")
@@ -250,9 +255,10 @@ func (r *refusal) Unwrap() []error {
 
 // interruption is a handshake the connection ended, with a host held to a
 // level that does not take whatever a host has. Nothing says whose doing it
-// was, so it stays the failure of the network it may be, and is no
-// [ErrTransport]: but a host that offers nothing the level accepts may hang up
-// where another refuses, and the error says what the manifest can do then.
+// was, so it stays the failure of the network it may be, [ErrUnanswered], and
+// is no [ErrTransport]: but a host that offers nothing the level accepts may
+// hang up where another refuses, and the error says what the manifest can do
+// then.
 type interruption struct {
 	host  string
 	level Level
@@ -265,8 +271,8 @@ func (i *interruption) Error() string {
 		i.host, i.err, i.level, lesser(i.level, i.host))
 }
 
-func (i *interruption) Unwrap() error {
-	return i.err
+func (i *interruption) Unwrap() []error {
+	return []error{ErrUnanswered, i.err}
 }
 
 // Get requests what is at address, an https URL, and returns its content, which
@@ -294,7 +300,7 @@ func (c *Client) Get(ctx context.Context, address string) (io.ReadCloser, error)
 
 	switch response.StatusCode {
 	case http.StatusOK:
-		return response.Body, nil
+		return &answer{ReadCloser: response.Body, host: parsed.Host}, nil
 	case http.StatusNotFound:
 		_ = response.Body.Close()
 
@@ -309,6 +315,40 @@ func (c *Client) Get(ctx context.Context, address string) (io.ReadCloser, error)
 
 		return nil, fmt.Errorf("%w: %s answered %s", ErrStatus, address, response.Status)
 	}
+}
+
+// answer is the content of a response, whose read fails as a request does: one
+// that stops before its end was not answered.
+type answer struct {
+	io.ReadCloser
+
+	host string
+}
+
+func (a *answer) Read(into []byte) (int, error) {
+	read, err := a.ReadCloser.Read(into)
+
+	switch {
+	case err == nil, errors.Is(err, io.EOF), errors.Is(err, context.Canceled):
+		return read, err //nolint:wrapcheck // the end, or the caller's own cancellation, as it is.
+	default:
+		return read, fmt.Errorf("%w in full by %s: %w", ErrUnanswered, a.host, err)
+	}
+}
+
+// Failed reports whether err is a request that failed, whatever ended it:
+// offline, refused by the transport, answered with a status, not answered, or
+// given up by its caller. Such an error says nothing of what was asked for.
+func Failed(err error) bool {
+	for _, cause := range []error{
+		ErrOffline, ErrTransport, ErrStatus, ErrUnanswered, context.Canceled, context.DeadlineExceeded,
+	} {
+		if errors.Is(err, cause) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // limit says whether a response refuses a caller that asked too much, and when
@@ -386,7 +426,19 @@ func explain(err error, host string) error {
 		return fmt.Errorf("%w: %w", ErrTransport, err)
 	case errors.Is(err, xhttp.ErrOffline):
 		return fmt.Errorf("%w: %w", ErrOffline, err)
-	default:
+	case errors.Is(err, context.Canceled):
+		// The caller gave up: no server failed to answer.
 		return fmt.Errorf("get from %s: %w", host, err)
+	case untrusted(err):
+		return fmt.Errorf("%w: the certificate of %s is not trusted: %w", ErrTransport, host, err)
+	default:
+		return fmt.Errorf("%w by %s: %w", ErrUnanswered, host, err)
 	}
+}
+
+// untrusted reports a server whose certificate was not accepted.
+func untrusted(err error) bool {
+	_, refused := errors.AsType[*tls.CertificateVerificationError](err)
+
+	return refused
 }

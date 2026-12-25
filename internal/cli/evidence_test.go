@@ -1,7 +1,12 @@
 package cli_test
 
 import (
+	"bytes"
+	"context"
+	"crypto/tls"
 	"errors"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -163,7 +168,9 @@ func TestLockRefusesEvidenceThatDoesNotHold(t *testing.T) {
 		authenticity func(rig) string
 		serve        func(*testing.T, *releasetest.Server)
 		says         string
-		status       int
+		// unsaid is what a refusal that is no verdict on the tool leaves out.
+		unsaid string
+		status int
 	}{
 		"no evidence named, and none given up": {
 			authenticity: func(rig) string { return "" },
@@ -223,6 +230,7 @@ func TestLockRefusesEvidenceThatDoesNotHold(t *testing.T) {
 				publisher.Set(signaturePath, nil)
 			},
 			says:   "404",
+			unsaid: "nothing authenticates",
 			status: cli.ExitNetwork,
 		},
 		"evidence named, and given up": {
@@ -245,6 +253,124 @@ func TestLockRefusesEvidenceThatDoesNotHold(t *testing.T) {
 			if ran.status != test.status || !strings.Contains(ran.stderr, test.says) {
 				t.Fatalf("lock exited %d, saying:\n%s\nwant exit %d and a refusal that says %q",
 					ran.status, ran.stderr, test.status, test.says)
+			}
+
+			if test.unsaid != "" && strings.Contains(ran.stderr, test.unsaid) {
+				t.Errorf("lock says %q of a request that failed:\n%s", test.unsaid, ran.stderr)
+			}
+
+			if _, err := os.Stat(filepath.Join(rigged.project, manifest.Directory, "hermetic.lock")); err == nil {
+				t.Error("a lock was written")
+			}
+		})
+	}
+}
+
+// A request for evidence that failed is no verdict on the tool: the refusal
+// names the kind of evidence and what became of the request, with the status
+// of that, and does not say that nothing authenticates the tool. The evidence
+// is at a server of its own, so that the tool's file is fetched and the
+// request that fails is the one for the bundle.
+func TestARequestForEvidenceThatFailsIsNoVerdict(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		fail func(t *testing.T, evidence *releasetest.Server, giveUp func())
+		// offering is the key exchanges the evidence server agrees on, any
+		// when none is named.
+		offering []tls.CurveID
+		says     string
+		status   int
+	}{
+		"a bundle the server does not have": {
+			fail: func(_ *testing.T, evidence *releasetest.Server, _ func()) {
+				evidence.Set(signaturePath, nil)
+			},
+			says:   "404",
+			status: cli.ExitNetwork,
+		},
+		"a server that fails": {
+			fail: func(_ *testing.T, evidence *releasetest.Server, _ func()) {
+				evidence.Handle(signaturePath, func(writer http.ResponseWriter, _ *http.Request) {
+					writer.WriteHeader(http.StatusBadGateway)
+				})
+			},
+			says:   "502",
+			status: cli.ExitNetwork,
+		},
+		"a server that hangs up": {
+			fail: func(_ *testing.T, evidence *releasetest.Server, _ func()) {
+				evidence.HangUp()
+			},
+			says:   "ended during the TLS handshake",
+			status: cli.ExitNetwork,
+		},
+		"a server with less than the level it is held to": {
+			offering: []tls.CurveID{tls.X25519},
+			says:     "refused TLS 1.3 with a post-quantum hybrid key exchange",
+			status:   cli.ExitNetwork,
+		},
+		"a bundle cut short": {
+			fail: func(_ *testing.T, evidence *releasetest.Server, _ func()) {
+				evidence.Handle(signaturePath, func(writer http.ResponseWriter, _ *http.Request) {
+					// More is announced than is sent: the server ends the
+					// connection where the handler returns.
+					writer.Header().Set("Content-Length", "4096")
+					_, _ = writer.Write([]byte("{"))
+				})
+			},
+			says:   "not answered in full",
+			status: cli.ExitNetwork,
+		},
+		"a command given up while it waits": {
+			fail: func(_ *testing.T, evidence *releasetest.Server, giveUp func()) {
+				evidence.Handle(signaturePath, func(_ http.ResponseWriter, request *http.Request) {
+					giveUp()
+					<-request.Context().Done()
+				})
+			},
+			says:   "context canceled",
+			status: cli.ExitFailure,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			rigged := signedRig(t)
+			evidence := releasetest.ServeOffering(t, map[string][]byte{
+				checksumsPath: verifytest.Read(t, verifytest.Checksums),
+				signaturePath: verifytest.Read(t, verifytest.Signature),
+			}, test.offering...)
+
+			rigged.signed("\n[tools.sbom.authenticity.sigstore]\nbundle = \"" + evidence.URL + signaturePath +
+				"\"\nchecksums = \"" + evidence.URL + checksumsPath + "\"\n" + identity())
+
+			ctx, giveUp := context.WithCancel(t.Context())
+			defer giveUp()
+
+			if test.fail != nil {
+				test.fail(t, evidence, giveUp)
+			}
+
+			var stderr bytes.Buffer
+
+			status := here(ctx, cli.App{
+				Args: []string{"lock"}, Environ: rigged.environ(), Dir: rigged.project, Executable: os.Args[0],
+				Stdout: io.Discard, Stderr: &stderr, Roots: rigged.publisher.Roots,
+				GitHub: rigged.publisher.URL, GitHubWeb: rigged.publisher.URL, Now: rigged.now,
+				TrustRoot:       verifytest.Read(t, verifytest.TrustRoot),
+				GitHubTrustRoot: verifytest.Read(t, verifytest.GitHubTrustRoot),
+			})
+
+			said := stderr.String()
+
+			if status != test.status || !strings.Contains(said, ": sigstore: ") || !strings.Contains(said, test.says) {
+				t.Errorf("lock exited %d, saying:\n%s\nwant exit %d, and a refusal that names sigstore and says %q",
+					status, said, test.status, test.says)
+			}
+
+			if strings.Contains(said, "nothing authenticates") {
+				t.Errorf("lock says that nothing authenticates the tool, of a request that failed:\n%s", said)
 			}
 
 			if _, err := os.Stat(filepath.Join(rigged.project, manifest.Directory, "hermetic.lock")); err == nil {

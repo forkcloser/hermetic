@@ -300,7 +300,7 @@ func status(err error) int {
 		return ExitStale
 	case among(fetch.ErrOffline):
 		return ExitOffline
-	case among(fetch.ErrTransport, fetch.ErrStatus):
+	case among(fetch.ErrTransport, fetch.ErrStatus, fetch.ErrUnanswered):
 		return ExitNetwork
 	case among(resolve.ErrUnverified, resolve.ErrReplaced, verify.ErrEvidence, verify.ErrIdentity, verify.ErrTrust,
 		store.ErrMismatch, store.ErrCorrupt, prepare.ErrTree, ErrOptOuts):

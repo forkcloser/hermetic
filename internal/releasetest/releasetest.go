@@ -14,9 +14,11 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -81,8 +83,12 @@ type Server struct {
 	// own is told to trust.
 	Certificate []byte
 
+	// silent is set once the server hangs up on whoever connects.
+	silent atomic.Bool
+
 	mutex          sync.Mutex
 	assets         map[string][]byte
+	answers        map[string]http.HandlerFunc
 	requests       map[string]int
 	authorizations map[string]string
 }
@@ -102,7 +108,8 @@ func ServeOffering(t *testing.T, assets map[string][]byte, exchanges ...tls.Curv
 
 	served := &Server{
 		assets: map[string][]byte{}, requests: map[string]int{}, authorizations: map[string]string{},
-		Roots: x509.NewCertPool(),
+		answers: map[string]http.HandlerFunc{},
+		Roots:   x509.NewCertPool(),
 	}
 
 	maps.Copy(served.assets, assets)
@@ -110,6 +117,11 @@ func ServeOffering(t *testing.T, assets map[string][]byte, exchanges ...tls.Curv
 	server := httptest.NewUnstartedServer(http.HandlerFunc(served.answer))
 	server.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)
 	server.TLS = &tls.Config{CurvePreferences: exchanges, MinVersion: tls.VersionTLS12}
+	server.Config.ConnState = func(connection net.Conn, state http.ConnState) {
+		if state == http.StateNew && served.silent.Load() {
+			_ = connection.Close()
+		}
+	}
 	server.StartTLS()
 	t.Cleanup(server.Close)
 
@@ -118,6 +130,22 @@ func ServeOffering(t *testing.T, assets map[string][]byte, exchanges ...tls.Curv
 	served.Certificate = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
 
 	return served
+}
+
+// HangUp makes the server end every connection made to it from now on, before
+// a word of it. It keeps its address, which a server that stopped would leave
+// to the next one started.
+func (s *Server) HangUp() {
+	s.silent.Store(true)
+}
+
+// Handle makes the server answer a path as handler does, whatever content the
+// path has.
+func (s *Server) Handle(path string, handler http.HandlerFunc) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+
+	s.answers[path] = handler
 }
 
 // Set changes what the server answers a path with; nil content removes it.
@@ -234,7 +262,14 @@ func (s *Server) answer(writer http.ResponseWriter, request *http.Request) {
 	s.requests[request.URL.Path]++
 	s.authorizations[request.URL.Path] = request.Header.Get("Authorization")
 	content, found := s.assets[request.URL.Path]
+	answered := s.answers[request.URL.Path]
 	s.mutex.Unlock()
+
+	if answered != nil {
+		answered(writer, request)
+
+		return
+	}
 
 	if !found {
 		http.NotFound(writer, request)
