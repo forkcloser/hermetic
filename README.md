@@ -151,14 +151,20 @@ What is there, and holds:
   the decision.
 - **A CMS signature is evidence too**, the detached `.sig` a vendor signs with a
   code-signing certificate: `authenticity.cms = { signature = "{url}.sig",
-  organization = "…", common-name = "…", fingerprint = "<SHA-256 of the root>" }`.
-  The signer's certificate must be for code signing, valid on the day of the
-  lock, chain to the root pinned, and name that organization and that name
-  exactly: a public authority's root vouches for all its customers, so the
-  subject is who signed. `root` is where the root certificate is, when the
-  signature does not carry it, and is transport as a key block is. The system's
-  certificate store is never read. A certificate lasts a year or three: with
-  `timestamp = { fingerprint = "<SHA-256 of the timestamp authority's root>" }`
+  organization = "…", common-name = "…", fingerprint = "<SHA-256 of a
+  certificate of the authority>" }`. The certificate pinned is the only one
+  trusted, and nothing above it is read: the authority's root, or one of its
+  intermediates, which is the narrower pin. The signer's certificate must be
+  for code signing, valid on the day of the lock, chain to the certificate
+  pinned, and name that organization and that name exactly: a public authority
+  vouches for all its customers, so the subject is who signed. `root` is where
+  the certificate pinned is, when the
+  signature does not carry it, and is transport as a key block is: an
+  authority that serves its root over http alone is pinned by the intermediate
+  the signature carries, with no `root`. The system's certificate store is
+  never read. A certificate lasts a year or three: with
+  `timestamp = { fingerprint = "<SHA-256 of a certificate of the timestamp
+  authority>" }`
   (and its `root`, when the timestamp does not carry it), the certificate is
   held to the time that authority says the signature was made (RFC 3161)
   instead of the day of the lock, and a signature it did not date is refused.

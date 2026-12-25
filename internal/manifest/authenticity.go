@@ -28,9 +28,9 @@ const (
 	// released the file, and nothing of how it was built.
 	EvidenceOpenPGP = "openpgp"
 	// EvidenceCMS is a detached CMS signature the publisher serves, by a
-	// code-signing certificate the entry names by its subject, under a root
-	// the entry pins by its fingerprint. It says who released the file, and
-	// nothing of how it was built.
+	// code-signing certificate the entry names by its subject, under a
+	// certificate of its authority the entry pins by its fingerprint. It says
+	// who released the file, and nothing of how it was built.
 	EvidenceCMS = "cms"
 	// EvidenceRelease is what GitHub itself states of a release it holds
 	// immutable: that the file is one of the release with the entry's tag, of
@@ -90,11 +90,13 @@ type CMS struct {
 	// Organization and CommonName are the signer's certificate's subject: the
 	// organization its authority vouches for, and the name it gave it.
 	Organization, CommonName string
-	// Root, when set, is where the authority's root certificate is. It is
-	// transport: one from anywhere serves when it has Fingerprint, and none is
-	// needed when the signature carries it.
+	// Root, when set, is where the certificate pinned is. It is transport: one
+	// from anywhere serves when it has Fingerprint, and none is needed when
+	// the signature carries it.
 	Root string
-	// Fingerprint is the root's: its SHA-256, 64 hexadecimal digits, small.
+	// Fingerprint is the SHA-256, 64 hexadecimal digits, small, of the one
+	// certificate trusted, which the signer's chain ends at: the authority's
+	// root, or one of its intermediates.
 	Fingerprint string
 	// Timestamp, when set, is the authority trusted to say when the signature
 	// was made. The signer's certificate is then held to that time and not to
@@ -102,12 +104,13 @@ type CMS struct {
 	Timestamp *Authority
 }
 
-// Authority is a timestamp authority, by the root it is under.
+// Authority is a timestamp authority, by the certificate it is under.
 type Authority struct {
-	// Root, when set, is where the authority's root certificate is, as
-	// transport; none is needed when the timestamp carries it.
+	// Root, when set, is where the certificate pinned is, as transport; none
+	// is needed when the timestamp carries it.
 	Root string
-	// Fingerprint is the root's: its SHA-256, 64 hexadecimal digits, small.
+	// Fingerprint is the SHA-256, 64 hexadecimal digits, small, of the one
+	// certificate trusted: the authority's root, or one of its intermediates.
 	Fingerprint string
 }
 
@@ -436,14 +439,15 @@ func checkCMS(where string, read cmsSigned) (CMS, error) {
 	if read.Organization == "" || read.CommonName == "" {
 		return CMS{}, fmt.Errorf(
 			"%w: %s names the signer by organization and common-name, both as its certificate writes them: "+
-				"a public authority's root alone vouches for every organization it sold a certificate to",
+				"a public authority vouches for every organization it sold a certificate to",
 			ErrInvalid, where,
 		)
 	}
 
 	if !sha256Hex.MatchString(read.Fingerprint) {
 		return CMS{}, fmt.Errorf(
-			"%w: %s.fingerprint = %q is not the SHA-256 of the authority's root certificate, 64 hexadecimal digits",
+			"%w: %s.fingerprint = %q is not the SHA-256 of a certificate, the authority's root or one of its "+
+				"intermediates: 64 hexadecimal digits",
 			ErrInvalid, where, read.Fingerprint,
 		)
 	}

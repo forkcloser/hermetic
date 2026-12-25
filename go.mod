@@ -8,7 +8,7 @@ require (
 	go.farcloser.world/filesystem v0.1.0
 	go.farcloser.world/integrity v1.0.0-rc.1
 	go.farcloser.world/toml v1.0.0-rc.1
-	go.farcloser.world/trust v0.1.0
+	go.farcloser.world/trust v0.1.1-0.20261225163332-45a38fea5226
 	go.farcloser.world/xhttp v0.1.0
 	go.farcloser.world/xos v1.0.0-rc.2
 )
