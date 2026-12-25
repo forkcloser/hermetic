@@ -596,6 +596,21 @@ https://github.com/forkcloser/hermetic/issues/184.
   xhttp also ends an exchange the server leaves silent for a minute, the
   read of a body included, and sends a credential to its host alone, never
   after a redirect from another.
+- A request that was not answered, or was answered 408, 500, 502, 503 or 504, is
+  sent again by xhttp's `retry`, four times at most, about half a second after
+  the first and twice as long after each: one such answer from a host that then
+  answers is not a failure of the command. A wait the host asks for with
+  `Retry-After` is made when it is eight seconds or less, and the answer is the
+  failure otherwise. A 429, and a 403 that says a limit is reached, are never
+  asked again: the host is left alone, and the error says when it answers. What
+  no attempt changes is not tried twice: a handshake refused, a certificate not
+  trusted, a redirect out of https, offline. The attempts are counted and their
+  sum is not bounded: each keeps the transport's own limits, so a host that
+  fails at once costs some seven seconds before the command fails, one that
+  asks for eight seconds each time thirty-two, one that leaves every handshake
+  silent nearly a minute, five times the ten seconds a handshake is given, and
+  one that takes every request and never answers some five minutes, five times
+  the minute its silence is given.
 - Downloads resume by range with a strong validator, so a file republished mid-way
   is an error and never a splice.
 - The forge client is small and hermetic's own: releases, assets, tags, repository

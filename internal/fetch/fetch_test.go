@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -219,19 +220,24 @@ func TestGetSaysWhatToWriteOfAHostThatHangsUp(t *testing.T) {
 		fetch.Classical: "[opt-out.tls-legacy]",
 		fetch.Legacy:    "",
 	} {
-		_, err := get(t, at(client, address, level), address)
+		// Each at once: a connection that ended is tried again, and waited for.
+		t.Run(level.String(), func(t *testing.T) {
+			t.Parallel()
 
-		switch {
-		case !errors.Is(err, fetch.ErrUnanswered) || errors.Is(err, fetch.ErrTransport):
-			t.Errorf("at the level %s: %v; want ErrUnanswered, and no ErrTransport", level, err)
-		case !strings.Contains(err.Error(), "ended during the TLS handshake") && written != "":
-			t.Errorf("at the level %s, the error does not say where the connection ended: %v", level, err)
-		case written != "" && (!strings.Contains(err.Error(), written) ||
-			!strings.Contains(err.Error(), `"`+host(address)+`" = "<why>"`)):
-			t.Errorf("at the level %s, the error does not say what to write: %v", level, err)
-		case written == "" && strings.Contains(err.Error(), "opt-out"):
-			t.Errorf("at the level %s, the error names something to write, and there is nothing: %v", level, err)
-		}
+			_, err := get(t, at(client, address, level), address)
+
+			switch {
+			case !errors.Is(err, fetch.ErrUnanswered) || errors.Is(err, fetch.ErrTransport):
+				t.Errorf("at the level %s: %v; want ErrUnanswered, and no ErrTransport", level, err)
+			case !strings.Contains(err.Error(), "ended during the TLS handshake") && written != "":
+				t.Errorf("at the level %s, the error does not say where the connection ended: %v", level, err)
+			case written != "" && (!strings.Contains(err.Error(), written) ||
+				!strings.Contains(err.Error(), `"`+host(address)+`" = "<why>"`)):
+				t.Errorf("at the level %s, the error does not say what to write: %v", level, err)
+			case written == "" && strings.Contains(err.Error(), "opt-out"):
+				t.Errorf("at the level %s, the error names something to write, and there is nothing: %v", level, err)
+			}
+		})
 	}
 }
 
@@ -428,6 +434,122 @@ func TestContentThatStopsAndARequestGivenUpAreRequestsThatFailed(t *testing.T) {
 	if fetch.Failed(nil) || fetch.Failed(fetch.ErrTooLong) || fetch.Failed(io.ErrUnexpectedEOF) {
 		t.Error("Failed says of what is no request's failure that it is one")
 	}
+}
+
+// A request a server failed for now is sent again, a bounded number of times,
+// and one a server answered is not: what it does not have, a limit it says is
+// reached, a wait it asks for that is longer than hermetic waits.
+func TestGetSendsAgainWhatAServerFailedForNow(t *testing.T) {
+	t.Parallel()
+
+	var mutex sync.Mutex
+
+	asked := map[string]int{}
+
+	// failing answers the status a path names, with the wait it asks for when
+	// it asks for one: "/503", "/503/8".
+	failing := func(writer http.ResponseWriter, path string) {
+		named, wait, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+
+		status, err := strconv.Atoi(named)
+		if err != nil {
+			status = http.StatusNotFound
+		}
+
+		if wait != "" {
+			writer.Header().Set("Retry-After", wait)
+		}
+
+		writer.WriteHeader(status)
+	}
+
+	served := serve(t, func(writer http.ResponseWriter, request *http.Request) {
+		mutex.Lock()
+		asked[request.URL.Path]++
+		times := asked[request.URL.Path]
+		mutex.Unlock()
+
+		path, passes := strings.CutPrefix(request.URL.Path, "/then-passes")
+
+		switch {
+		case passes && times > 2, path == "/503/8" && times > 1:
+			content(writer, request)
+		default:
+			failing(writer, path)
+		}
+	}, nil)
+
+	client := newFetch(t, fetch.Options{Roots: served.roots()})
+
+	times := func(path string) int {
+		mutex.Lock()
+		defer mutex.Unlock()
+
+		return asked[path]
+	}
+
+	for path, want := range map[string]struct {
+		read   string
+		err    error
+		asked  int
+		waited time.Duration
+	}{
+		// Each status sent again for, failed twice and then answered.
+		"/then-passes/408": {read: "the content", asked: 3},
+		"/then-passes/500": {read: "the content", asked: 3},
+		"/then-passes/502": {read: "the content", asked: 3},
+		"/then-passes/503": {read: "the content", asked: 3},
+		"/then-passes/504": {read: "the content", asked: 3},
+		"/503":             {err: fetch.ErrStatus, asked: 5},
+		// Eight seconds is the longest wait a server is given, and it is given.
+		"/503/8":   {read: "the content", asked: 2, waited: 8 * time.Second},
+		"/503/9":   {err: fetch.ErrStatus, asked: 1},
+		"/429":     {err: fetch.ErrLimited, asked: 1},
+		"/501":     {err: fetch.ErrStatus, asked: 1},
+		"/missing": {err: fs.ErrNotExist, asked: 1},
+	} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+
+			began := time.Now()
+
+			read, err := get(t, client, served.URL+path)
+			if read != want.read || !errors.Is(err, want.err) {
+				t.Errorf("Get = %q, %v; want %q, %v", read, err, want.read, want.err)
+			}
+
+			if sent := times(path); sent != want.asked {
+				t.Errorf("the server was asked %d times, want %d", sent, want.asked)
+			}
+
+			if waited := time.Since(began); waited < want.waited {
+				t.Errorf("answered after %s; want the %s the server asked for", waited, want.waited)
+			}
+		})
+	}
+
+	// What reads a host itself is carried the same way.
+	t.Run("the HTTP client", func(t *testing.T) {
+		t.Parallel()
+
+		const path = "/then-passes/502/for-a-reader-of-the-host"
+
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, served.URL+path, http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		response, err := client.HTTP().Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		_ = response.Body.Close()
+
+		if response.StatusCode != http.StatusOK || times(path) != 3 {
+			t.Errorf("answered %s after %d requests; want 200 after 3", response.Status, times(path))
+		}
+	})
 }
 
 func TestACredentialGoesToItsHostAlone(t *testing.T) {

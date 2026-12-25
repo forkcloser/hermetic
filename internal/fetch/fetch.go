@@ -7,6 +7,10 @@
 // less with, by name, is made at the level it names for that host, and no other
 // connection is: [Classical] or [Legacy]. A redirect is followed only to another
 // https URL, and the host it leads to is held to that host's own level.
+//
+// A request that was not answered, or that a server answered with a failure of
+// its own that may pass, is sent again a few times before it is a failure of
+// the caller's: see again.
 package fetch
 
 import (
@@ -157,12 +161,37 @@ func New(options Options) (*Client, error) {
 	} {
 		// The keys a server is known by are whatever the public web's
 		// authorities issue.
-		made.levels[level] = xhttp.Authorize(xhttp.NewTransport(xhttp.Config{
+		made.levels[level] = retry.NewTransport(xhttp.Authorize(xhttp.NewTransport(xhttp.Config{
 			TLS: accepted, Certificates: xhttp.AnyKeys, Roots: options.Roots, Offline: options.Offline,
-		}), credentials...)
+		}), credentials...), again())
 	}
 
 	return made.For(nil), nil
+}
+
+// again is when a request is sent again, and how long after: one that was not
+// answered, or was answered by a server that failed for now, four times at
+// most, about half a second after the first and twice as long after each.
+//
+// The attempts are counted and their sum is not: each one keeps the
+// transport's own limits, so five of them last five times as long against a
+// host that stays silent to the end of each.
+//
+// A 429 is not among the statuses: a host that says it was asked too much is
+// left alone and reported as [ErrLimited], with what it says of when.
+func again() retry.Options {
+	const (
+		retries = 4
+		longest = 8 * time.Second
+	)
+
+	return retry.Options{
+		Retries: retries, MaxBackoff: longest,
+		Statuses: []int{
+			http.StatusRequestTimeout, http.StatusInternalServerError, http.StatusBadGateway,
+			http.StatusServiceUnavailable, http.StatusGatewayTimeout,
+		},
+	}
 }
 
 // For is the client that holds each host named to the level named for it, and
