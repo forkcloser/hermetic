@@ -12,6 +12,8 @@ import (
 	"github.com/forkcloser/hermetic/internal/lockfile"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
+	"github.com/forkcloser/hermetic/internal/root"
+	"github.com/forkcloser/hermetic/internal/store/storetest"
 	"github.com/forkcloser/hermetic/internal/tooltest"
 )
 
@@ -368,5 +370,71 @@ func TestANameOfTheGlobalManifestIsRunWhereNoProjectRunsIt(t *testing.T) {
 
 	if gone := run(t, outside.project, asked, salute); gone != stood {
 		t.Errorf("the name, once removed from the global manifest: %+v; want %+v", gone, stood)
+	}
+}
+
+// A name typed through the links of one root by a caller that names another
+// root is answered by that other root, and where it runs nothing of that name,
+// by the next command after the link that was typed: not by that link again,
+// which the other root's own links directory, absent from PATH, does not lead
+// past.
+func TestANameTypedThroughAnotherRootsLinkStandsAside(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	outside := noProject(t, rigged)
+
+	links := filepath.Join(rigged.home, "bin")
+	salute := filepath.Join(links, "salute"+tooltest.Exe())
+
+	elsewhere := t.TempDir()
+	tooltest.Write(
+		t,
+		filepath.Join(elsewhere, "salute"+tooltest.Exe()),
+		tooltest.Program(t, "#!/bin/sh\necho elsewhere\n"),
+	)
+
+	saluting(t, rigged)
+	rigged.must("lock", "--global")
+
+	// Another root, which runs nothing.
+	other := t.TempDir()
+	storetest.Writable(t, other)
+
+	path := "PATH=" + links + string(os.PathListSeparator) + elsewhere + basePath()
+	// The links directory is one directory however PATH writes it, and however
+	// many times: the next command is past all of it.
+	written := map[string][]string{
+		"once":                    {links},
+		"twice":                   {links, links},
+		"twice, in two spellings": {links, filepath.Join(links, ".") + string(filepath.Separator)},
+	}
+
+	// Windows makes a symbolic link for who has the privilege to.
+	if linked := filepath.Join(t.TempDir(), "links"); os.Symlink(links, linked) == nil {
+		written["twice, once through a link to it"] = []string{links, linked}
+		written["through a link to it alone"] = []string{linked}
+	}
+
+	for how, entries := range written {
+		listed := strings.Join(append(entries, elsewhere), string(os.PathListSeparator)) + basePath()
+		naming := []string{asHermetic + "=1", root.HomeVariable + "=" + other, "HOME=" + other, "PATH=" + listed}
+
+		if stood := run(t, outside.project, naming, salute); stood != (outcome{0, "elsewhere\n", ""}) {
+			t.Errorf("the name, typed through the link of a root the caller does not name, its directory on PATH %s: "+
+				"%+v; want the next command", how, stood)
+		}
+	}
+
+	// Its own root still runs it.
+	owning := append([]string{asHermetic + "=1"}, rigged.environ(path)...)
+	if ran := run(
+		t,
+		outside.project,
+		owning,
+		salute,
+	); ran.status != 0 ||
+		!strings.HasPrefix(ran.stdout, "MODE=global") {
+		t.Errorf("the name, typed by a caller that names the link's root: %+v", ran)
 	}
 }

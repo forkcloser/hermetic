@@ -100,7 +100,9 @@ func launch(argv, environ []string) int {
 
 		return status(run.File(next, command, environ))
 	default:
-		asked := append([]string{"hermetic", "launch", name, "--"}, argv[1:]...)
+		// With the links directory the name was called through, which is not
+		// the one of the root hermetic reads when the caller names another.
+		asked := append([]string{"hermetic", "launch", "--after", root.Links, name, "--"}, argv[1:]...)
 
 		return status(run.File(root.Hermetic, asked, environ))
 	}
