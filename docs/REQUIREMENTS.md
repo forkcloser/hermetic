@@ -210,7 +210,8 @@ already implies, asked before any typed name resolves to the project.
   `install` and first use check integrity and host requirements only.
 - **V13** `verify --refetch` re-verifies from the sources; `verify --offline` from
   stored material and a stored trust root; `verify --no-opt-outs` fails on any
-  protection given up.
+  protection given up. A `verify` keeps nothing of what it fetched: the store holds
+  after it what it held before.
 - **V14** Nothing in the environment steers verification: trust roots and settings
   come only from hermetic and its root. `TUF_*`, `SIGSTORE_*`, `COSIGN_*` are ignored.
 

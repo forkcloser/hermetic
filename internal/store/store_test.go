@@ -445,6 +445,116 @@ func TestOpenLeavesWhatALiveWriterHolds(t *testing.T) {
 	}
 }
 
+// everything is every file and directory under the directories, by its path.
+func everything(t *testing.T, dirs ...string) []string {
+	t.Helper()
+
+	var found []string
+
+	for _, dir := range dirs {
+		err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
+			found = append(found, path)
+
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	return found
+}
+
+// A scratch store takes what is added to it, and none of it is ever the
+// store's: not while it lasts, when the store opened again sweeps what dead
+// writers left, and not once it is gone, when nothing is left of it. So it is
+// where the store keeps its blobs and its trees in one directory, and where it
+// keeps them in two.
+func TestAScratchStoreIsGoneWithWhatItHeld(t *testing.T) {
+	t.Parallel()
+
+	for name, apart := range map[string]bool{"one directory": false, "the blobs in a directory of their own": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			base := t.TempDir()
+			storetest.Writable(t, base)
+
+			places := store.Places{
+				Trees: filepath.Join(base, "store"), Blobs: filepath.Join(base, "store"),
+				Verified: filepath.Join(base, "verified"),
+			}
+			if apart {
+				places.Blobs = filepath.Join(base, "cache")
+			}
+
+			held, err := store.Open(places, store.Limits{})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			const before = "held before"
+
+			kept := digest.Of([]byte(before))
+			if _, err = held.PutBlob(t.Context(), strings.NewReader(before), kept, int64(len(before))); err != nil {
+				t.Fatal(err)
+			}
+
+			was := everything(t, base)
+
+			scratch, gone, err := held.Scratch(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			blob, _, err := scratch.AddBlob(t.Context(), strings.NewReader(targz(t, tool()...)))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			tree, err := scratch.Unpack(t.Context(), blob, store.FormatTarGz, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if _, found, looked := scratch.Blob(kept); found || looked != nil {
+				t.Errorf("the scratch store holds what the store held: %v, %v", found, looked)
+			}
+
+			// Its holder is at work: the sweep of an opening leaves it.
+			reopened, err := store.Open(places, store.Limits{})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := scratch.Executable(tree, "tool/bin/tool"); err != nil {
+				t.Errorf("the scratch store, the store opened again: %v", err)
+			}
+
+			for _, each := range []*store.Store{held, reopened} {
+				if _, found, err := each.Blob(blob); found || err != nil {
+					t.Errorf("the store holds a blob added to its scratch store: %v, %v", found, err)
+				}
+
+				if _, found, err := each.Tree(tree); found || err != nil {
+					t.Errorf("the store holds a tree unpacked in its scratch store: %v, %v", found, err)
+				}
+			}
+
+			gone()
+
+			if is := everything(t, base); !slices.Equal(is, was) {
+				t.Errorf("a scratch store that is gone left the store holding\n%s\nwant\n%s",
+					strings.Join(is, "\n"), strings.Join(was, "\n"))
+			}
+
+			if _, found, err := held.Blob(kept); !found || err != nil {
+				t.Errorf("the blob the store held: held %v, %v", found, err)
+			}
+		})
+	}
+}
+
 func TestReserve(t *testing.T) {
 	t.Parallel()
 

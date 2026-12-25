@@ -110,7 +110,8 @@ const usage = `usage:
   hermetic verify [--no-opt-outs] [<tool>…]
                                    resolve again from the sources, for every
                                    platform, and hold the result to the lock;
-                                   writes nothing
+                                   writes nothing, and leaves the store as it
+                                   found it
   hermetic install [--offline]     fetch what the lock names for this host
   hermetic exec [--offline] [--explain] -- <command> [<argument>…]
                                    run a command in the sealed environment

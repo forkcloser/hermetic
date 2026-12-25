@@ -2,15 +2,23 @@ package cli_test
 
 import (
 	"bytes"
+	"io/fs"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/forkcloser/hermetic/internal/cli"
 	"github.com/forkcloser/hermetic/internal/lockfile"
 	"github.com/forkcloser/hermetic/internal/manifest"
+	"github.com/forkcloser/hermetic/internal/root"
+	"github.com/forkcloser/hermetic/internal/store/storetest"
+	"github.com/forkcloser/hermetic/internal/tooltest"
 )
 
 func TestVerifyHoldsWhatASourceServesTodayToTheLock(t *testing.T) {
@@ -62,6 +70,150 @@ func TestVerifyHoldsWhatASourceServesTodayToTheLock(t *testing.T) {
 
 	if after, err := os.ReadFile(lockPath); err != nil || !bytes.Equal(after, locked) {
 		t.Errorf("verify wrote the lock: %v\n%s", err, after)
+	}
+}
+
+// stored is every file and directory of a root's store and of its records of
+// what it verified, by its path under the root.
+func stored(t *testing.T, home string) []string {
+	t.Helper()
+
+	var found []string
+
+	for _, dir := range []string{"store", "verified"} {
+		err := filepath.WalkDir(filepath.Join(home, dir), func(path string, _ fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+
+			under, err := filepath.Rel(home, path)
+			found = append(found, filepath.ToSlash(under))
+
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	return found
+}
+
+// verify looks at what the sources serve and keeps none of it: a root that held
+// the project's tools holds what it held, and one that held nothing holds
+// nothing, though the file was fetched for it.
+func TestVerifyLeavesTheStoreAsItFoundIt(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	before := stored(t, rigged.home)
+
+	rigged.must("verify")
+
+	if after := stored(t, rigged.home); !slices.Equal(after, before) {
+		t.Errorf("verify left the store holding\n%s\nwant what it held:\n%s",
+			strings.Join(after, "\n"), strings.Join(before, "\n"))
+	}
+
+	// Another root, whose store holds nothing.
+	empty := t.TempDir()
+	storetest.Writable(t, empty)
+
+	elsewhere := []string{root.HomeVariable + "=" + empty, "HOME=" + empty}
+	fetched := rigged.publisher.Requests(rigged.asset)
+
+	if verified := rigged.hermetic(elsewhere, "verify"); verified.status != 0 {
+		t.Fatalf("verify, in a root that holds nothing: %+v", verified)
+	}
+
+	if rigged.publisher.Requests(rigged.asset) == fetched {
+		t.Error("verify, in a root that holds nothing, did not fetch the file")
+	}
+
+	// A store that holds nothing is its directories and the files its locks
+	// are taken on.
+	for _, path := range stored(t, empty) {
+		info, err := os.Lstat(filepath.Join(empty, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if !info.IsDir() && !strings.HasSuffix(path, ".lock") || strings.HasPrefix(path, "store/tmp/") {
+			t.Errorf("verify left %s in a store that held nothing", path)
+		}
+	}
+}
+
+// A verify that is killed leaves what it had fetched to the next command that
+// opens the store, which removes it as it does what any writer left.
+func TestWhatAVerifyThatWasKilledLeftIsRemoved(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	trusted := filepath.Join(t.TempDir(), "publisher.pem")
+	if err := os.WriteFile(trusted, rigged.publisher.Certificate, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// The publisher takes the request for the file and never answers it: the
+	// verify is then in the middle of its check.
+	asked := make(chan struct{})
+
+	once := sync.OnceFunc(func() { close(asked) })
+
+	rigged.publisher.Handle(rigged.asset, func(_ http.ResponseWriter, request *http.Request) {
+		once()
+		<-request.Context().Done()
+	})
+
+	command := exec.CommandContext(t.Context(), os.Args[0], "verify")
+	command.Dir = rigged.project
+	command.Env = slices.Concat(rigged.environ(trusting+"="+trusted), []string{asHermetic + "=1"})
+
+	if err := tooltest.Start(command); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-asked:
+	case <-t.Context().Done():
+		t.Fatal("verify never asked for the file")
+	}
+
+	if err := command.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+
+	_ = command.Wait()
+
+	temporary := filepath.Join(rigged.home, "store", "tmp")
+
+	if left, err := os.ReadDir(temporary); err != nil || len(left) == 0 {
+		t.Fatalf("a verify killed at its check left %v in %s, %v; want its scratch store", left, temporary, err)
+	}
+
+	// The sweep is of the first command that finds the dead writer's lock free,
+	// and Windows gives back the locks of a process that ended in its own time,
+	// which may be after the process is seen to have ended.
+	for patience := time.Now().Add(time.Minute); ; {
+		rigged.must("install")
+
+		left, err := os.ReadDir(temporary)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if len(left) == 0 {
+			break
+		}
+
+		if time.Now().After(patience) {
+			t.Fatalf("the commands after a verify that was killed left %v in %s", left, temporary)
+		}
 	}
 }
 

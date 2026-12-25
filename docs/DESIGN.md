@@ -148,7 +148,9 @@ runs with its blob gone, so a cache emptied at any time takes nothing that is
 installed, and offline use (principle 10) ends only for a tree never unpacked here.
 Each of the two keeps a `tmp/` beside it, since they may be on two file systems and
 an entry is committed by a rename, and a `writers.lock` that whoever writes there
-holds. A sealed
+holds. What a `verify` fetches is a store of its own in those two, never an entry of
+this one, removed when the check ends, and by the next command when it was killed.
+A sealed
 environment carries `HERMETIC_HOME` when there is one, and otherwise the platform's
 own variables (`HOME`, the `XDG_*_HOME` ones, `%AppData%`, `%LocalAppData%`), so a
 command that calls hermetic finds the same root.

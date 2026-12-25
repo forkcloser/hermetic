@@ -90,18 +90,19 @@ func Writing() (written func()) {
 //
 //nolint:wrapcheck // the errors are the command's, as its Run gives them.
 func Run(command *exec.Cmd) error {
-	if err := start(command); err != nil {
+	if err := Start(command); err != nil {
 		return err
 	}
 
 	return command.Wait()
 }
 
-// start starts a child. It has become its own program when Start returns: no
-// file of this process is open in it past that.
+// Start starts a child, as its own Start does, while nothing holds [Writing]:
+// for a child the test does not wait the end of. It has become its own program
+// when Start returns: no file of this process is open in it past that.
 //
 //nolint:wrapcheck // the error is the command's, as its Start gives it.
-func start(command *exec.Cmd) error {
+func Start(command *exec.Cmd) error {
 	programs.Lock()
 	defer programs.Unlock()
 
