@@ -190,7 +190,8 @@ What is there, and holds:
 - **`hermetic verify` resolves again from the sources**, every platform, every
   piece of evidence, and holds the result to the lock: a publisher that replaced
   a released file, or a signature that no longer holds, fails it. It writes
-  nothing. `--no-opt-outs` fails on any protection a package gives up, and any
+  nothing, and keeps nothing: what it fetched for the check, every platform's,
+  is gone when it ends, and the store holds what it held. `--no-opt-outs` fails on any protection a package gives up, and any
   the project gives up with a host, naming each with its reason.
 - **The global manifest holds the machine's own tools.** It is `hermetic.toml` in
   the root's own directory (`$HERMETIC_HOME`, or the system's configuration
