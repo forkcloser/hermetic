@@ -78,7 +78,10 @@ Three kinds of file, three writers, no overlap:
   directory, the root's one directory when it has one, and the hermetic that wrote
   it. The launcher finds the file from its own, reading no variable to do so. A
   caller whose `HERMETIC_HOME` names another root is not answered from this one's
-  index: the launcher asks hermetic, which reads the root the caller names.
+  index: the launcher asks hermetic, which reads the root the caller names. It says
+  which links directory the name was typed through, its own root's: where the root
+  the caller names runs nothing of that name, the name is the next command after
+  that directory, the named root's own links being possibly nowhere on `PATH`.
 - **D4. hermetic owns its store, on the fleet's parts.** The store commits finished,
   checked, read-only entries, and trees as well as files. primordium's cache is a
   different component: it needs the digest before the first byte, where `lock`
@@ -301,7 +304,7 @@ over. No approval is involved (R9).
    R14). For a name of a tool that says `unsealed` (R5) the environment is the
    caller's own, whole, with the manifest's `env` on top, and the tool is
    started by its path in the tools directory, which that `PATH` does not hold.
-5. Not fresh, or absent: run `hermetic launch <name> -- <args>`, which prepares,
+5. Not fresh, or absent: run `hermetic launch --after <links> <name> -- <args>`, which prepares,
    writes the entry of every name the project provides, and runs the tool. For a
    project that is not allowed, or a name it does not provide, it writes an entry
    that says the name stands aside, says that the project is not allowed (R8),
@@ -309,7 +312,7 @@ over. No approval is involved (R9).
    too: a name typed in a project not allowed starts hermetic once, not every
    time.
 6. No project runs the name: the same against the global manifest's index, then
-   the next `PATH` entry after the links directory (R4). The names the global
+   the next `PATH` entry after the links directory the name was typed through (R4). The names the global
    manifest runs when typed are its tools' alone: a program of the host it names
    is there for what its tools call, and typed, stays the caller's. Nobody
    allows the global manifest, which is the root's own: who can write it can

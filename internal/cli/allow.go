@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -405,27 +406,37 @@ func (a App) included() ([]index.Input, error) {
 // name as the project of this directory provides it, when the project is allowed
 // to, and as the next command of that name otherwise. It leaves the launcher
 // what it needs to answer the next call itself.
+//
+// The launcher says which links directory the name was called through
+// (--after): the next command is what follows that directory on PATH. It is
+// not always this root's: a caller that names another root than the link's is
+// answered by the root it names, whose own links directory may not be on its
+// PATH at all, and searching after that one would find the same link again.
 func (a App) launch(ctx context.Context, arguments []string) error {
 	if len(arguments) >= 4 && arguments[0] == "--in" && arguments[3] == "--" {
 		return a.fetched(ctx, arguments[1], append([]string{arguments[2]}, arguments[4:]...))
 	}
 
-	if len(arguments) < 2 || arguments[1] != "--" {
-		return errUsage
+	links, command, err := called(arguments)
+	if err != nil {
+		return err
 	}
 
-	name, command := arguments[0], append([]string{arguments[0]}, arguments[2:]...)
+	name := command[0]
 
 	settings, err := root.Read(a.Environ, a.Platform)
 	if err != nil {
 		return err
 	}
 
+	// Asked by hand, with no directory said: this root's.
+	links = cmp.Or(links, settings.Root.Links())
+
 	// What the files looked like before any was read: an entry computed from
 	// them is stale as soon as one changes, even while this runs.
 	inputs, err := a.inputs(settings)
 	if errors.Is(err, locate.ErrNone) && settings.Project == "" {
-		return a.outside(ctx, settings, command)
+		return a.outside(ctx, settings, links, command)
 	}
 
 	if err != nil {
@@ -479,23 +490,38 @@ func (a App) launch(ctx context.Context, arguments []string) error {
 		return err
 	}
 
-	return a.outside(ctx, settings, command)
+	return a.outside(ctx, settings, links, command)
+}
+
+// called reads what a launcher asks for a name: the links directory the name
+// was called through, when it says one, and the command.
+func called(arguments []string) (links string, command []string, err error) {
+	if len(arguments) >= 2 && arguments[0] == "--after" {
+		links, arguments = arguments[1], arguments[2:]
+	}
+
+	if len(arguments) < 2 || arguments[1] != "--" {
+		return "", nil, errUsage
+	}
+
+	return links, append([]string{arguments[0]}, arguments[2:]...), nil
 }
 
 // outside runs a name no project runs here: as the root's global manifest
 // provides it, sealed as a project's is, and as the next command of that name
-// when it does not. The global manifest is the root's own, and nobody allows
-// it: who can write it can write an approval too.
-func (a App) outside(ctx context.Context, settings root.Settings, command []string) error {
+// after the links directory it was called through when it does not. The global
+// manifest is the root's own, and nobody allows it: who can write it can write
+// an approval too.
+func (a App) outside(ctx context.Context, settings root.Settings, links string, command []string) error {
 	// A process that names its project sees that project alone: nothing of
 	// the global manifest is in a sealed environment, which always names one.
 	if settings.Project != "" {
-		return a.next(settings.Root, command)
+		return a.next(links, command)
 	}
 
 	dir, err := filepath.EvalSymlinks(settings.Root.Config())
 	if err != nil {
-		return a.next(settings.Root, command)
+		return a.next(links, command)
 	}
 
 	// From here the command is one on the global manifest, for whatever reads
@@ -513,7 +539,7 @@ func (a App) outside(ctx context.Context, settings root.Settings, command []stri
 
 	included, err := a.included()
 	if errors.Is(err, project.ErrNoGlobal) {
-		return a.next(settings.Root, command)
+		return a.next(links, command)
 	}
 
 	if err != nil {
@@ -550,7 +576,7 @@ func (a App) outside(ctx context.Context, settings root.Settings, command []stri
 		return err
 	}
 
-	return a.next(settings.Root, command)
+	return a.next(links, command)
 }
 
 // spelled is the name the project writes for the one a caller called, which
@@ -614,10 +640,10 @@ func (a App) shipped() string {
 	return shipped
 }
 
-// next runs a command as what follows the links on the caller's PATH, in the
-// caller's own environment: the name is nobody's here.
-func (a App) next(kept root.Root, command []string) error {
-	file, err := run.After(command[0], kept.Links(), a.Environ)
+// next runs a command as what follows a links directory on the caller's PATH,
+// in the caller's own environment: the name is nobody's here.
+func (a App) next(links string, command []string) error {
+	file, err := run.After(command[0], links, a.Environ)
 	if err != nil {
 		return err
 	}
