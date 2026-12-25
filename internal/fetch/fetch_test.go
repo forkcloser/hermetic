@@ -442,6 +442,9 @@ func TestContentThatStopsAndARequestGivenUpAreRequestsThatFailed(t *testing.T) {
 func TestGetSendsAgainWhatAServerFailedForNow(t *testing.T) {
 	t.Parallel()
 
+	// How long a host that fails slowly takes to.
+	const slow = 4500 * time.Millisecond
+
 	var mutex sync.Mutex
 
 	asked := map[string]int{}
@@ -471,8 +474,16 @@ func TestGetSendsAgainWhatAServerFailedForNow(t *testing.T) {
 
 		path, passes := strings.CutPrefix(request.URL.Path, "/then-passes")
 
+		path, slowly := strings.CutPrefix(path, "/slowly")
+		if slowly {
+			select {
+			case <-time.After(slow):
+			case <-request.Context().Done():
+			}
+		}
+
 		switch {
-		case passes && times > 2, path == "/503/8" && times > 1:
+		case passes && times > 2, request.URL.Path == "/503/8" && times > 1:
 			content(writer, request)
 		default:
 			failing(writer, path)
@@ -502,11 +513,15 @@ func TestGetSendsAgainWhatAServerFailedForNow(t *testing.T) {
 		"/then-passes/504": {read: "the content", asked: 3},
 		"/503":             {err: fetch.ErrStatus, asked: 5},
 		// Eight seconds is the longest wait a server is given, and it is given.
-		"/503/8":   {read: "the content", asked: 2, waited: 8 * time.Second},
-		"/503/9":   {err: fetch.ErrStatus, asked: 1},
-		"/429":     {err: fetch.ErrLimited, asked: 1},
-		"/501":     {err: fetch.ErrStatus, asked: 1},
-		"/missing": {err: fs.ErrNotExist, asked: 1},
+		"/503/8": {read: "the content", asked: 2, waited: 8 * time.Second},
+		"/503/9": {err: fetch.ErrStatus, asked: 1},
+		// No attempt begins once forty-five seconds have passed since the
+		// first. This host takes four and a half to fail and asks for eight
+		// each time: the fourth attempt begins at 37.5, and a fifth would at 50.
+		"/slowly/503/8": {err: fetch.ErrStatus, asked: 4, waited: 42 * time.Second},
+		"/429":          {err: fetch.ErrLimited, asked: 1},
+		"/501":          {err: fetch.ErrStatus, asked: 1},
+		"/missing":      {err: fs.ErrNotExist, asked: 1},
 	} {
 		t.Run(path, func(t *testing.T) {
 			t.Parallel()

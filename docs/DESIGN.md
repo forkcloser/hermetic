@@ -604,13 +604,15 @@ https://github.com/forkcloser/hermetic/issues/184.
   failure otherwise. A 429, and a 403 that says a limit is reached, are never
   asked again: the host is left alone, and the error says when it answers. What
   no attempt changes is not tried twice: a handshake refused, a certificate not
-  trusted, a redirect out of https, offline. The attempts are counted and their
-  sum is not bounded: each keeps the transport's own limits, so a host that
-  fails at once costs some seven seconds before the command fails, one that
-  asks for eight seconds each time thirty-two, one that leaves every handshake
-  silent nearly a minute, five times the ten seconds a handshake is given, and
-  one that takes every request and never answers some five minutes, five times
-  the minute its silence is given.
+  trusted, a redirect out of https, offline. No attempt begins once forty-five
+  seconds have passed since the first: the retry is for a failure that passes
+  in a moment. That is more than the thirty seconds a dial is given, so a
+  connection that could not be made in time is tried once more, and less than
+  the minute a silent host is given, so a host that takes a request and never
+  answers is asked once. A host that fails at once still costs some seven
+  seconds before the command fails, and one that asks for eight seconds each
+  time thirty-two. The bound ends no attempt, and is none on the body. It is
+  counted for each request: one that is redirected begins again at its target.
 - Downloads resume by range with a strong validator, so a file republished mid-way
   is an error and never a splice.
 - The forge client is small and hermetic's own: releases, assets, tags, repository
