@@ -323,12 +323,13 @@ What is there, and holds:
   installation runs after it replaced hermetic: it installs the launcher that
   ships beside hermetic, makes every link of the root's `bin` one to it again (on
   Windows a link keeps the launcher it was made from), links the names of the
-  global manifest's tools, and says when `bin` is not on `PATH`.
+  global manifest's tools, removes a link that a command stopped while it
+  linked left unfinished, and says when `bin` is not on `PATH`.
   **`hermetic doctor`** repairs nothing, makes nothing, and checks what a typed
   name depends on: the launcher against the one that ships and, on Unix, its
   mode, what the launcher
-  knows of the root, `bin` on `PATH` however an entry writes it, each link, what
-  is there of the store, the global manifest and its names. It names what is
+  knows of the root, `bin` on `PATH` however an entry writes it, each link, a link
+  left unfinished, what is there of the store, the global manifest and its names. It names what is
   wrong and the command that repairs it, and exits 1 when anything is.
 - **A manifest's text is what is shown.** A key or a string of a manifest that
   holds a character that draws nothing (a control character, a line break
