@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -46,7 +47,7 @@ type Input struct {
 
 // Look is the file at path as it looks now.
 func Look(path string) Input {
-	info, err := xos.Stat(path)
+	info, err := os.Stat(path)
 	if err != nil {
 		return Input{Path: path}
 	}
@@ -140,7 +141,7 @@ func (e Entry) Fresh(name string) bool {
 	}
 
 	for _, link := range names {
-		if _, err := xos.Stat(filepath.Join(e.Rules.Tools, link)); err == nil {
+		if _, err := os.Stat(filepath.Join(e.Rules.Tools, link)); err == nil {
 			return true
 		}
 	}

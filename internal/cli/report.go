@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -380,7 +381,7 @@ func lacked(from manifest.Manifest, system, name string) bool {
 		return false
 	}
 
-	_, err := xos.Stat(from.System[system][name])
+	_, err := os.Stat(from.System[system][name])
 
 	return errors.Is(err, fs.ErrNotExist)
 }

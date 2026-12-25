@@ -279,7 +279,7 @@ func system(
 			return fmt.Errorf("%w: %s, by %s and by %s", ErrConflict, name, tool, where)
 		}
 
-		info, err := xos.Stat(programs[name])
+		info, err := os.Stat(programs[name])
 
 		switch {
 		case errors.Is(err, fs.ErrNotExist) && optional[name]:
@@ -521,7 +521,7 @@ func (p Preparer) link(owner project.Project, record index.Tools) (string, error
 		return "", fmt.Errorf("prepare the tools: %w", err)
 	}
 
-	work, err := xos.MkdirTemp(environments, "tmp-")
+	work, err := os.MkdirTemp(environments, "tmp-")
 	if err != nil {
 		return "", fmt.Errorf("prepare the tools: %w", err)
 	}
@@ -567,7 +567,7 @@ func (p Preparer) settle(dir string, record index.Tools) error {
 	for _, name := range slices.Sorted(maps.Keys(record.Names)) {
 		entry := filepath.Join(dir, binName, name+exe())
 
-		_, absent := xos.Stat(record.Names[name].File)
+		_, absent := os.Stat(record.Names[name].File)
 		held := absent == nil
 		direct := held && runtime.GOOS != windows
 

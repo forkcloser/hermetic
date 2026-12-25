@@ -13,8 +13,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-
-	xos "go.farcloser.world/xos"
 )
 
 // ErrNotFound is the error for a command the environment does not provide.
@@ -126,12 +124,12 @@ func same(one, other string) bool {
 		return true
 	}
 
-	first, err := xos.Stat(one)
+	first, err := os.Stat(one)
 	if err != nil {
 		return false
 	}
 
-	second, err := xos.Stat(other)
+	second, err := os.Stat(other)
 
 	return err == nil && os.SameFile(first, second)
 }
@@ -161,7 +159,7 @@ func candidates(name string, environ []string) []string {
 }
 
 func runnable(file string) bool {
-	info, err := xos.Stat(file)
+	info, err := os.Stat(file)
 	if err != nil {
 		return false
 	}
