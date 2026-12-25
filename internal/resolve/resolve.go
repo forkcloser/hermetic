@@ -389,14 +389,26 @@ func (r Resolver) runs(
 // by the tag the entry writes: with a tag written in the source alone, the
 // entry locks, and no later version is ever found under the name it asks by.
 // A tag no entry can say is left to the source, as add leaves it.
+//
+// A source a platform writes in its place is held to the release the entry's
+// own is in, when it is a file of the same repository: the entry says one
+// version for every platform, and update moves that version and no platform's
+// source. A file of another repository is left to its source: nothing says how
+// that repository names its releases.
 func (r Resolver) named(entry manifest.Tool) error {
-	// The source as it is written for every platform. One a platform writes in
-	// its place is not looked at.
+	// The source as it is written for every platform.
 	address := entry.Asset(platform.Platform{}).URL
 
 	repo, onGitHub := r.GitHub.Source(address)
-	if !onGitHub || entry.Versions.GitHubTags != "" {
+	if !onGitHub {
 		return nil
+	}
+
+	// Its versions are tags read elsewhere: nothing holds the entry to a name
+	// for its release, and its platforms are held to the release of its file
+	// all the same.
+	if entry.Versions.GitHubTags != "" {
+		return r.oneRelease(entry, repo)
 	}
 
 	// The release as the address says it, before anything is read of how it
@@ -404,14 +416,14 @@ func (r Resolver) named(entry manifest.Tool) error {
 	// not in once ("nightly", "v1.1" for 1), and for one written escaped.
 	release := releaseAt(address)
 	if release == entry.Release() {
-		return nil
+		return r.oneRelease(entry, repo)
 	}
 
 	tag := r.tagAt(address, entry.Version)
 
 	switch {
 	case tag == entry.Release():
-		return nil
+		return r.oneRelease(entry, repo)
 	case entry.Tag == "":
 		return fmt.Errorf("%w: its file is in the release %s of %s, and the entry says no tag, so that its "+
 			"release is %s: say the tag, tag = %q, and write {tag} where the source writes it",
@@ -420,6 +432,38 @@ func (r Resolver) named(entry manifest.Tool) error {
 		return fmt.Errorf("%w: the entry's tag names its release %s, and its source is a file of the release %s of %s",
 			ErrDescription, entry.Release(), release, repo)
 	}
+}
+
+// oneRelease refuses an entry with a platform whose own source is a file of
+// another release of the entry's repository than the entry's source is.
+func (r Resolver) oneRelease(entry manifest.Tool, repo string) error {
+	// The entry as it is for a platform that writes nothing in its place.
+	plain := entry
+	plain.Platform = nil
+
+	targets := slices.SortedFunc(maps.Keys(entry.Platform), func(one, other platform.Platform) int {
+		return strings.Compare(one.String(), other.String())
+	})
+
+	for _, target := range targets {
+		if entry.Platform[target].Source == "" {
+			continue
+		}
+
+		own := entry.Asset(target).URL
+		// GitHub reads an owner and a repository whatever their case.
+		if of, _ := r.GitHub.Source(own); !strings.EqualFold(of, repo) {
+			continue
+		}
+
+		if is, of := releaseAt(plain.Asset(target).URL), releaseAt(own); is != of {
+			return fmt.Errorf("%w: the entry's source is a file of the release %s of %s, and its source for %s is a "+
+				"file of the release %s: a platform kept at another version is an entry of its own, which excludes "+
+				"the others", ErrDescription, is, repo, target, of)
+		}
+	}
+
+	return nil
 }
 
 // releaseAt is the release that the file at an address of GitHub's is of, as
