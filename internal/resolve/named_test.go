@@ -1,6 +1,7 @@
 package resolve_test
 
 import (
+	"cmp"
 	"errors"
 	"strings"
 	"testing"
@@ -172,6 +173,184 @@ opt-out.authenticity = "not signed"
 					t.Errorf("the lock has fmt at %q; want %q", got, written.version)
 				}
 			})
+		}
+	}
+}
+
+// A platform that writes a source of its own is held to the release the
+// entry's own source is in, when its file is of the entry's repository: the
+// entry says one version for every platform. A file of another
+// repository is left to its source, since nothing says how that repository
+// names its releases.
+func TestLockRefusesAPlatformsFileOfAReleaseTheEntryDoesNotName(t *testing.T) {
+	t.Parallel()
+
+	const elsewhere = "acme/port"
+
+	for name, written := range map[string]struct {
+		// prefix is what the entry's tag writes before the version; with none
+		// the entry says no tag. own is the release as the entry's source
+		// writes it, {tag} when it says none. tags is the repository whose
+		// tags the entry reads its versions from, in place of a tag.
+		prefix, own, tags, source, refused string
+	}{
+		"the release the entry names, written as {tag}": {prefix: "v", source: forge + "/releases/download/{tag}/fmt"},
+		"the release the entry names, written out":      {prefix: "v", source: forge + "/releases/download/v1.5.0/fmt"},
+		"another release of the entry's repository": {
+			prefix: "v", source: forge + "/releases/download/v1.4.0/fmt",
+			refused: "the entry's source is a file of the release v1.5.0 of acme/fmt, and its source for " +
+				"linux/arm64 is a file of the release v1.4.0",
+		},
+		"another release of the entry's repository, the entry saying no tag": {
+			source: forge + "/releases/download/1.4.0/fmt",
+			refused: "the entry's source is a file of the release 1.5.0 of acme/fmt, and its source for " +
+				"linux/arm64 is a file of the release 1.4.0",
+		},
+		"a release of another repository": {prefix: "v", source: elsewhere + "/releases/download/v1.4.0/fmt"},
+		"another release of the entry's repository, written in another case": {
+			prefix: "v", source: "Acme/FMT/releases/download/v1.4.0/fmt",
+			refused: "the entry's source is a file of the release v1.5.0 of acme/fmt, and its source for " +
+				"linux/arm64 is a file of the release v1.4.0",
+		},
+		"another release, the entry's versions read from another repository's tags": {
+			prefix: "v", own: "v{version}", tags: "acme/source", source: forge + "/releases/download/v1.4.0/fmt",
+			refused: "the entry's source is a file of the release v1.5.0 of acme/fmt, and its source for " +
+				"linux/arm64 is a file of the release v1.4.0",
+		},
+		"another release, the entry's versions read from its own repository's tags": {
+			prefix: "v", own: "v{version}", tags: forge, source: forge + "/releases/download/v1.4.0/fmt",
+			refused: "the entry's source is a file of the release v1.5.0 of acme/fmt, and its source for " +
+				"linux/arm64 is a file of the release v1.4.0",
+		},
+		"the entry's release, its versions read from another repository's tags": {
+			prefix: "v", own: "v{version}", tags: "acme/source", source: forge + "/releases/download/v1.5.0/fmt",
+		},
+		"the entry's release, which no entry can say": {
+			own: "fmt@{version}", source: forge + "/releases/download/fmt@1.5.0/fmt",
+		},
+		"another release than the entry's, which no entry can say": {
+			own: "fmt@{version}", source: forge + "/releases/download/1.5.0/fmt",
+			refused: "the entry's source is a file of the release fmt@1.5.0 of acme/fmt, and its source for " +
+				"linux/arm64 is a file of the release 1.5.0",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			rigged := newDated(
+				t,
+				releasetest.Release{Tag: written.prefix + "1.5.0", Published: at(1)},
+				releasetest.Release{Tag: written.prefix + "1.4.0", Published: at(0)},
+			)
+			rigged.publisher.Set("/"+elsewhere+"/releases/download/v1.4.0/fmt", []byte("fmt, ported"))
+			rigged.publisher.Set("/"+forge+"/releases/download/fmt@1.5.0/fmt", []byte("fmt, tagged by its name"))
+
+			own := cmp.Or(written.own, "{tag}")
+
+			tagLine := ""
+
+			switch {
+			case written.tags != "":
+				tagLine = `versions = { github-tags = "` + written.tags + `" }` + "\n"
+			case written.prefix != "":
+				tagLine = `tag = "` + written.prefix + `{version}"` + "\n"
+			}
+
+			parsed, err := manifest.Parse([]byte(`schema = 1
+platforms = ["linux/amd64", "linux/arm64"]
+cooldown = { "github:` + forge + `" = "0" }
+
+[tools.fmt]
+source = "` + rigged.publisher.URL + `/` + forge + `/releases/download/` + own + `/fmt"
+version = "1.5.0"
+` + tagLine + `unpack = "none"
+provides = { fmt = "fmt" }
+opt-out.authenticity = "not signed"
+
+[tools.fmt.platform."linux/arm64"]
+source = "` + rigged.publisher.URL + `/` + written.source + `"
+`))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			_, err = rigged.resolver.Lock(t.Context(), parsed, lockfile.Lock{}, resolve.Allowed{})
+
+			switch {
+			case written.refused == "" && err != nil:
+				t.Errorf("Lock: %v", err)
+			case written.refused != "" && (!errors.Is(err, resolve.ErrDescription) ||
+				!strings.Contains(err.Error(), written.refused)):
+				t.Errorf("Lock: %v; want ErrDescription, saying %q", err, written.refused)
+			}
+		})
+	}
+}
+
+// A platform kept at another version than the others is an entry of its own:
+// two entries provide one name when no platform has both.
+func TestAPlatformKeptAtAnotherVersionIsAnEntryOfItsOwn(t *testing.T) {
+	t.Parallel()
+
+	rigged := newDated(
+		t,
+		releasetest.Release{Tag: "v1.5.0", Published: at(1)},
+		releasetest.Release{Tag: "v1.4.0", Published: at(0)},
+	)
+
+	const described = `tag = "v{version}"
+unpack = "none"
+provides = { fmt = "fmt" }
+opt-out.authenticity = "not signed"
+`
+
+	source := `source = "` + rigged.publisher.URL + `/` + forge + `/releases/download/{tag}/fmt"` + "\n"
+
+	parsed, err := manifest.Parse([]byte(`schema = 1
+platforms = ["linux/amd64", "linux/arm64"]
+cooldown = { "github:` + forge + `" = "0" }
+
+[tools.fmt]
+` + source + `version = "1.5.0"
+exclude = { "linux/arm64" = "not released for it since 1.4.0" }
+` + described + `
+[tools.fmt-arm64]
+` + source + `version = "1.4.0"
+exclude = { "linux/amd64" = "the entry fmt" }
+` + described))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err = parsed.Clash(); err != nil {
+		t.Fatal(err)
+	}
+
+	locked, err := rigged.resolver.Lock(t.Context(), parsed, lockfile.Lock{}, resolve.Allowed{})
+	if err != nil {
+		t.Fatalf("Lock: %v", err)
+	}
+
+	for name, want := range map[string]struct{ version, target, release string }{
+		"fmt":       {"1.5.0", "linux/amd64", "v1.5.0"},
+		"fmt-arm64": {"1.4.0", "linux/arm64", "v1.4.0"},
+	} {
+		tool := locked.Tools[name]
+		if tool.Version != want.version || len(tool.Assets) != 1 {
+			t.Errorf(
+				"%s is locked at %q for %d platforms; want %s for one",
+				name,
+				tool.Version,
+				len(tool.Assets),
+				want.version,
+			)
+		}
+
+		for target, asset := range tool.Assets {
+			if target.String() != want.target || !strings.Contains(asset.URL, "/"+want.release+"/") {
+				t.Errorf("%s is locked for %s from %s; want %s, of the release %s",
+					name, target, asset.URL, want.target, want.release)
+			}
 		}
 	}
 }
