@@ -31,12 +31,9 @@ const (
 
 // render is the listing of entries, in the form the package comment specifies.
 func render(entries []entry) []byte {
-	sorted := append([]entry(nil), entries...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].path < sorted[j].path })
-
 	var listing bytes.Buffer
 
-	for _, each := range sorted {
+	for _, each := range inOrder(entries) {
 		if each.link {
 			fmt.Fprintf(&listing, "%s\t%s\t%s\n", linkKind, strconv.Quote(each.target), strconv.Quote(each.path))
 
@@ -52,6 +49,85 @@ func render(entries []entry) []byte {
 	}
 
 	return listing.Bytes()
+}
+
+// inOrder is entries in the order a listing has them: by path.
+func inOrder(entries []entry) []entry {
+	sorted := append([]entry(nil), entries...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].path < sorted[j].path })
+
+	return sorted
+}
+
+// differences says how the entries found on disk are not the listed ones: the
+// first one that differs, in the order of the listing, and how many do. It
+// words a refusal, and decides none.
+func differences(listed, found []entry) (string, int) {
+	listed, found = inOrder(listed), inOrder(found)
+
+	var (
+		first string
+		count int
+	)
+
+	note := func(format string, said ...any) {
+		if count == 0 {
+			first = fmt.Sprintf(format, said...)
+		}
+
+		count++
+	}
+
+	wanted, seen := 0, 0
+
+	for wanted < len(listed) && seen < len(found) {
+		switch {
+		case listed[wanted].path < found[seen].path:
+			note("%q is missing", listed[wanted].path)
+
+			wanted++
+		case found[seen].path < listed[wanted].path:
+			note("%q is not in the listing", found[seen].path)
+
+			seen++
+		default:
+			if listed[wanted] != found[seen] {
+				note("%s", changed(listed[wanted], found[seen]))
+			}
+
+			wanted, seen = wanted+1, seen+1
+		}
+	}
+
+	// What is left of one has nothing of the other to stand against, and comes
+	// after everything above in the order of the listing.
+	for ; wanted < len(listed); wanted++ {
+		note("%q is missing", listed[wanted].path)
+	}
+
+	for ; seen < len(found); seen++ {
+		note("%q is not in the listing", found[seen].path)
+	}
+
+	return first, count
+}
+
+// changed says how the entry found at a path is not the one listed there.
+func changed(listed, found entry) string {
+	switch {
+	case listed.link && found.link:
+		return fmt.Sprintf("%q is a link to %q, and the listing says to %q", found.path, found.target, listed.target)
+	case listed.link:
+		return fmt.Sprintf("%q is a file, and the listing says a link to %q", found.path, listed.target)
+	case found.link:
+		return fmt.Sprintf("%q is a link to %q, and the listing says a file", found.path, found.target)
+	case listed.content != found.content:
+		return fmt.Sprintf("%q has the content %s, and the listing says %s", found.path, found.content, listed.content)
+	case found.executable:
+		return fmt.Sprintf("%q is executable, and the listing says it is not", found.path)
+	default:
+		return fmt.Sprintf("%q is not executable, and the listing says it is", found.path)
+	}
 }
 
 // parse reads a listing back. It accepts only what [render] writes.

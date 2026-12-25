@@ -619,6 +619,11 @@ func TestUnpackKeepsTheOutsideLinksNamed(t *testing.T) {
 			if _, err := held.Executable(name, "tool/dev/fd/0"); err == nil {
 				t.Error("a path through a link that leaves the tree is given as an executable")
 			}
+
+			// Read back from the disk, the links are the ones the listing has.
+			if _, found, err := held.restored(t).Tree(name); !found || err != nil {
+				t.Errorf("the tree, restored as it was unpacked: held %v, %v", found, err)
+			}
 		})
 	}
 }
@@ -1128,53 +1133,118 @@ func TestUnpackAFileThatIsTheTool(t *testing.T) {
 func TestARestoredTreeIsCheckedBeforeUse(t *testing.T) {
 	t.Parallel()
 
-	alterations := map[string]func(t *testing.T, tree string){
-		"a file altered": func(t *testing.T, tree string) {
-			t.Helper()
-			rewrite(t, filepath.Join(tree, "tool", "bin", "tool"), "#!/bin/sh\necho other\n", 0o555)
-		},
-		"a file no longer executable": func(t *testing.T, tree string) {
-			t.Helper()
-			rewrite(t, filepath.Join(tree, "tool", "bin", "tool"), "#!/bin/sh\necho tool\n", 0o444)
-		},
-		"a file added": func(t *testing.T, tree string) {
-			t.Helper()
-			rewrite(t, filepath.Join(tree, "tool", "bin", "extra"), "", 0o555)
-		},
-		"a file removed": func(t *testing.T, tree string) {
-			t.Helper()
-			remove(t, filepath.Join(tree, "tool", "README"))
-		},
-		"a link retargeted": func(t *testing.T, tree string) {
-			t.Helper()
-			remove(t, filepath.Join(tree, "tool", "libexec", "tool"))
+	// What is done to a tree, and what the refusal ends with: what differs,
+	// and nothing after it. A listing that is not the tree's is refused before
+	// the tree is read, in words of its own.
+	type alteration struct {
+		alter func(t *testing.T, tree string)
+		ends  string
+		says  string
+	}
 
-			if err := os.Symlink("/bin/sh", filepath.Join(tree, "tool", "libexec", "tool")); err != nil {
-				t.Fatal(err)
-			}
+	alterations := map[string]alteration{
+		"a file altered": {
+			alter: func(t *testing.T, tree string) {
+				t.Helper()
+				rewrite(t, filepath.Join(tree, "tool", "bin", "tool"), "#!/bin/sh\necho other\n", 0o555)
+			},
+			ends: `: "tool/bin/tool" has the content ` + digest.Of([]byte("#!/bin/sh\necho other\n")).String() +
+				`, and the listing says ` + digest.Of([]byte("#!/bin/sh\necho tool\n")).String(),
 		},
-		"the listing altered to match": func(t *testing.T, tree string) {
-			t.Helper()
-			rewrite(t, filepath.Join(tree, "tool", "README"), "", 0o444)
-			rewrite(
-				t,
-				filepath.Join(filepath.Dir(tree), "listing"),
-				"f\t-\t"+digest.Of(nil).String()+"\t\"tool/README\"\n",
-				0o444,
-			)
+		"a file no longer executable": {
+			alter: func(t *testing.T, tree string) {
+				t.Helper()
+				rewrite(t, filepath.Join(tree, "tool", "bin", "tool"), "#!/bin/sh\necho tool\n", 0o444)
+			},
+			ends: `: "tool/bin/tool" is not executable, and the listing says it is`,
 		},
-		"the listing gone": func(t *testing.T, tree string) {
-			t.Helper()
-			remove(t, filepath.Join(filepath.Dir(tree), "listing"))
+		"a file now executable": {
+			alter: func(t *testing.T, tree string) {
+				t.Helper()
+				rewrite(t, filepath.Join(tree, "tool", "README"), "read me\n", 0o555)
+			},
+			ends: `: "tool/README" is executable, and the listing says it is not`,
+		},
+		"a file added": {
+			alter: func(t *testing.T, tree string) {
+				t.Helper()
+				rewrite(t, filepath.Join(tree, "tool", "bin", "extra"), "", 0o555)
+			},
+			ends: `: "tool/bin/extra" is not in the listing`,
+		},
+		"a file removed": {
+			alter: func(t *testing.T, tree string) {
+				t.Helper()
+				remove(t, filepath.Join(tree, "tool", "README"))
+			},
+			ends: `: "tool/README" is missing`,
+		},
+		"a link retargeted": {
+			alter: func(t *testing.T, tree string) {
+				t.Helper()
+				remove(t, filepath.Join(tree, "tool", "libexec", "tool"))
+
+				if err := os.Symlink("/bin/sh", filepath.Join(tree, "tool", "libexec", "tool")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			ends: `: "tool/libexec/tool" is a link to "/bin/sh", and the listing says to "../bin/tool"`,
+		},
+		"a link that is now a file": {
+			alter: func(t *testing.T, tree string) {
+				t.Helper()
+				rewrite(t, filepath.Join(tree, "tool", "libexec", "tool"), "#!/bin/sh\necho tool\n", 0o555)
+			},
+			ends: `: "tool/libexec/tool" is a file, and the listing says a link to "../bin/tool"`,
+		},
+		"a file that is now a link": {
+			alter: func(t *testing.T, tree string) {
+				t.Helper()
+				remove(t, filepath.Join(tree, "tool", "README"))
+
+				if err := os.Symlink("bin/tool", filepath.Join(tree, "tool", "README")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			ends: `: "tool/README" is a link to "bin/tool", and the listing says a file`,
+		},
+		"more than one entry changed": {
+			alter: func(t *testing.T, tree string) {
+				t.Helper()
+				remove(t, filepath.Join(tree, "tool", "README"))
+				rewrite(t, filepath.Join(tree, "tool", "bin", "extra"), "", 0o555)
+				rewrite(t, filepath.Join(tree, "tool", "zz"), "", 0o444)
+			},
+			ends: `: "tool/README" is missing, the first of 3 entries that differ`,
+		},
+		"the listing altered to match": {
+			alter: func(t *testing.T, tree string) {
+				t.Helper()
+				rewrite(t, filepath.Join(tree, "tool", "README"), "", 0o444)
+				rewrite(
+					t,
+					filepath.Join(filepath.Dir(tree), "listing"),
+					"f\t-\t"+digest.Of(nil).String()+"\t\"tool/README\"\n",
+					0o444,
+				)
+			},
+			says: "the listing of the tree at ",
+		},
+		"the listing gone": {
+			alter: func(t *testing.T, tree string) {
+				t.Helper()
+				remove(t, filepath.Join(filepath.Dir(tree), "listing"))
+			},
+			says: " has no listing: ",
 		},
 	}
 
-	for title, alter := range alterations {
+	for title, altered := range alterations {
 		t.Run(title, func(t *testing.T) {
 			t.Parallel()
 
-			if runtime.GOOS == "windows" && title == "a file no longer executable" {
-				t.Skip("Windows keeps no executable bit to take away")
+			if runtime.GOOS == "windows" && strings.Contains(title, "executable") {
+				t.Skip("Windows keeps no executable bit to take away or to give")
 			}
 
 			held := open(t)
@@ -1189,10 +1259,16 @@ func TestARestoredTreeIsCheckedBeforeUse(t *testing.T) {
 				t.Fatalf("a restored, intact tree: held %v, %v", found, err)
 			}
 
-			alter(t, tree)
+			altered.alter(t, tree)
 
-			if _, found, err := held.restored(t).Tree(name); found || !errors.Is(err, store.ErrCorrupt) {
-				t.Errorf("a restored tree with %s: held %v, %v; want ErrCorrupt", title, found, err)
+			_, found, err = held.restored(t).Tree(name)
+			if found || !errors.Is(err, store.ErrCorrupt) {
+				t.Fatalf("a restored tree with %s: held %v, %v; want ErrCorrupt", title, found, err)
+			}
+
+			if said := err.Error(); !strings.HasSuffix(said, altered.ends) || !strings.Contains(said, altered.says) {
+				t.Errorf("a restored tree with %s: %v; want it to end with %q and to say %q",
+					title, err, altered.ends, altered.says)
 			}
 		})
 	}

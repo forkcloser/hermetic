@@ -294,11 +294,21 @@ func verifyTree(path string, name digest.Digest) error {
 		return err
 	}
 
-	if !bytes.Equal(render(found), listing) {
-		return fmt.Errorf("%w: the tree at %s is not what its listing says", ErrCorrupt, path)
+	if bytes.Equal(render(found), listing) {
+		return nil
 	}
 
-	return nil
+	// The bytes above decide, and what follows only finds the words: a tree it
+	// has nothing to say of is refused all the same.
+	switch first, differing := differences(listed, found); differing {
+	case 0:
+		return fmt.Errorf("%w: the tree at %s is not what its listing says", ErrCorrupt, path)
+	case 1:
+		return fmt.Errorf("%w: the tree at %s is not what its listing says: %s", ErrCorrupt, path, first)
+	default:
+		return fmt.Errorf("%w: the tree at %s is not what its listing says: %s, the first of %d entries that differ",
+			ErrCorrupt, path, first, differing)
+	}
 }
 
 // scan reads the entries of a tree on disk. Where the file system keeps no
