@@ -58,6 +58,11 @@ func launch(argv, environ []string) int {
 		name = name[:cut]
 	}
 
+	// What a launcher that stood aside said of the name, when it is this file
+	// it handed over to. A launcher that cannot say its own file takes nothing.
+	self, _ := os.Executable()
+	environ = run.Started(self, environ)
+
 	// In a project's tools directory, the name is that directory's to say.
 	if tools, record, placed := within(); placed {
 		return provided(tools, record, name, argv, environ)
@@ -98,7 +103,7 @@ func launch(argv, environ []string) int {
 
 		command[0] = run.Under(next, name)
 
-		return status(run.File(next, command, environ))
+		return status(run.File(next, command, run.Passing(next, environ)))
 	default:
 		// With the links directory the name was called through, which is not
 		// the one of the root hermetic reads when the caller names another.

@@ -319,6 +319,24 @@ over. No approval is involved (R9).
    write an approval. Its sealed environment names no project. A process that
    names its project (`HERMETIC_PROJECT`, which every sealed environment sets)
    skips this step: nothing of the global manifest is under `exec` (R11).
+   The next command may be a launcher again: another root's link for the name,
+   a link someone made to one of hermetic's, and `PATH` may hold a links
+   directory twice, around another's. Whoever stands aside says which file it
+   hands the name over to, in the environment of that file alone
+   (`_HERMETIC_HANDED`: the process, and each file in turn). A launcher takes
+   that word when the process that wrote it is the one that started it (itself
+   on Unix, where a command takes the place of the process; its parent on
+   Windows) and the last file is this launcher's own, by whatever link: then
+   that file is what runs, nothing ran between the two, and those files are
+   passed over in the search for the next command, here and by the hermetic it
+   asks. In any other case the last file is a command that is no launcher,
+   which typed the name itself: the word is dropped, and the name begins from
+   nothing, so that a command a name stood aside for finds itself when it runs
+   the name again, as a child or in its own place, under whatever `argv[0]`. A name handed from launcher to launcher
+   reaches the first command that is none, and is not found when there is
+   none. The variable is no setting, and is named outside `HERMETIC_`, which
+   a hermetic that does not know a name refuses: one of another version, met
+   further on, reads past it.
 
 Freshness by `stat` is a shortcut, not the authority: `hermetic` decides from
 content, compares the decisions with the approval, and only then writes an index.

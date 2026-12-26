@@ -73,3 +73,10 @@ func Exited(err error) (int, bool) {
 
 	return 0, false
 }
+
+// handed reports whether the process of a number handed over to this one with
+// nothing between: here a command is a child of the process that runs it,
+// which waits for it.
+func handed(by int) bool {
+	return by == os.Getppid()
+}

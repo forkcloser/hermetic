@@ -3,10 +3,12 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"regexp"
 	"strconv"
@@ -40,6 +42,19 @@ func main() {
 			signal.Notify(interrupted, os.Interrupt)
 			fmt.Fprintln(os.Stdout, said)
 			<-interrupted
+		case command == "[":
+			// Of a shell's tests, this one line: [ -n "$NAME" ] || NAME=value
+			// command, which runs the command where NAME is not set.
+			test, otherwise, written := strings.Cut(said, "] || ")
+			if !written {
+				fmt.Fprintln(os.Stderr, "tooltest: a script tests only [ -n ... ] || command, not [", said)
+				os.Exit(unreadable)
+			}
+
+			// -n alone: what it tests is empty.
+			if len(strings.Fields(test)) < 2 {
+				child(strings.Fields(otherwise))
+			}
 		case command == "exit":
 			status, err := strconv.Atoi(said)
 			if err != nil {
@@ -49,8 +64,33 @@ func main() {
 
 			os.Exit(status)
 		default:
-			fmt.Fprintln(os.Stderr, "tooltest: a script says only echo, await and exit, not", command)
+			fmt.Fprintln(os.Stderr, "tooltest: a script says only echo, await, exit and one test, not", command)
 			os.Exit(unreadable)
+		}
+	}
+}
+
+// child runs a command of a script, after the variables the line sets for it,
+// and waits for it. As a shell does, the script goes on whatever its status.
+func child(words []string) {
+	environ := os.Environ()
+
+	for len(words) > 0 && strings.Contains(words[0], "=") {
+		environ, words = append(environ, words[0]), words[1:]
+	}
+
+	if len(words) == 0 {
+		return
+	}
+
+	// #nosec G204 -- a test's script, which says what it runs.
+	command := exec.CommandContext(context.Background(), words[0], words[1:]...)
+	command.Env = environ
+	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
+
+	if err := command.Run(); err != nil {
+		if _, exited := errors.AsType[*exec.ExitError](err); !exited {
+			fmt.Fprintln(os.Stderr, "tooltest:", err)
 		}
 	}
 }

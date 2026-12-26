@@ -161,7 +161,9 @@ func Dropped(sealed []Variable, caller []string, goos string) []string {
 func Unsealed(rules Rules, caller []string, goos string) []string {
 	same := sameName(goos)
 	set := slices.Sorted(maps.Keys(rules.Set))
-	unsealed := make([]string, 0, len(caller)+len(set))
+	// Room for the caller's alone, and append finds the rest: a sum of two
+	// lengths as a size is what code scanning reports as one that may overflow.
+	unsealed := make([]string, 0, len(caller))
 
 	for _, entry := range caller {
 		name, _, _ := strings.Cut(entry, "=")
