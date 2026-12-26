@@ -624,6 +624,67 @@ func TestACredentialGoesToItsHostAlone(t *testing.T) {
 	}
 }
 
+// net/http names the address that redirected in Referer, and a host that reads
+// it may answer with a page for a browser in place of the file.
+func TestARedirectSaysNothingOfWhereItCameFrom(t *testing.T) {
+	t.Parallel()
+
+	var mutex sync.Mutex
+
+	said := map[string][]string{}
+
+	record := func(name string) http.HandlerFunc {
+		return func(writer http.ResponseWriter, request *http.Request) {
+			mutex.Lock()
+			defer mutex.Unlock()
+
+			said[name] = append(said[name], request.Header.Values("Referer")...)
+			said[name+" asked"] = append(said[name+" asked"], request.URL.Path)
+
+			content(writer, request)
+		}
+	}
+
+	other := serve(t, record("other"), nil)
+
+	first := serve(t, func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/elsewhere":
+			http.Redirect(writer, request, other.URL+"/file", http.StatusFound)
+		case "/moved":
+			http.Redirect(writer, request, "/twice", http.StatusMovedPermanently)
+		case "/twice":
+			http.Redirect(writer, request, "/file", http.StatusFound)
+		default:
+			record("first")(writer, request)
+		}
+	}, nil)
+
+	roots := first.roots()
+	roots.AddCert(other.Certificate())
+
+	client := newFetch(t, fetch.Options{Roots: roots})
+
+	for _, path := range []string{"/elsewhere", "/moved"} {
+		if read, err := get(t, client, first.URL+path); err != nil || read != "the content" {
+			t.Fatalf("%s: read %q, %v", path, read, err)
+		}
+	}
+
+	mutex.Lock()
+	defer mutex.Unlock()
+
+	for _, name := range []string{"other", "first"} {
+		if asked := said[name+" asked"]; !slices.Equal(asked, []string{"/file"}) {
+			t.Errorf("%s was asked for %q; want /file once", name, asked)
+		}
+
+		if len(said[name]) != 0 {
+			t.Errorf("%s was told where the request came from: %q", name, said[name])
+		}
+	}
+}
+
 func TestReadHoldsContentToALength(t *testing.T) {
 	t.Parallel()
 

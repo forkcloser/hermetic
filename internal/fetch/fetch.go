@@ -6,7 +6,8 @@
 // that offers less is refused. A connection to a host the project settles for
 // less with, by name, is made at the level it names for that host, and no other
 // connection is: [Classical] or [Legacy]. A redirect is followed only to another
-// https URL, and the host it leads to is held to that host's own level.
+// https URL, the host it leads to is held to that host's own level, and it is
+// not told what address sent the request there.
 //
 // A request that was not answered, or that a server answered with a failure of
 // its own that may pass, is sent again a few times before it is a failure of
@@ -124,7 +125,7 @@ type Client struct {
 	known map[string]bool
 	// levels has one transport for each [Level], in their order.
 	levels [3]http.RoundTripper
-	// followed is what xhttp's client refuses of a redirect.
+	// followed is the rule a redirect is followed under.
 	followed func(request *http.Request, via []*http.Request) error
 	// http is the client that makes the requests: each connection of its own
 	// host's level.
@@ -150,10 +151,19 @@ func New(options Options) (*Client, error) {
 		known[host] = true
 	}
 
+	// A client of xhttp's for what it refuses of a redirect alone: it makes no
+	// request.
+	refused := xhttp.NewClient(xhttp.Config{Offline: true}).CheckRedirect
+
 	made := &Client{
 		offline: options.Offline, known: known,
-		// A client of xhttp's for that rule alone: it makes no request.
-		followed: xhttp.NewClient(xhttp.Config{Offline: true}).CheckRedirect,
+		followed: func(request *http.Request, via []*http.Request) error {
+			// net/http has named the address that redirected by now, and a
+			// host that reads it may answer with a page in place of the file.
+			request.Header.Del("Referer")
+
+			return refused(request, via)
+		},
 	}
 
 	for level, accepted := range map[Level]xhttp.TLSLevel{
