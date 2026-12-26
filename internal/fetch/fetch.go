@@ -29,6 +29,7 @@ import (
 	"time"
 
 	xhttp "go.farcloser.world/xhttp"
+	"go.farcloser.world/xhttp/resume"
 	"go.farcloser.world/xhttp/retry"
 )
 
@@ -161,9 +162,9 @@ func New(options Options) (*Client, error) {
 	} {
 		// The keys a server is known by are whatever the public web's
 		// authorities issue.
-		made.levels[level] = retry.NewTransport(xhttp.Authorize(xhttp.NewTransport(xhttp.Config{
+		made.levels[level] = resume.NewTransport(retry.NewTransport(xhttp.Authorize(xhttp.NewTransport(xhttp.Config{
 			TLS: accepted, Certificates: xhttp.AnyKeys, Roots: options.Roots, Offline: options.Offline,
-		}), credentials...), again())
+		}), credentials...), again()), carried())
 	}
 
 	return made.For(nil), nil
@@ -197,6 +198,26 @@ func again() retry.Options {
 			http.StatusServiceUnavailable, http.StatusGatewayTimeout,
 		},
 	}
+}
+
+// carried is how content that stops before its end is carried on: the rest is
+// asked for from the byte reached, four times at most for one response, about
+// half a second after the first failure and twice as long after each. Each is a
+// request as any other, sent again as [again] says.
+//
+// It is the rest of the same content or nothing: only an answer that names its
+// content with a strong validator is carried on, and only by a range that names
+// that validator again. A server that has another content by then ends the read
+// with the failure it had, and so does one that answers no range. A digest made
+// at lock is made from what was read, so this is what keeps another content out
+// of it.
+func carried() resume.Options {
+	const (
+		retries = 4
+		longest = 8 * time.Second
+	)
+
+	return resume.Options{Retries: retries, MaxBackoff: longest}
 }
 
 // For is the client that holds each host named to the level named for it, and

@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -433,6 +434,124 @@ func TestContentThatStopsAndARequestGivenUpAreRequestsThatFailed(t *testing.T) {
 
 	if fetch.Failed(nil) || fetch.Failed(fetch.ErrTooLong) || fetch.Failed(io.ErrUnexpectedEOF) {
 		t.Error("Failed says of what is no request's failure that it is one")
+	}
+}
+
+// Content that stops before its end is asked for again from the byte it
+// reached, when the answer named it with a strong validator: the rest of the
+// same content, a bounded number of times, and never a piece of another, which
+// a range that does not name that validator again may be.
+func TestContentThatStopsIsCarriedOnFromWhereItStopped(t *testing.T) {
+	t.Parallel()
+
+	const (
+		first  = "the beginning, "
+		rest   = "and the end"
+		named  = `"one"`
+		length = len(first) + len(rest)
+	)
+
+	var mutex sync.Mutex
+
+	// asked is what each request for a path said of the part it wants.
+	asked := map[string][]string{}
+
+	served := serve(t, func(writer http.ResponseWriter, request *http.Request) {
+		header := request.Header
+		said := header.Get("Range") + " if " + header.Get("If-Range") + " as " + header.Get("Authorization")
+
+		mutex.Lock()
+
+		asked[request.URL.Path] = append(asked[request.URL.Path], said)
+		mutex.Unlock()
+
+		ranged := request.Header.Get("Range") != ""
+
+		switch {
+		case request.URL.Path == "/unnamed":
+		case request.URL.Path == "/weak":
+			writer.Header().Set("ETag", "W/"+named)
+		case request.URL.Path == "/republished" && ranged:
+			// Another content is there now: all of it, as If-Range asks.
+			writer.Header().Set("ETag", `"two"`)
+			_, _ = io.WriteString(writer, "another content altogether")
+
+			return
+		case request.URL.Path == "/stops" && ranged:
+			// The rest is never there: the range is answered with nothing.
+			writer.Header().Set("ETag", named)
+			writer.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", len(first), length-1, length))
+			writer.Header().Set("Content-Length", strconv.Itoa(len(rest)))
+			writer.WriteHeader(http.StatusPartialContent)
+
+			return
+		case request.URL.Path == "/silent" && ranged:
+			// A range of another content, and nothing that says of which.
+			writer.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", len(first), length-1, length))
+			writer.WriteHeader(http.StatusPartialContent)
+			_, _ = io.WriteString(writer, "ALTOGETHER.")
+
+			return
+		case ranged:
+			writer.Header().Set("ETag", named)
+			writer.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", len(first), length-1, length))
+			writer.WriteHeader(http.StatusPartialContent)
+			_, _ = io.WriteString(writer, rest)
+
+			return
+		default:
+			writer.Header().Set("ETag", named)
+		}
+
+		// More is announced than is sent.
+		writer.Header().Set("Content-Length", strconv.Itoa(length))
+		_, _ = io.WriteString(writer, first)
+	}, nil)
+
+	// The host's credential goes with the request for the rest as with the
+	// first.
+	client := newFetch(t, fetch.Options{
+		Roots: served.roots(), Credentials: map[string]string{host(served.URL): "a-secret"},
+	})
+
+	const (
+		once = " if  as Bearer a-secret"
+		then = " as Bearer a-secret"
+	)
+
+	whole := "bytes=" + strconv.Itoa(len(first)) + "- if " + named + then
+
+	for path, want := range map[string]struct {
+		content string
+		asked   []string
+	}{
+		"/carried": {first + rest, []string{once, whole}},
+		// Nothing says the rest is of the same content.
+		"/unnamed":     {"", []string{once}},
+		"/weak":        {"", []string{once}},
+		"/republished": {"", []string{once, whole}},
+		"/silent":      {"", []string{once, whole}},
+		"/stops":       {"", []string{once, whole, whole, whole, whole}},
+	} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+
+			read, err := client.Read(t.Context(), served.URL+path, 1<<20)
+
+			mutex.Lock()
+			requests := slices.Clone(asked[path])
+			mutex.Unlock()
+
+			switch {
+			case string(read) != want.content || !slices.Equal(requests, want.asked):
+				t.Errorf("Read = %q, %v, after the requests %q; want %q after %q",
+					read, err, requests, want.content, want.asked)
+			case want.content == "" && (!errors.Is(err, fetch.ErrUnanswered) || !fetch.Failed(err)):
+				t.Errorf("Read = %v; want ErrUnanswered", err)
+			case want.content != "" && err != nil:
+				t.Errorf("Read = %v; want the content whole", err)
+			}
+		})
 	}
 }
 
