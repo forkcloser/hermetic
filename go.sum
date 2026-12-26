@@ -48,8 +48,8 @@ go.farcloser.world/toml v1.0.0-rc.1 h1:eYSrG2ZlDfUTLJS35H3UMEpu6rJMyKNNqwUeiRtlw
 go.farcloser.world/toml v1.0.0-rc.1/go.mod h1:+zobbkDx0gIeTxafA5sLM4XHj1FGHsk2w6lxjV4j1C0=
 go.farcloser.world/trust v0.1.1-0.20261226015513-0353a6c409b4 h1:/pENyKGF9oMYxVmSRobUFWHcsDuVOHsg/LXDekDSoTY=
 go.farcloser.world/trust v0.1.1-0.20261226015513-0353a6c409b4/go.mod h1:lsfgwToyig7PgDXdNiaYnE82Rx696oqwAl+0DOYKn4E=
-go.farcloser.world/xhttp v0.1.1-0.20261225193346-c086b51c85b5 h1:5diRUm6aZl4DRWslOOVIqrHrmoRU3fhMAp/GvbuchqY=
-go.farcloser.world/xhttp v0.1.1-0.20261225193346-c086b51c85b5/go.mod h1:b0IIgQsL8bq0nyHIsTdBggt1Zfie4cf700XwB2/lcDk=
+go.farcloser.world/xhttp v0.1.1-0.20261226040549-9947a16754fc h1:SGI+ccLvlFJIVqh//gBrobmvqXjDVHSXjuZjnlzPs9M=
+go.farcloser.world/xhttp v0.1.1-0.20261226040549-9947a16754fc/go.mod h1:b0IIgQsL8bq0nyHIsTdBggt1Zfie4cf700XwB2/lcDk=
 go.farcloser.world/xos v1.0.0-rc.3 h1:NnmWNPAs9+GB1fhTDlJ9JbMMoBW85e708jz0rRKmi7E=
 go.farcloser.world/xos v1.0.0-rc.3/go.mod h1:CH9tTFShDzeq7K91bYqsfW48+ntwInBbFcEJuBPWyBI=
 go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
