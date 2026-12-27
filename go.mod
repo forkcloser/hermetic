@@ -9,7 +9,7 @@ require (
 	go.farcloser.world/integrity v1.0.0-rc.1
 	go.farcloser.world/toml v1.0.0-rc.1
 	go.farcloser.world/trust v0.1.1-0.20261226181717-e2b69267739d
-	go.farcloser.world/xhttp v0.1.1-0.20261226191128-81a1a990a360
+	go.farcloser.world/xhttp v0.1.1-0.20261227024436-3b165e5b6837
 	go.farcloser.world/xos v1.0.0-rc.3
 )
 
