@@ -636,8 +636,18 @@ https://github.com/forkcloser/hermetic/issues/184.
   seconds before the command fails, and one that asks for eight seconds each
   time thirty-two. The bound ends no attempt, and is none on the body. It is
   counted for each request: one that is redirected begins again at its target.
-- Downloads resume by range with a strong validator, so a file republished mid-way
-  is an error and never a splice.
+- Content that stops before its end is carried on from the byte it reached, by
+  xhttp's `resume`: the rest is asked for by range, four times at most for one
+  response, about half a second after the first failure and twice as long after
+  each, and each of these is a request as any other, sent again as said above. It
+  is asked for under the strong validator the first answer gave (`If-Range`), and
+  taken only from an answer that names that validator again, so a file
+  republished mid-way is an error and never a splice: the read fails as it had.
+  An answer that names its content with no strong validator is not carried on,
+  nor one from a host that serves no range, nor one net/http uncompressed. This
+  spares a download and checks nothing. What is installed is checked against the
+  lock's digest whatever happened on the way; at `lock` the digest is made from
+  what was read, and only the tool's evidence, when it has any, says more of it.
 - The forge client is small and hermetic's own: releases, assets, tags, repository
   and owner ids, attestations by digest, release immutability, git objects (D11).
   GitHub first; another forge is another implementation of the same interface.
