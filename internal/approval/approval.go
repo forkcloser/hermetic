@@ -1,4 +1,4 @@
-// Package approval records what a principal allowed a repository's manifest to
+// Package approval records what a principal allowed a project's manifest to
 // decide for the names they type, and says whether a manifest is still within
 // it.
 //

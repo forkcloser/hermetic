@@ -324,8 +324,10 @@ already implies, asked before any typed name resolves to the project.
   that works on the project (`add`, `lock`, `update`, `install`, `allow`): a link
   decides nothing, and a name linked before it is first typed is one a shell does
   not remember somewhere else.
-- **R7** An approval is bound to the repository's git directory, which its worktrees
-  share, and to what the manifest decides. A newer version from the same source and
+- **R7** An approval is one project's. It is bound to the repository's git
+  directory, which its worktrees share, to where the project is in the working
+  tree, and to what the manifest decides: two projects of one repository are
+  allowed each on its own. A newer version from the same source and
   identity needs nothing; anything else asks again. Outside a repository it is bound
   to the project's directory.
 - **R8** Until allowed, a project's links fall through as if it declared nothing,
@@ -338,7 +340,8 @@ already implies, asked before any typed name resolves to the project.
 - **R11** A global manifest holds the user's own tools, in the same format and store.
   It is invisible under `exec`.
 - **R12** Locations live under `{project}`, `{state}` (kept across `git clean`,
-  shared by worktrees) or `{shared}` (every project's). Anywhere else is refused.
+  shared by the worktrees and the projects of a repository) or `{shared}` (every
+  project's). Anywhere else is refused.
   `hermetic locations` lists every directory tools write, for a sandbox.
 - **R13** Marking the variables that make a binary load code from elsewhere
   (`LD_PRELOAD`, `NODE_OPTIONS`, `GIT_CONFIG_*` and kin) in `allow` and `show`.

@@ -201,15 +201,25 @@ func TestAWorktreeIsBoundToItsRepository(t *testing.T) {
 
 	files.manifest("loose")
 
-	for dir, want := range map[string]string{
-		files.path("repo"):                 files.path("repo", ".git"),
-		files.path("elsewhere", "feature"): files.path("repo", ".git"),
-		files.path("repo", "sub"):          files.path("repo", ".git", "modules", "sub"),
-		files.path("loose"):                files.path("loose"),
+	// A second project of the repository, where each of its working trees has
+	// it.
+	files.manifest("repo", "docs", "site")
+	files.manifest("elsewhere", "feature", "docs", "site")
+
+	type bound struct{ repository, within string }
+
+	for dir, want := range map[string]bound{
+		files.path("repo"):                                 {files.path("repo", ".git"), "."},
+		files.path("elsewhere", "feature"):                 {files.path("repo", ".git"), "."},
+		files.path("repo", "docs", "site"):                 {files.path("repo", ".git"), "docs/site"},
+		files.path("elsewhere", "feature", "docs", "site"): {files.path("repo", ".git"), "docs/site"},
+		files.path("repo", "sub"):                          {files.path("repo", ".git", "modules", "sub"), "."},
+		files.path("loose"):                                {files.path("loose"), "."},
 	} {
 		found, err := project.Find(dir, "")
-		if err != nil || found.Repository != want {
-			t.Errorf("Find(%s): bound to %q, %v; want %q", dir, found.Repository, err, want)
+		if err != nil || found.Repository != want.repository || found.Within != want.within {
+			t.Errorf("Find(%s): bound to %q, at %q, %v; want %q, at %q",
+				dir, found.Repository, found.Within, err, want.repository, want.within)
 		}
 	}
 }

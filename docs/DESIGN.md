@@ -55,7 +55,7 @@ is not. This is how each guarantee is held, by one mechanism, in one place.
 |---|---|---|
 | A locked project runs the bytes its lock names, or nothing | The download is read whole and its SHA-256 compared with the lock's, then unpacked from the same open file, every time one is unpacked. The lock's size is where a fetch stops | `store`, called by `prepare` |
 | No lock entry for a file that fails the manifest's evidence | Every piece of evidence the entry names is verified at every write of the lock, against the identities the entry writes, before the file is unpacked | `verify`, called by `resolve` |
-| No typed name resolves to a project before its user agreed | An approval, in the root, keyed by the repository's git directory, of the digest of what the manifest decides. A link-reachable index entry is written only for decisions that match it | `approval`, `prepare` |
+| No typed name resolves to a project before its user agreed | An approval, in the root, of one project: keyed by the repository's git directory and by where the project is in its working tree, of the digest of what the manifest decides. A link-reachable index entry is written only for decisions that match it | `approval`, `prepare` |
 | A lock hermetic did not write is found | `hermetic verify` resolves and verifies every entry again from the sources and compares | `cli`, `resolve` |
 | Nothing of the downloads is used unchecked, and nothing outside them is written or removed through them | The first row, for evidence too: `lock` verifies evidence of a download read through the same hash. The directories, lock files and entries of the downloads are reached through a handle on their directory (`os.Root`), and a name that leads out of it stops the command | `store` |
 | An archive writes nothing outside its directory | Every entry is written through a handle on the directory (`os.Root`); a name or a link that leaves it fails the unpack; sizes and entries are counted against limits | `store` |
@@ -173,7 +173,8 @@ $HERMETIC_HOME/
     tools.json                what each name runs, and each package's file
     launch                    the launcher the names are made of, when any is
   projects/<repository>/      keyed by the git directory, shared by worktrees
-    approval.json             what was allowed, and each name's approved version (R7)
+    approvals/<project>.json  what was allowed of one project, and each name's
+                              approved version (R7)
     state/                    {state} (R12)
     checkouts/<checkout>/     keyed by the project directory
       index/<name>            what the name runs here (R10)
@@ -204,9 +205,13 @@ the platform's own variables (`HOME`, the `XDG_*_HOME` ones, `%AppData%`,
   when it is among that directory's `worktrees`: a file that points at another
   repository's git directory binds nothing. A git directory that names no working
   tree (`--separate-git-dir`) binds the tree to its own directory, as a project
-  outside any repository is. The approval and
-  `{state}` hang on it, so allowing a clone covers its worktrees and a second clone
-  asks once. `<checkout>` is the project directory. The index hangs on
+  outside any repository is. `{state}` hangs on it, and so does the approval,
+  which is one project's: `<project>` is a hash of where the project is in its
+  working tree (`docs/site`, `.` for the top), the same in every working tree.
+  So allowing a project of a clone covers it in the clone's worktrees, a second
+  clone asks once, and two projects of one repository are allowed, and
+  forgotten, each on its own. They share `{state}`, as they share the
+  repository. `<checkout>` is the project directory. The index hangs on
   it, since it holds paths into one working tree; a tool directory hangs on
   neither (D14). Outside a repository both are
   the project directory. Each directory holds a `path` file naming what it stands
@@ -214,7 +219,7 @@ the platform's own variables (`HOME`, the `XDG_*_HOME` ones, `%AppData%`,
   directory is the one thing a cloned repository cannot choose for itself; the
   manifest's content and the remote URL both can be copied or written by it.
 
-Machine-written state (`approval.json`, `index/`, `uses`, `tools.json`) is
+Machine-written state (`approvals/`, `index/`, `uses`, `tools.json`) is
 versioned, never edited by hand, and replaced atomically, by `filesystem`: a
 temporary file beside the target, synced, renamed, the directory synced.
 
@@ -271,7 +276,7 @@ that contract. The CLI composes them.
 | **fetch** | Every network access: the TLS levels, the forge credential, offline mode. Nothing else opens a connection. |
 | **store** | Keep a download under its digest; unpack one, hashed first, into a directory of its own; say where a file of it is; prune. |
 | **prepare** | For one checkout: check the approval, make sure the store holds what the lock names, write the env directory and the index. The only writer of what the launcher reads. |
-| **approval** | What was allowed for a repository, and whether the manifest's decisions still match it. |
+| **approval** | What was allowed of a project, and whether the manifest's decisions still match it. |
 | **project** | Find the project of a directory, and the repository it belongs to (M9, D7b). |
 | **seal** | Build an environment from rules and the caller's environment. Shared by `hermetic exec` and the launcher. |
 | **index** | The on-disk form of what a name runs, and the freshness check. |
@@ -380,7 +385,7 @@ The launcher never grants anything; it replays what was granted.
 
 `allow` computes the effective manifest's decisions (names with source and identity,
 variables, `PATH` additions, locations), shows them, and records their digest and
-each name's version under the repository's key. `prepare` writes link-reachable
+each name's version under the repository's key and the project's. `prepare` writes link-reachable
 index entries only when the current decisions match the record, a newer version of
 an approved name excepted (R7).
 

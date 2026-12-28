@@ -219,7 +219,7 @@ func (a App) allow(arguments []string) error {
 		return err
 	}
 
-	if err := write(settings.Root.Approval(found.Repository), record, recordMode); err != nil {
+	if err := write(settings.Root.Approval(found.Repository, found.Within), record, recordMode); err != nil {
 		return err
 	}
 
@@ -339,11 +339,12 @@ func (a App) disallow(arguments []string) error {
 
 	// The links stay: another project may provide the same names, and a link
 	// whose project is not allowed runs what comes next on PATH.
-	if err := os.Remove(settings.Root.Approval(found.Repository)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("forget the approval: %w", err)
+	forgotten := os.Remove(settings.Root.Approval(found.Repository, found.Within))
+	if forgotten != nil && !errors.Is(forgotten, os.ErrNotExist) {
+		return fmt.Errorf("forget the approval: %w", forgotten)
 	}
 
-	a.sayf("no longer allowed: %s\n", found.Repository)
+	a.sayf("no longer allowed: %s, in any working tree of %s\n", found.Dir, found.Repository)
 
 	return nil
 }
@@ -791,7 +792,7 @@ func (a App) inputs(settings root.Settings) ([]index.Input, error) {
 		return nil, fmt.Errorf("%w: %w", project.ErrNone, err)
 	}
 
-	repository, err := locate.Repository(dir)
+	repository, within, err := locate.Bound(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -801,7 +802,7 @@ func (a App) inputs(settings root.Settings) ([]index.Input, error) {
 	inputs := []index.Input{
 		index.Look(of.ManifestPath()),
 		index.Look(of.LockPath()),
-		index.Look(settings.Root.Approval(repository)),
+		index.Look(settings.Root.Approval(repository, within)),
 		index.Look(settings.Root.HostConfiguration()),
 	}
 
@@ -813,10 +814,10 @@ func (a App) inputs(settings root.Settings) ([]index.Input, error) {
 	return append(inputs, included...), nil
 }
 
-// allowed is nil when the project's manifest is within what was allowed for its
-// repository.
+// allowed is nil when the project's manifest is within what was allowed for
+// that project of its repository.
 func allowed(kept root.Root, asked project.Project) error {
-	record, present, err := approval.Read(kept.Approval(asked.Repository))
+	record, present, err := approval.Read(kept.Approval(asked.Repository, asked.Within))
 	if err != nil {
 		return err
 	}

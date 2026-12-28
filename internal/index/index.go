@@ -316,9 +316,17 @@ func decode(path string, into any) error {
 }
 
 // Repository is the directory holding what is recorded for a repository: state is
-// the root's state directory, repository the directory approvals are bound to.
+// the root's state directory, repository the directory its projects' approvals
+// are bound to.
 func Repository(state, repository string) string {
 	return filepath.Join(state, "projects", key(repository))
+}
+
+// Approval is the file recording what was allowed of one project of a
+// repository: within is where the project is in its working tree, the same in
+// every one of them.
+func Approval(state, repository, within string) string {
+	return filepath.Join(Repository(state, repository), "approvals", key(within)+".json")
 }
 
 // Checkout is the directory holding what was prepared for one working tree of a
@@ -337,7 +345,8 @@ func Path(state, repository, checkout, name string) (string, error) {
 	return filepath.Join(Checkout(state, repository, checkout), "index", name), nil
 }
 
-// key names a directory by a digest of its path, which no project chooses.
+// key is the name a path is kept under: a digest of it, so that no path
+// decides a name.
 func key(path string) string {
 	sum := sha256.Sum256([]byte(path))
 
