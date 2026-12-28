@@ -12,6 +12,7 @@ import (
 
 	"github.com/forkcloser/hermetic/internal/describe"
 	"github.com/forkcloser/hermetic/internal/digest"
+	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/github"
 	"github.com/forkcloser/hermetic/internal/lockfile"
 	"github.com/forkcloser/hermetic/internal/manifest"
@@ -566,10 +567,11 @@ func (r Resolver) stated(
 	for _, bundle := range bundles {
 		release, err := r.Verify.Released(ctx, bundle, offered.blob)
 
-		// Without GitHub's trust root nothing tells its word from a workflow's:
-		// read as a workflow's, its word would be evidence left out of the
-		// entry, or refused as evidence that does not hold.
-		if errors.Is(err, verify.ErrTrust) {
+		// Without GitHub's trust root, one that is none or one that was not
+		// read, nothing tells its word from a workflow's: read as a
+		// workflow's, its word would be evidence left out of the entry, or
+		// refused as evidence that does not hold.
+		if errors.Is(err, verify.ErrTrust) || fetch.Failed(err) {
 			return nil, err
 		}
 
