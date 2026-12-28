@@ -46,6 +46,7 @@ import (
 	"github.com/forkcloser/hermetic/internal/run"
 	"github.com/forkcloser/hermetic/internal/seal"
 	"github.com/forkcloser/hermetic/internal/store"
+	"github.com/forkcloser/hermetic/internal/textfile"
 	"github.com/forkcloser/hermetic/internal/verify"
 )
 
@@ -664,7 +665,7 @@ func writing(ctx context.Context, path string) (func(), error) {
 // previousLock is the lock the project has, for what it still resolves; an absent
 // or unreadable one resolves nothing, and locking writes it anew.
 func previousLock(of project.Project) lockfile.Lock {
-	content, err := xos.ReadFile(of.LockPath())
+	content, err := textfile.Read(of.LockPath())
 	if err != nil {
 		return lockfile.Lock{}
 	}

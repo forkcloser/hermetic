@@ -14,12 +14,11 @@ import (
 	"path/filepath"
 	"slices"
 
-	xos "go.farcloser.world/xos"
-
 	"github.com/forkcloser/hermetic/internal/locate"
 	"github.com/forkcloser/hermetic/internal/lockfile"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
+	"github.com/forkcloser/hermetic/internal/textfile"
 )
 
 var (
@@ -237,7 +236,7 @@ func (p Project) LockAsWritten() (lockfile.Lock, error) {
 
 // lock reads the unit's lock. One that is not there is [ErrNotLocked].
 func (u Unit) lock() (lockfile.Lock, error) {
-	content, err := xos.ReadFile(u.LockPath) // #nosec G304 -- the lock beside a manifest of the project.
+	content, err := textfile.Read(u.LockPath)
 	if errors.Is(err, fs.ErrNotExist) {
 		return lockfile.Lock{}, fmt.Errorf("%w: %s is missing; to make it: hermetic lock", ErrNotLocked, u.LockPath)
 	}
@@ -358,7 +357,7 @@ type loading struct {
 // includes being read, the unit's among them: one that includes itself, however
 // far down, is refused.
 func (l *loading) read(unit *Unit, within []string) (manifest.Manifest, error) {
-	content, err := xos.ReadFile(unit.ManifestPath) // #nosec G304 -- a manifest of the project asked for.
+	content, err := textfile.Read(unit.ManifestPath)
 	if err != nil {
 		return manifest.Manifest{}, fmt.Errorf("read the manifest: %w", err)
 	}
