@@ -86,6 +86,16 @@ type updating struct {
 	changes      []string
 }
 
+// forTools refuses a flag that gives a protection up for the tools it is said
+// with, when it is said with none: it would give it up for every tool.
+func forTools(option, tools string, said bool, named []string) error {
+	if !said || len(named) > 0 {
+		return nil
+	}
+
+	return fmt.Errorf("%w: %s takes the tools it is for: hermetic update %s %s", errUsage, option, option, tools)
+}
+
 func (a App) update(ctx context.Context, arguments []string) error {
 	offline, downgrade, replaced, noCooldown, acceptSigner := false, false, false, false, false
 
@@ -101,11 +111,11 @@ func (a App) update(ctx context.Context, arguments []string) error {
 		return errUsage
 	}
 
-	if replaced && len(named) == 0 {
-		return fmt.Errorf(
-			"%w: --allow-replaced takes the tools it is for: hermetic update --allow-replaced <tool>@<version>…",
-			errUsage,
-		)
+	if err = errors.Join(
+		forTools("--allow-replaced", "<tool>@<version>…", replaced, named),
+		forTools("--accept-signer", "<tool>…", acceptSigner, named),
+	); err != nil {
+		return err
 	}
 
 	opened, err := a.open(offline)
@@ -247,13 +257,14 @@ func (a App) updateLocked(ctx context.Context, opened session, named []string, s
 }
 
 // latest is the version a tool nobody named a version for is updated to, and
-// empty when it is left as it is, which is said.
+// empty when it is left as it is, which is said. Later reports whether it is a
+// later one than the entry's, which the cooldown was applied to.
 func (u *updating) latest(
 	ctx context.Context,
 	name string,
 	entry manifest.Tool,
 	cooldown time.Duration,
-) (string, error) {
+) (target string, later bool, err error) {
 	effective := cooldown
 	if u.noCooldown {
 		effective = 0
@@ -266,11 +277,11 @@ func (u *updating) latest(
 	if (errors.Is(err, resolve.ErrUnlisted) || errors.Is(err, resolve.ErrUndated)) && !u.explicit {
 		u.app.report(fmt.Sprintf("%s %s: %v", name, entry.Version, err))
 
-		return "", nil
+		return "", false, nil
 	}
 
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 
 	if latest.Waiting != nil {
@@ -279,14 +290,14 @@ func (u *updating) latest(
 
 	switch {
 	case latest.Take != nil:
-		return latest.Take.Version, nil
+		return latest.Take.Version, true, nil
 	case u.acceptSigner:
 		// Nothing newer, and its signer is still asked about.
-		return entry.Version, nil
+		return entry.Version, false, nil
 	default:
 		u.app.report(fmt.Sprintf("%s %s is the latest", name, entry.Version))
 
-		return "", nil
+		return "", false, nil
 	}
 }
 
@@ -295,15 +306,19 @@ func (u *updating) latest(
 func (u *updating) tool(ctx context.Context, asked wanted) error {
 	entry, _, _ := u.from.Package(asked.name)
 	cooldown := u.from.CooldownOf(u.resolver.Origin(entry))
-	target := asked.version
+	// The cooldown is given up by naming the version or by the flag, or was
+	// applied to the later version found: locking does not ask again. It asks
+	// for the entry's own version, kept to ask about its signer: nobody named
+	// that one here.
+	target, decided := asked.version, asked.version != "" || u.noCooldown
 
 	if target == "" {
-		found, err := u.latest(ctx, asked.name, entry, cooldown)
+		found, later, err := u.latest(ctx, asked.name, entry, cooldown)
 		if err != nil || found == "" {
 			return err
 		}
 
-		target = found
+		target, decided = found, decided || later
 	}
 
 	changed, err := manifest.SetVersion(u.content, asked.name, target)
@@ -311,9 +326,9 @@ func (u *updating) tool(ctx context.Context, asked wanted) error {
 		return err
 	}
 
-	// The cooldown was applied here, or given up by naming the version or by
-	// the flag: locking does not ask again.
-	u.allowed.Young[asked.name] = true
+	if decided {
+		u.allowed.Young[asked.name] = true
+	}
 
 	if target != entry.Version {
 		rewritten, err := manifest.Parse(changed)
@@ -330,6 +345,11 @@ func (u *updating) tool(ctx context.Context, asked wanted) error {
 		if err := u.signers(ctx, asked.name, entry); err != nil {
 			return err
 		}
+	}
+
+	// What locking holds to the cooldown is not said to be taken.
+	if !decided {
+		return nil
 	}
 
 	return u.young(ctx, asked.name, entry, cooldown)
