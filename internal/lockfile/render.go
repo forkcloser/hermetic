@@ -46,7 +46,6 @@ func (l Lock) Render() []byte {
 			fmt.Fprintf(&out, "digest = %s\n", quote(found.Digest.String()))
 			fmt.Fprintf(&out, "size = %d\n", found.Size)
 			fmt.Fprintf(&out, "unpack = %s\n", quote(string(found.Unpack)))
-			fmt.Fprintf(&out, "tree = %s\n", quote(found.Tree.String()))
 
 			provides := make([]string, 0, len(found.Provides))
 			for _, provided := range slices.Sorted(maps.Keys(found.Provides)) {
@@ -74,7 +73,6 @@ func (l Lock) Render() []byte {
 		fmt.Fprintf(&out, "digest = %s\n", quote(entry.Asset.Digest.String()))
 		fmt.Fprintf(&out, "size = %d\n", entry.Asset.Size)
 		fmt.Fprintf(&out, "unpack = %s\n", quote(string(entry.Asset.Unpack)))
-		fmt.Fprintf(&out, "tree = %s\n", quote(entry.Asset.Tree.String()))
 	}
 
 	return []byte(out.String())

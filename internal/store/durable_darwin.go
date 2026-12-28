@@ -6,10 +6,7 @@ import (
 	"syscall"
 )
 
-const (
-	flushesDirectories = true
-	flushesReadOnly    = true
-)
+const flushesDirectories = true
 
 // handOver writes a file through to the disk, which may still hold it in its own
 // cache: [settle] empties that. (*os.File).Sync does both at once here, at a few

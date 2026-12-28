@@ -376,7 +376,7 @@ func storeCheck(kept root.Root) check {
 	looked := check{What: "the store, " + kept.Store()}
 
 	if err := store.Check(store.Places{
-		Trees: kept.Store(), Blobs: kept.Downloads(), Verified: kept.Verified(),
+		Trees: kept.Store(), Blobs: kept.Downloads(),
 	}); err != nil {
 		looked.Wrong = err.Error()
 	}

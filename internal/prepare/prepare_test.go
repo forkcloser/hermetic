@@ -105,7 +105,7 @@ opt-out.authenticity = "not signed"
 	}
 
 	held, err := store.Open(store.Places{
-		Trees: settings.Root.Store(), Blobs: settings.Root.Downloads(), Verified: settings.Root.Verified(),
+		Trees: settings.Root.Store(), Blobs: settings.Root.Downloads(),
 	}, store.Limits{})
 	if err != nil {
 		t.Fatal(err)
@@ -202,8 +202,7 @@ func openStore(t *testing.T) *store.Store {
 			base,
 			"store",
 		),
-		Blobs:    filepath.Join(base, "store"),
-		Verified: filepath.Join(base, "verified"),
+		Blobs: filepath.Join(base, "store"),
 	}, store.Limits{})
 	if err != nil {
 		t.Fatal(err)
@@ -575,6 +574,80 @@ func TestToolsOffline(t *testing.T) {
 	}
 }
 
+// A download the store holds is not trusted: one that is not what its name says
+// is removed and fetched again, and the tool is made of what was fetched.
+func TestAHeldDownloadThatIsNotItsNameIsFetchedAgain(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+
+	if _, err := rigged.preparer.Tools(t.Context(), rigged.project, rigged.lock, rigged.linux); err != nil {
+		t.Fatal(err)
+	}
+
+	keep := map[digest.Digest]bool{}
+	for _, tool := range rigged.lock.Tools {
+		keep[tool.Assets[rigged.linux].Digest] = true
+	}
+
+	removed, err := rigged.preparer.Store.Prune(t.Context(), keep, time.Now().Add(time.Hour), false)
+	if err != nil || removed.Trees != 2 || removed.Blobs != 0 {
+		t.Fatalf("Prune = %+v, %v; want the two trees removed and both downloads kept", removed, err)
+	}
+
+	asset := rigged.lock.Tools["query"].Assets[rigged.linux]
+
+	download, held, err := rigged.preparer.Store.Blob(asset.Digest)
+	if err != nil || !held {
+		t.Fatalf("Blob = %q, %v, %v; want the download held", download, held, err)
+	}
+
+	if replaced := errors.Join(
+		os.Chmod(download, 0o644),
+		os.WriteFile(download, []byte("something else"), 0o644),
+	); replaced != nil {
+		t.Fatal(replaced)
+	}
+
+	tools, err := rigged.preparer.Tools(t.Context(), rigged.project, rigged.lock, rigged.linux)
+	if err != nil {
+		t.Fatalf("Tools, a download replaced in the store: %v", err)
+	}
+
+	if read, readErr := os.ReadFile(recorded(t, tools, "query")); readErr != nil || string(read) != "query for linux" {
+		t.Errorf("query is %q, %v; want what its publisher serves", read, readErr)
+	}
+
+	if read, readErr := os.ReadFile(download); readErr != nil || string(read) != "query for linux" {
+		t.Errorf("the download is %q, %v; want what its name says", read, readErr)
+	}
+
+	// With no network, the same download is not replaced, and nothing is made of it.
+	removed, err = rigged.preparer.Store.Prune(t.Context(), keep, time.Now().Add(time.Hour), false)
+	if err != nil || removed.Trees != 2 {
+		t.Fatalf("Prune = %+v, %v; want the two trees removed", removed, err)
+	}
+
+	if replaced := errors.Join(
+		os.Chmod(download, 0o644),
+		os.WriteFile(download, []byte("something else"), 0o644),
+	); replaced != nil {
+		t.Fatal(replaced)
+	}
+
+	rigged.preparer.Fetch = newFetch(t, fetch.Options{Offline: true})
+
+	if _, err := rigged.preparer.Tools(
+		t.Context(), rigged.project, rigged.lock, rigged.linux,
+	); !errors.Is(err, fetch.ErrOffline) {
+		t.Errorf("offline, a download replaced in the store: Tools = %v, want ErrOffline", err)
+	}
+
+	if _, held, err := rigged.preparer.Store.Blob(asset.Digest); err != nil || held {
+		t.Errorf("the replaced download is still held (%v, %v)", held, err)
+	}
+}
+
 func TestToolsRefuses(t *testing.T) {
 	t.Parallel()
 
@@ -594,13 +667,6 @@ func TestToolsRefuses(t *testing.T) {
 			t.Helper()
 			rigged.publisher.Set(fmtAsset, nil)
 		}, fetch.ErrStatus},
-		"a tree other than the lock's": {func(t *testing.T, rigged *rig) {
-			t.Helper()
-
-			asset := rigged.lock.Tools["fmt"].Assets[rigged.linux]
-			asset.Tree = digest.Of([]byte("another tree"))
-			rigged.lock.Tools["fmt"].Assets[rigged.linux] = asset
-		}, prepare.ErrTree},
 		"a platform the manifest does not list": {func(t *testing.T, rigged *rig) {
 			t.Helper()
 

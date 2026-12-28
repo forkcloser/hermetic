@@ -60,7 +60,7 @@ func locked(t *testing.T, from manifest.Manifest) lockfile.Lock {
 			url := described.URL
 			assets[target] = lockfile.Asset{
 				URL: url, Digest: digest.Of([]byte(url)), Size: int64(len(url)),
-				Unpack: store.Format(described.Unpack), Tree: digest.Of([]byte("tree of " + url)),
+				Unpack:   store.Format(described.Unpack),
 				Provides: described.Provides, OutsideLinks: entry.OutsideLinks,
 			}
 		}
@@ -89,7 +89,6 @@ url = "https://example.org/fmt/v1.4.2/fmt_darwin_arm64.tar.gz"
 digest = "` + digest.Of([]byte("https://example.org/fmt/v1.4.2/fmt_darwin_arm64.tar.gz")).String() + `"
 size = 54
 unpack = "tar.gz"
-tree = "` + digest.Of([]byte("tree of https://example.org/fmt/v1.4.2/fmt_darwin_arm64.tar.gz")).String() + `"
 provides = { fmt = "bin/fmt" }
 `
 
@@ -178,7 +177,7 @@ func TestParseRefuses(t *testing.T) {
 		"a malformed digest":          replaced(`digest = "sha256:`, `digest = "`),
 		"no size":                     replaced("size = 54", "size = 0"),
 		"an unknown format":           replaced(`unpack = "tar.gz"`, `unpack = "rar"`),
-		"a malformed tree":            replaced(`tree = "sha256:`, `tree = "md5:`),
+		"a key no platform has":       replaced(`unpack = "tar.gz"`, "unpack = \"tar.gz\"\ntree = \"sha256:00\""),
 		"nothing provided":            replaced(`provides = { fmt = "bin/fmt" }`, "provides = {}"),
 		"a provided name, a path":     replaced(`{ fmt = "bin/fmt" }`, `{ "bin/fmt" = "bin/fmt" }`),
 		"a provided path, climbing":   replaced(`{ fmt = "bin/fmt" }`, `{ fmt = "../../bin/sh" }`),

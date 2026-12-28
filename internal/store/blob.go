@@ -14,19 +14,12 @@ import (
 
 // Digest writes the blob with a digest to a hash of the caller's, for evidence
 // that signs another digest of the file than the one that names it here.
-func (s *Store) Digest(name digest.Digest, into io.Writer) error {
-	path, held, err := s.Blob(name)
+func (s *Store) Digest(ctx context.Context, name digest.Digest, into io.Writer) error {
+	// Evidence is verified of the file its lock entry names, so of a blob that
+	// is what its name says, like any other use of one.
+	file, err := s.read(ctx, name)
 	if err != nil {
 		return err
-	}
-
-	if !held {
-		return fmt.Errorf("%w: the store does not hold %s", fs.ErrNotExist, name)
-	}
-
-	file, err := xos.Open(path) // #nosec G304 -- a blob of the store, named by its digest.
-	if err != nil {
-		return fmt.Errorf("read %s: %w", name, err)
 	}
 
 	defer file.Close() //nolint:errcheck // read only: nothing is lost by a close that fails.
@@ -38,25 +31,11 @@ func (s *Store) Digest(name digest.Digest, into io.Writer) error {
 	return nil
 }
 
-// Blob returns the path of the blob with a digest, and whether the store holds it.
+// Blob returns the path of the blob with a digest, and whether the store holds
+// one under that name. It vouches for nothing: what a blob is, is read when a
+// tree is made of it.
 func (s *Store) Blob(name digest.Digest) (string, bool, error) {
-	return s.held(blobs, name, blobIs(name))
-}
-
-// blobIs is the check that the file at a path is the blob a digest names.
-func blobIs(name digest.Digest) func(path string) error {
-	return func(path string) error {
-		found, err := digestOfFile(path)
-		if err != nil {
-			return err
-		}
-
-		if found != name {
-			return fmt.Errorf("%w: the blob at %s has digest %s", ErrCorrupt, path, found)
-		}
-
-		return nil
-	}
+	return s.held(blobs, name)
 }
 
 // PutBlob stores content, which must have the digest name and be size bytes long,
@@ -136,7 +115,7 @@ func (s *Store) write(ctx context.Context, content io.Reader, accept func(writte
 		return written{}, fmt.Errorf("store %s: %w", received.name, failed)
 	}
 
-	received.path, err = s.commit(blobs, received.name, file.Name(), blobIs(received.name))
+	received.path, err = s.commit(blobs, received.name, file.Name())
 	if err != nil {
 		return written{}, err
 	}
@@ -161,20 +140,73 @@ func finish(file *os.File) error {
 	return nil
 }
 
-// digestOfFile is the digest of a file's content.
-func digestOfFile(path string) (digest.Digest, error) {
-	file, err := xos.Open(path) // #nosec G304 -- a path of the store's own making.
+// read is the blob with a digest, open at its first byte, once it was read
+// whole and found to be what its name says. What is under that name and is
+// not that is removed, and is [ErrCorrupt]: whoever wrote the blobs, nothing
+// is made of one unread.
+func (s *Store) read(ctx context.Context, name digest.Digest) (*os.File, error) {
+	path, held, err := s.Blob(name)
 	if err != nil {
-		return digest.Digest{}, fmt.Errorf("hash %s: %w", path, err)
+		return nil, err
 	}
 
-	defer file.Close() //nolint:errcheck // read only: nothing to lose at close.
+	if !held {
+		return nil, fmt.Errorf("%w: the store does not hold %s", fs.ErrNotExist, name)
+	}
+
+	file, found, err := opened(path)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", name, err)
+	}
+
+	if found == name {
+		return file, nil
+	}
+
+	if file != nil {
+		_ = file.Close()
+	}
+
+	done, err := s.working(ctx, blobs)
+	if err != nil {
+		return nil, err
+	}
+
+	defer done()
+
+	if _, gone := s.remove(blobs, name, path, sealedFileMode); gone != nil {
+		return nil, fmt.Errorf("%w: %s, which could not be removed: %w", ErrCorrupt, name, gone)
+	}
+
+	return nil, fmt.Errorf("%w: %s, which was removed", ErrCorrupt, name)
+}
+
+// opened is the regular file at a path, open at its first byte, with the
+// digest of what it holds. What is unpacked is what was read: it is read
+// from the file this returns, never from its name again. Anything else at
+// the path is no file, and no digest.
+func opened(path string) (*os.File, digest.Digest, error) {
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		return nil, digest.Digest{}, err //nolint:wrapcheck // the caller names the blob.
+	}
+
+	file, err := xos.Open(path) // #nosec G304 -- a path of the store's own making.
+	if err != nil {
+		return nil, digest.Digest{}, err //nolint:wrapcheck // as above.
+	}
 
 	hashed := digest.NewHash()
 
-	if _, err := io.Copy(hashed, file); err != nil {
-		return digest.Digest{}, fmt.Errorf("hash %s: %w", path, err)
+	_, err = io.Copy(hashed, file)
+	if err == nil {
+		_, err = file.Seek(0, io.SeekStart)
 	}
 
-	return hashed.Digest(), nil
+	if err != nil {
+		_ = file.Close()
+
+		return nil, digest.Digest{}, err //nolint:wrapcheck // as above.
+	}
+
+	return file, hashed.Digest(), nil
 }

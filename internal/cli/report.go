@@ -486,7 +486,6 @@ type shownPlatform struct {
 	Digest string `json:"digest"`
 	Size   int64  `json:"size"`
 	Unpack string `json:"unpack"`
-	Tree   string `json:"tree"`
 	// Installed is whether this root's store holds the tree.
 	Installed bool        `json:"installed"`
 	Provides  []shownName `json:"provides"`
@@ -586,10 +585,10 @@ func (s session) platform(target string, asset lockfile.Asset, host bool) (shown
 	shown := shownPlatform{
 		Platform: target, Host: host,
 		URL: asset.URL, Digest: asset.Digest.String(), Size: asset.Size,
-		Unpack: string(asset.Unpack), Tree: asset.Tree.String(), Provides: []shownName{},
+		Unpack: string(asset.Unpack), Provides: []shownName{},
 	}
 
-	_, held, err := s.store.Tree(asset.Tree)
+	_, held, err := s.store.Tree(asset.Tree())
 	if err != nil {
 		return shownPlatform{}, err
 	}
@@ -600,7 +599,7 @@ func (s session) platform(target string, asset lockfile.Asset, host bool) (shown
 		provided := shownName{Name: name, Path: asset.Provides[name]}
 
 		if held && host {
-			file, err := s.store.Executable(asset.Tree, provided.Path)
+			file, err := s.store.Executable(asset.Tree(), provided.Path)
 			if err != nil {
 				return shownPlatform{}, err
 			}
@@ -686,7 +685,7 @@ func (p shownPlatform) lines(artifact bool) []string {
 		"  digest\t" + p.Digest,
 		fmt.Sprintf("  size\t%d", p.Size),
 		"  unpack\t" + p.Unpack,
-		"  tree\t" + p.Tree + "\t" + state,
+		"  unpacked\t" + state,
 	}
 
 	for _, provided := range p.Provides {
@@ -815,7 +814,7 @@ func (a App) which(ctx context.Context, arguments []string) error {
 	report.Version = tools[report.Tool].Version
 	asset := tools[report.Tool].Assets[host]
 
-	report.Path, err = opened.store.Executable(asset.Tree, asset.Provides[report.Name])
+	report.Path, err = opened.store.Executable(asset.Tree(), asset.Provides[report.Name])
 	if err != nil {
 		return err
 	}
@@ -931,7 +930,7 @@ func place(held *store.Store, lock lockfile.Lock, host platform.Platform, name s
 		return "", fmt.Errorf("%w: %s is not published for %s", ErrUnknown, name, host)
 	}
 
-	tree, found, err := held.Tree(asset.Tree)
+	tree, found, err := held.Tree(asset.Tree())
 	if err != nil {
 		return "", err
 	}

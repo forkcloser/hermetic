@@ -443,8 +443,7 @@ func TestWithNoRootNamedTheRootIsWhereThePlatformSays(t *testing.T) {
 	}
 
 	for _, dir := range []string{
-		filepath.Join(places.Data, "store", "trees"), filepath.Join(places.Cache, "store", "blobs"),
-		filepath.Join(places.State, "verified"),
+		filepath.Join(places.Data, "store", "trees"), filepath.Join(places.Cache, "downloads", "blobs"),
 	} {
 		if _, err := os.Stat(dir); err != nil {
 			t.Errorf("nothing at %s: %v", dir, err)

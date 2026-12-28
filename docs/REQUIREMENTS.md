@@ -58,7 +58,7 @@ the right one; where it is all there is, the table says so.
 | **Whoever can publish under a publisher's name without being its signer**: a tag moved, a file replaced, a repository renamed or registered again under the name | Put any file at the address the manifest names | hermetic writes no lock entry for a file that fails the evidence the manifest names, held to the identities written there, a repository by its numbers (V2, V8) | A package that gives authenticity up is whatever its address served the day it was locked; its digest pins it from then on. The signer's workflow is first read from the release added (V9). Evidence by a key or an account says who signed the bytes, not for which version: an older file the publisher signed, served at the address, locks. A workflow's is held to the release's own tag (V8b) |
 | **A cloned repository, before its user agreed** | Declare a tool under any name, `git` included | No typed name resolves to a project's tool until `allow` was run for that repository, on what its manifest decided then; a decision that changes asks again (R6, R7) | `hermetic exec` runs the project's tools without it (R9): it is asked for by name. Until allowed, a typed name is the host's, said at each call (R8) |
 | **A change to the repository that someone else wrote** | Edit the manifest, the lock and anything else | Whom the project trusts is written in the manifest and nowhere else. `hermetic verify` resolves every entry again from the publishers' evidence and fails on a lock that is not what hermetic would write (V12) | `install`, `exec` and a typed name do not verify: they run what the committed lock names. A lock changed by other means than hermetic, and not verified, runs as written. A project that takes changes from others runs `verify` on them in CI |
-| **Whoever can write the directory of downloads**: a CI cache another job saved | Put any file under any name there | Nothing of it runs unchecked: a download is hashed every time it is unpacked (S3) | Any other directory of the root is the principal's. Restored from somewhere not trusted, it is not defended |
+| **Whoever wrote the directory of downloads before hermetic opened it**: a CI cache another job saved | Put anything under any name there, a symbolic link included | Nothing of it is used unchecked: a download is hashed every time it is read, to unpack it or to verify evidence of it. Nothing outside the directory is written or removed through what is found in it (S3) | Any other directory of the root is the principal's. Restored from somewhere not trusted, it is not defended. Whoever writes the downloads while hermetic runs has the principal's account |
 | **An archive**, hostile or careless | Hold any entry name, any link, any size | Unpacking writes nothing outside the directory it makes, within a stated size and number of entries (S6) | |
 | **The tools a project runs** | Anything the principal can | They see of the caller's environment the variables named and no other (R2), and hermetic's forge credential only where the manifest asks (R17) | This is no sandbox: a tool reads the principal's files |
 
@@ -367,10 +367,11 @@ already implies, asked before any typed name resolves to the project.
 - **S2** A file is downloaded once while others wait; unrelated files never wait
   on each other; an interrupted download leaves nothing. Announcing a wait that
   lasts, with who holds it, is *(later)*.
-- **S3** The downloads are not trusted: one is hashed every time it is unpacked, so
-  their directory may be cached, restored or shared between jobs. Nothing else of
-  the root may: hermetic runs from a directory it unpacked itself, and checks none
-  it finds there.
+- **S3** The downloads are not trusted: one is hashed every time it is read, and
+  hermetic follows no link out of their directory, so the directory may be
+  cached, restored or shared between jobs. Nothing else of the root may:
+  hermetic runs from a directory it unpacked itself, and checks none it finds
+  there.
 - **S4** `store prune` removes what no project prepared within its window runs
   from, and the downloads. Sparing what a running command still uses is *(later)*.
 - **S5** A store path is an address, not an identity: nothing should be authorised by

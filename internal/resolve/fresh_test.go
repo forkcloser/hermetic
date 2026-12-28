@@ -49,8 +49,7 @@ func newDated(t *testing.T, releases ...releasetest.Release) dated {
 			base,
 			"store",
 		),
-		Blobs:    filepath.Join(base, "store"),
-		Verified: filepath.Join(base, "verified"),
+		Blobs: filepath.Join(base, "store"),
 	}, store.Limits{})
 	if err != nil {
 		t.Fatal(err)

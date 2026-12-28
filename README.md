@@ -118,8 +118,8 @@ hour, and a host that answers no more is said to, with when it will again.
 
 What is there, and holds:
 
-- A lock records, per tool and platform, the URL, digest, size, the digest of the
-  unpacked tree and the path of each name; per tool, the kinds of evidence that
+- A lock records, per tool and platform, the URL, digest, size, how the file is
+  unpacked and the path of each name; per tool, the kinds of evidence that
   were verified and whether they say how it was built. Installing and running
   compute nothing.
 - **Evidence is verified when the lock is written**, for every platform, before a
@@ -297,8 +297,12 @@ What is there, and holds:
 - A tool with no evidence says so: `opt-out.authenticity`, with a reason. `list`
   shows what each tool gives up before what vouches for it, and evidence named and
   not yet verified vouches for nothing.
-- A file is held to its digest and size; a tree to its digest. A store restored
-  from elsewhere is checked against its names before use.
+- A download is held to its digest and size when it is fetched, and read and held
+  to its digest again every time it is used, and no link in the downloads is
+  followed out of them: the downloads (`downloads/` under the root) are the one
+  directory that may be cached or shared. What hermetic unpacked (`store/`) is
+  trusted as the root is, checked against nothing, and never restored from
+  elsewhere.
 - An entry of the store is on disk before the store records it, and an archive
   unpacks within a size and a count of entries.
 - Of several processes that want one missing tool, one fetches it. What a killed
@@ -535,8 +539,7 @@ What is not there:
   nothing else does. A hard link in a tar archive is a file with the content of
   the one it names. A symbolic link that points out of what it unpacks to, alone or
   through the other links of the archive, is refused, unless the entry names it (`outside-links = ["dev/fd", "etc/mtab"]`,
-  each the link's path in the archive): it is then kept as written, its target
-  part of the tree's digest, and nothing is ever run through it. Unpacking is bounded in
+  each the link's path in the archive): it is then kept as written, and nothing is ever run through it. Unpacking is bounded in
   bytes written and in entries, not in memory: an xz or zstd archive makes its
   reader allocate the window it declares.
 - No host requirements are recorded, and no SBOM.
@@ -585,7 +588,7 @@ internal/run         hand the process over to a command
 internal/fetch       the one door to the network
 internal/lockfile    the lock: read, write, stale or not
 internal/manifest    the manifest: read, strictly
-internal/store       blobs and trees by digest
+internal/store       the downloads, by digest, and what is unpacked from them
 internal/host        the host configuration
 internal/root        hermetic's variables, and every path under the root
 internal/index       what a name runs in a working tree, for the launcher to replay

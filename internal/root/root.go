@@ -74,8 +74,8 @@ type Locations struct {
 	Data string
 	// Cache holds what hermetic can fetch again: the files it downloaded.
 	Cache string
-	// State holds what hermetic recorded on this machine: what it verified, what
-	// was allowed, what it prepared for each project.
+	// State holds what hermetic recorded on this machine: what was allowed, what
+	// it prepared for each project.
 	State string
 }
 
@@ -209,7 +209,7 @@ func (r Root) Data() string {
 	return r.data
 }
 
-// State is where what hermetic recorded on this machine is: what it verified,
+// State is where what hermetic recorded on this machine is: what was allowed,
 // what it prepared for each project.
 func (r Root) State() string {
 	return r.state
@@ -226,24 +226,19 @@ func (r Root) Cache() string {
 	return r.cache
 }
 
-// Store is where packages are kept unpacked, by digest. With [Root.Downloads] it
-// is the part of the root a CI cache may hold.
+// Store is where packages are kept unpacked. hermetic alone writes it, and
+// runs what it holds unread: it is never restored from a cache.
 func (r Root) Store() string {
 	return filepath.Join(r.data, "store")
 }
 
-// Downloads is where files are kept as they were downloaded, by digest. It is
-// [Root.Store] when the root is one directory, and a place the system may empty
-// when it is not: nothing that is installed needs it.
+// Downloads is where files are kept as they were downloaded, by digest: the one
+// part of the root a CI cache may hold, since a file of it is read and held to
+// its digest whenever it is unpacked. It is never [Root.Store], so that caching
+// it takes nothing hermetic runs from; and where the root is not one directory
+// it is a place the system may empty: nothing that is installed needs it.
 func (r Root) Downloads() string {
-	return filepath.Join(r.cache, "store")
-}
-
-// Verified is where the store records which of its entries this root checked
-// itself. It is outside [Root.Store] so that restoring a cached store brings no
-// such record with it.
-func (r Root) Verified() string {
-	return filepath.Join(r.state, "verified")
+	return filepath.Join(r.cache, "downloads")
 }
 
 // Trust is where the trust roots evidence is verified against are kept between

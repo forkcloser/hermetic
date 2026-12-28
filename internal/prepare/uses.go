@@ -46,12 +46,12 @@ func (p Preparer) use(owner project.Project, lock lockfile.Lock, target platform
 
 	for _, tool := range lock.Tools {
 		if asset, published := tool.Assets[target]; published {
-			record.Trees = append(record.Trees, asset.Tree.String())
+			record.Trees = append(record.Trees, asset.Tree().String())
 		}
 	}
 
 	for _, artifact := range lock.Artifacts {
-		record.Trees = append(record.Trees, artifact.Asset.Tree.String())
+		record.Trees = append(record.Trees, artifact.Asset.Tree().String())
 	}
 
 	content, err := json.MarshalIndent(record, "", "  ")

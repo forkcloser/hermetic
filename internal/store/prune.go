@@ -135,6 +135,14 @@ func (s *Store) entries(kind string) ([]string, error) {
 		var below []string
 
 		for _, dir := range level {
+			// What the blobs' directory holds is listed beneath it: an entry
+			// found through a link out of it is not the store's to remove.
+			if kind == blobs {
+				if err := s.within(dir); err != nil {
+					return nil, err
+				}
+			}
+
 			held, err := listed(dir)
 			if err != nil {
 				return nil, err
@@ -147,6 +155,25 @@ func (s *Store) entries(kind string) ([]string, error) {
 	}
 
 	return level, nil
+}
+
+// within refuses a path under the blobs' directory that leads out of it.
+func (s *Store) within(path string) error {
+	name, err := filepath.Rel(s.places.Blobs, path)
+	if err != nil {
+		return fmt.Errorf("list the store: %w", err)
+	}
+
+	err = s.beneath(func(downloads *os.Root) error {
+		_, looked := downloads.Stat(name)
+
+		return looked //nolint:wrapcheck // wrapped by beneath.
+	})
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("list the store: %w", err)
+	}
+
+	return nil
 }
 
 // listed is the paths of what a directory holds, and none when it is not there
@@ -197,40 +224,23 @@ func unkeptAt(path string, keep map[digest.Digest]bool, before time.Time) (diges
 // remove takes one entry out of the store, or leaves it as it was: mode is the
 // one it has. It reports whether the entry left by this call.
 func (s *Store) remove(kind string, name digest.Digest, path string, mode fs.FileMode) (bool, error) {
-	mark := s.mark(kind, name)
-	_, checked := os.Lstat(mark)
-
-	// The record first: an entry never outlives the word that it was checked.
-	if err := os.Remove(mark); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return false, fmt.Errorf("remove %s from the store: %w", name, err)
-	}
-
 	err := s.aside(kind, name, path)
 	if err == nil {
 		return true, nil
 	}
 
-	// Nothing of the store's but this pruning takes an entry out, so one that
-	// is gone was taken from outside: it is not left, and a record put back for
-	// it would vouch for whatever is put at its place next.
+	// Nothing of the store's but a pruning takes an entry out, so one that is
+	// gone was taken from outside: it is not left.
 	if _, gone := os.Lstat(path); errors.Is(gone, fs.ErrNotExist) {
 		return false, nil
 	}
 
-	// The entry never moved: what it was checked as, it still is. Without its
-	// record it would be read whole at its next use, by the program that kept
-	// it here.
-	failed := []error{err}
-
+	// The entry never moved, and stays as it was.
 	if kind == trees {
-		failed = append(failed, os.Chmod(path, mode))
+		return false, errors.Join(err, os.Chmod(path, mode))
 	}
 
-	if checked == nil {
-		failed = append(failed, s.record(kind, name))
-	}
-
-	return false, errors.Join(failed...)
+	return false, err
 }
 
 // aside moves an entry out of the store, and discards it.

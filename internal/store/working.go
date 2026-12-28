@@ -21,7 +21,7 @@ import (
 
 // writers is the lock file of the writers of a kind.
 func (s *Store) writers(kind string) string {
-	return filepath.Join(s.base(kind), "writers.lock")
+	return filepath.Join(s.base(kind), writersName)
 }
 
 // lockFile makes the file a lock is taken on, when it is not there: a lock
@@ -57,7 +57,7 @@ func (s *Store) working(ctx context.Context, kind string) (func(), error) {
 
 // pruners is the lock file of the prunings of a kind.
 func (s *Store) pruners(kind string) string {
-	return filepath.Join(s.base(kind), "pruners.lock")
+	return filepath.Join(s.base(kind), prunersName)
 }
 
 // pruning takes the lock of the prunings of a kind, alone, then the writers'

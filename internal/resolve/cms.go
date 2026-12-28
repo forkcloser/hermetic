@@ -63,7 +63,7 @@ func (r Resolver) cmsSigned(
 		}
 	}
 
-	content := func(into io.Writer) error { return r.Store.Digest(blob, into) }
+	content := func(into io.Writer) error { return r.Store.Digest(ctx, blob, into) }
 
 	if err := publisher.Signed(content, signature, r.now()); err != nil {
 		return refused(served.signature, err)
