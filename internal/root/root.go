@@ -252,6 +252,14 @@ func (r Root) Trust() string {
 	return filepath.Join(r.state, "trust")
 }
 
+// Environments is where the tools directories are, each in a directory named
+// after the digest of its record. It is no deeper in the root than this: a
+// program on Windows that starts a tool by a path of 260 characters fails, and
+// the root and the tool's own name are in that path too.
+func (r Root) Environments() string {
+	return filepath.Join(r.state, "env")
+}
+
 // Checkout is the directory holding what hermetic prepared for one working tree:
 // repository is the directory its approval is bound to, checkout the project
 // directory. Both are named by a digest of their path, which no project chooses.
