@@ -199,7 +199,7 @@ What is there, and holds:
   any project, in one that does not provide it, in one not allowed), it runs
   that tool, sealed as the global manifest says: nobody allows the root's own
   manifest. A program of the host it names is for its tools to call, and is
-  not typed. Nothing of it is in a project's environment: under `exec`, and
+  not typed, whatever a tool is named on another platform. Nothing of it is in a project's environment: under `exec`, and
   for any process that names its project with `HERMETIC_PROJECT`, a name is
   the project's or is not found.
 - **`hermetic store prune` removes what nothing runs from.** Each prepared
@@ -305,11 +305,13 @@ What is there, and holds:
 - A stale or missing lock stops `install` and `exec`, naming the tool and the
   command that resolves it.
 - **A name is typed once its project is allowed.** `hermetic allow` shows what the
-  manifest decides (each tool with its source, what it gives up and whom its
-  evidence must be from, the programs of the host named, the variables set and
-  asked for, the additions to `PATH`),
-  records it for the repository, and links each name the tools provide in the
-  root's `bin`, the one directory to put on `PATH`. A link is the launcher,
+  manifest decides (each tool with its source and its names, and those a table
+  for one platform gives it instead, what it gives up and whom its evidence must
+  be from, the programs of the host named, the variables set and asked for, the
+  additions to `PATH`),
+  records it for the repository, and links each name the tools provide, on any
+  platform, in the root's `bin`, the one directory to put on `PATH`. A name the
+  tool has no program for on this host is a command not found. A link is the launcher,
   `hermetic-launch`: it runs the name as the project of the current directory
   provides it, sealed as under `exec`, from what hermetic last prepared, and asks
   hermetic when the manifest, the lock, the approval or the host configuration

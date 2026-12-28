@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -311,7 +312,20 @@ func TestANameOfTheGlobalManifestIsRunWhereNoProjectRunsIt(t *testing.T) {
 	asked := append([]string{asHermetic + "=1"}, caller...)
 	stood := outcome{0, "elsewhere\n", ""}
 
-	saluting(t, rigged)
+	// On another system the tool has the name the host's shell has on this one.
+	other, shell := "windows/amd64", "sh"
+	if runtime.GOOS == "windows" {
+		other, shell = "linux/amd64", "cmd"
+	}
+
+	written, _ := globalFiles(rigged)
+	content := saluting(t, rigged) + "\n[tools.salute.platform.\"" + other + "\"]\nprovides = { salute = " +
+		"\"greet-{os}-{arch}{exe}\", " + shell + " = \"greet-{os}-{arch}{exe}\" }\n"
+
+	if err := os.WriteFile(written, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	rigged.must("lock", "--global")
 
 	if _, err := os.Lstat(salute); err != nil {
@@ -370,6 +384,61 @@ func TestANameOfTheGlobalManifestIsRunWhereNoProjectRunsIt(t *testing.T) {
 
 	if gone := run(t, outside.project, asked, salute); gone != stood {
 		t.Errorf("the name, once removed from the global manifest: %+v; want %+v", gone, stood)
+	}
+}
+
+// A tool of the global manifest that leaves this host out may give a name the
+// host's program has here. It is the host's program on this host, and not a
+// typed name: typed outside a project it would run that program sealed as the
+// global manifest says, where it is the caller's own.
+func TestAHostProgramsNameIsNotTypedThoughAToolThatLeavesTheHostOutHasIt(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	other, file, shell := "windows/amd64", "greet-windows-amd64.exe", "sh"
+	if runtime.GOOS == "windows" {
+		other, file, shell = "linux/amd64", "greet-linux-amd64", "cmd"
+	}
+
+	rigged.publisher.Set("/greet/v1.0.0/"+file, []byte("the tool, for another system"))
+
+	written, _ := globalFiles(rigged)
+	content := strings.Replace(saluting(t, rigged), `"`+host.String()+`"]`, `"`+host.String()+`", "`+other+`"]`, 1)
+
+	if !strings.Contains(content, other) {
+		t.Fatalf("the global manifest lists no second platform:\n%s", content)
+	}
+
+	content += `
+[tools.shell]
+source = "` + rigged.publisher.URL + `/greet/{version}/greet-{os}-{arch}{exe}"
+version = "v1.0.0"
+unpack = "none"
+provides = { ` + shell + ` = "greet-{os}-{arch}{exe}" }
+exclude = { "` + host.String() + `" = "the host has its own" }
+opt-out.authenticity = "a test's tool, signed by nobody"
+`
+
+	if err = os.WriteFile(written, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rigged.must("lock", "--global")
+
+	links := filepath.Join(rigged.home, "bin")
+
+	if _, err = os.Lstat(filepath.Join(links, "salute"+tooltest.Exe())); err != nil {
+		t.Fatalf("lock --global did not link the name of its tool: %v", err)
+	}
+
+	if _, err = os.Lstat(filepath.Join(links, shell+tooltest.Exe())); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("lock --global linked %s, a program of the host: %v", shell, err)
 	}
 }
 

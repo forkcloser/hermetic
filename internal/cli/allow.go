@@ -24,6 +24,7 @@ import (
 	"github.com/forkcloser/hermetic/internal/location"
 	"github.com/forkcloser/hermetic/internal/lockfile"
 	"github.com/forkcloser/hermetic/internal/manifest"
+	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/project"
 	"github.com/forkcloser/hermetic/internal/root"
 	"github.com/forkcloser/hermetic/internal/run"
@@ -53,12 +54,19 @@ func names(from manifest.Manifest) []string {
 	return slices.Compact(provided)
 }
 
-// toolNames is every name the manifest's tools are run by, sorted.
+// toolNames is every name the manifest's tools are run by, sorted: the names
+// an entry gives, and those its table for any platform gives there. A name is
+// the project's on every host: where the host's file has no program for it,
+// it is a command not found, never the next program of that name on PATH.
 func toolNames(from manifest.Manifest) []string {
 	var provided []string
 
 	for _, entry := range from.Tools {
 		provided = append(provided, slices.Collect(maps.Keys(entry.Provides))...)
+
+		for _, differs := range entry.Platform {
+			provided = append(provided, slices.Collect(maps.Keys(differs.Provides))...)
+		}
 	}
 
 	slices.Sort(provided)
@@ -69,13 +77,22 @@ func toolNames(from manifest.Manifest) []string {
 // typed is the names of a project that are run when typed. A project's are
 // all of its names. The global manifest's are its tools' alone: a program of
 // the host is named there for what its tools call, and typed where no project
-// is, it stays the caller's own, in the caller's environment.
-func typed(of project.Project) []string {
-	if of.Global {
-		return toolNames(of.Manifest)
+// is, it stays the caller's own, in the caller's environment. That holds for a
+// name a tool has on another platform and the host's program has on this one.
+func typed(within project.Project) []string {
+	if !within.Global {
+		return names(within.Manifest)
 	}
 
-	return names(of.Manifest)
+	return slices.DeleteFunc(toolNames(within.Manifest), func(name string) bool {
+		for program := range within.Manifest.System[runtime.GOOS] {
+			if strings.EqualFold(program, name) {
+				return true
+			}
+		}
+
+		return false
+	})
 }
 
 // decided is what a manifest decides for whoever types one of its names, as the
@@ -136,6 +153,8 @@ func described(kind string, entries map[string]manifest.Tool) []string {
 			lines = append(lines, "    runs as "+strings.Join(provided, ", "))
 		}
 
+		lines = append(lines, differing(entry)...)
+
 		if entry.Unsealed != "" {
 			lines = append(lines, "    runs in your own environment when typed, not sealed: "+entry.Unsealed)
 		}
@@ -150,6 +169,29 @@ func described(kind string, entries map[string]manifest.Tool) []string {
 
 		if len(said.Trusts) == 0 {
 			lines = append(lines, "    vouched for by its digest alone")
+		}
+	}
+
+	return lines
+}
+
+// differing is what an entry's tables for single platforms say in place of the
+// entry: where the file is from there, and what it runs as. They are decided
+// by the manifest as the entry's own lines are, and approved with them.
+func differing(entry manifest.Tool) []string {
+	var lines []string
+
+	for _, target := range slices.SortedFunc(maps.Keys(entry.Platform), func(a, b platform.Platform) int {
+		return cmp.Compare(a.String(), b.String())
+	}) {
+		differs := entry.Platform[target]
+
+		if differs.Source != "" {
+			lines = append(lines, fmt.Sprintf("    on %s, from %s", target, differs.Source))
+		}
+
+		if provided := slices.Sorted(maps.Keys(differs.Provides)); len(provided) > 0 {
+			lines = append(lines, fmt.Sprintf("    on %s, runs as %s", target, strings.Join(provided, ", ")))
 		}
 	}
 
