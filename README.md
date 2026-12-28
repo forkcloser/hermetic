@@ -527,8 +527,7 @@ What is not there:
 - `update` does not re-read a description: a release that renames its files is an
   edit of the entry. `--accept-signer` reads the signer from the first platform's
   file; locking then holds every platform to it.
-- An artifact is written by hand: `add` knows tools alone. `{path:<name>}` is
-  read in `env`, and nowhere else.
+- `{path:<name>}` is read in `env`, and nowhere else.
 - The launcher: no tool has an environment of its own (`env` in its entry),
   nothing makes a project's names fail instead of standing aside
   (`fallthrough = "never"`). A link nothing provides any more stays, and `doctor` does not name it. `allow` asks

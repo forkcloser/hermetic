@@ -264,62 +264,62 @@ type authenticity struct {
 }
 
 type released struct {
-	Repository string `toml:"repository"`
-	ID         int64  `toml:"id"`
-	OwnerID    int64  `toml:"owner-id"`
+	Repository string `toml:"repository,omitempty"`
+	ID         int64  `toml:"id,omitempty"`
+	OwnerID    int64  `toml:"owner-id,omitempty"`
 }
 
 type cmsSigned struct {
-	Signature    string     `toml:"signature"`
-	Organization string     `toml:"organization"`
-	CommonName   string     `toml:"common-name"`
-	Root         string     `toml:"root"`
-	Fingerprint  string     `toml:"fingerprint"`
-	Timestamp    *authority `toml:"timestamp"`
+	Signature    string     `toml:"signature,omitempty"`
+	Organization string     `toml:"organization,omitempty"`
+	CommonName   string     `toml:"common-name,omitempty"`
+	Root         string     `toml:"root,omitempty"`
+	Fingerprint  string     `toml:"fingerprint,omitempty"`
+	Timestamp    *authority `toml:"timestamp,omitempty"`
 }
 
 type authority struct {
-	Root        string `toml:"root"`
-	Fingerprint string `toml:"fingerprint"`
+	Root        string `toml:"root,omitempty"`
+	Fingerprint string `toml:"fingerprint,omitempty"`
 }
 
 type openPGP struct {
-	Signature   string `toml:"signature"`
-	Checksums   string `toml:"checksums"`
-	Key         string `toml:"key"`
-	Fingerprint string `toml:"fingerprint"`
+	Signature   string `toml:"signature,omitempty"`
+	Checksums   string `toml:"checksums,omitempty"`
+	Key         string `toml:"key,omitempty"`
+	Fingerprint string `toml:"fingerprint,omitempty"`
 }
 
 type minisigned struct {
-	Signature string `toml:"signature"`
-	Checksums string `toml:"checksums"`
-	Key       string `toml:"key"`
+	Signature string `toml:"signature,omitempty"`
+	Checksums string `toml:"checksums,omitempty"`
+	Key       string `toml:"key,omitempty"`
 }
 
 type identity struct {
-	Source *source `toml:"source"`
-	Signer signer  `toml:"signer"`
+	Source *source `toml:"source,omitempty"`
+	Signer signer  `toml:"signer,omitempty"`
 }
 
 type sigstore struct {
-	Bundle    string  `toml:"bundle"`
-	Checksums string  `toml:"checksums"`
-	Source    *source `toml:"source"`
-	Signer    signer  `toml:"signer"`
+	Bundle    string  `toml:"bundle,omitempty"`
+	Checksums string  `toml:"checksums,omitempty"`
+	Source    *source `toml:"source,omitempty"`
+	Signer    signer  `toml:"signer,omitempty"`
 }
 
 type source struct {
-	Repository string `toml:"repository"`
-	ID         int64  `toml:"id"`
-	OwnerID    int64  `toml:"owner-id"`
-	Ref        string `toml:"ref"`
+	Repository string `toml:"repository,omitempty"`
+	ID         int64  `toml:"id,omitempty"`
+	OwnerID    int64  `toml:"owner-id,omitempty"`
+	Ref        string `toml:"ref,omitempty"`
 }
 
 type signer struct {
-	Workflow string `toml:"workflow"`
-	Runners  string `toml:"runners"`
-	Issuer   string `toml:"issuer"`
-	Subject  string `toml:"subject"`
+	Workflow string `toml:"workflow,omitempty"`
+	Runners  string `toml:"runners,omitempty"`
+	Issuer   string `toml:"issuer,omitempty"`
+	Subject  string `toml:"subject,omitempty"`
 }
 
 var (

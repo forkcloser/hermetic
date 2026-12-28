@@ -43,10 +43,10 @@ type Described struct {
 
 // override is an [Override] as TOML holds it.
 type override struct {
-	Source   string            `toml:"source"`
-	Unpack   string            `toml:"unpack"`
-	Provides map[string]any    `toml:"provides"`
-	OptOut   map[string]string `toml:"opt-out"`
+	Source   string            `toml:"source,omitempty"`
+	Unpack   string            `toml:"unpack,omitempty"`
+	Provides map[string]any    `toml:"provides,omitempty"`
+	OptOut   map[string]string `toml:"opt-out,omitempty"`
 }
 
 // Release is the publisher's name for the release of the tool's version: its

@@ -805,8 +805,9 @@ against a requirement is an issue in the tracker, not a line here.
   And it has no release since v0.15.1.
 - **A file being locked is read to its end, whatever its size.** The read of a
   download stops at a size only once a lock records one.
-- **hermetic writes TOML by hand in two places**, the lock and the entry `add`
-  appends, each with its own quoting; and takes gzip and bzip2 from the
+- **hermetic writes its lock by hand**, with its own quoting of TOML. `toml`
+  edits a document and has no writer of a whole one, and a lock built by edits
+  costs the square of its sections. And hermetic takes gzip and bzip2 from the
   standard library beside `go-compress`'s xz and zstd.
 - **Nothing is fuzzed, and nothing is benchmarked.** The unpacker, the lock and
   manifest readers and the index reader take bytes someone else wrote.
