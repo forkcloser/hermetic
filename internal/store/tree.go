@@ -27,9 +27,7 @@ const (
 // Tree returns the directory of the tree with a digest, and whether the store
 // holds it.
 func (s *Store) Tree(name digest.Digest) (string, bool, error) {
-	path, held, err := s.held(trees, name, func(path string) error {
-		return verifyTree(path, name)
-	})
+	path, held, err := s.held(trees, name, treeIs(name))
 	if err != nil || !held {
 		return "", false, err
 	}
@@ -175,7 +173,7 @@ func (s *Store) Unpack(
 		return digest.Digest{}, fmt.Errorf("unpack %s: %w", blob, err)
 	}
 
-	committed, err := s.commit(trees, name, work)
+	committed, err := s.commit(trees, name, work, treeIs(name))
 	if err != nil {
 		return digest.Digest{}, err
 	}
@@ -269,6 +267,11 @@ func writeListing(path string, listing []byte) error {
 	}
 
 	return nil
+}
+
+// treeIs is the check that the entry at a path is the tree a digest names.
+func treeIs(name digest.Digest) func(path string) error {
+	return func(path string) error { return verifyTree(path, name) }
 }
 
 // verifyTree checks that the tree's entry at path is what name says: its listing

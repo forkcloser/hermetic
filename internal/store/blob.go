@@ -40,7 +40,12 @@ func (s *Store) Digest(name digest.Digest, into io.Writer) error {
 
 // Blob returns the path of the blob with a digest, and whether the store holds it.
 func (s *Store) Blob(name digest.Digest) (string, bool, error) {
-	return s.held(blobs, name, func(path string) error {
+	return s.held(blobs, name, blobIs(name))
+}
+
+// blobIs is the check that the file at a path is the blob a digest names.
+func blobIs(name digest.Digest) func(path string) error {
+	return func(path string) error {
 		found, err := digestOfFile(path)
 		if err != nil {
 			return err
@@ -51,7 +56,7 @@ func (s *Store) Blob(name digest.Digest) (string, bool, error) {
 		}
 
 		return nil
-	})
+	}
 }
 
 // PutBlob stores content, which must have the digest name and be size bytes long,
@@ -131,7 +136,7 @@ func (s *Store) write(ctx context.Context, content io.Reader, accept func(writte
 		return written{}, fmt.Errorf("store %s: %w", received.name, failed)
 	}
 
-	received.path, err = s.commit(blobs, received.name, file.Name())
+	received.path, err = s.commit(blobs, received.name, file.Name(), blobIs(received.name))
 	if err != nil {
 		return written{}, err
 	}
