@@ -181,6 +181,10 @@ func twice(into *os.Root, name string) error {
 // for one that leads nowhere.
 const mostLinks = 40
 
+// longestTarget is the length of the longest target a symbolic link is unpacked
+// with, in bytes: no system resolves a longer path.
+const longestTarget = 4096
+
 // confined fails when a link leads out of the tree once every link on its way
 // is followed. Each is checked alone as it is written, as its target reads;
 // two that each read as inside lead out together ("d/b" to "..", then "c" to
@@ -501,11 +505,19 @@ func unpackZipEntry(
 	if mode.IsRegular() {
 		written, err = writeFile(into, name, counted, mode.Perm()&executableBits != 0)
 	} else {
-		// A link's content is its target.
+		// A link's content is its target, held in memory: read as far as the
+		// archive says it goes, it would be as much memory as a tree may be
+		// bytes.
 		var target []byte
 
-		target, err = io.ReadAll(counted)
-		if err == nil {
+		target, err = io.ReadAll(io.LimitReader(counted, longestTarget+1))
+
+		switch {
+		case err != nil:
+		case len(target) > longestTarget:
+			err = fmt.Errorf("%w: the link %q has a target longer than %d bytes", ErrUnsupported, each.Name,
+				longestTarget)
+		default:
 			written, err = writeLink(into, name, string(target), outside[name])
 		}
 	}
