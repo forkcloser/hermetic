@@ -807,8 +807,7 @@ against a requirement is an issue in the tracker, not a line here.
   download stops at a size only once a lock records one.
 - **hermetic writes its lock by hand**, with its own quoting of TOML. `toml`
   edits a document and has no writer of a whole one, and a lock built by edits
-  costs the square of its sections. And hermetic takes gzip and bzip2 from the
-  standard library beside `go-compress`'s xz and zstd.
+  costs the square of its sections.
 - **Nothing is fuzzed, and nothing is benchmarked.** The unpacker, the lock and
   manifest readers and the index reader take bytes someone else wrote.
 - **No test kills a writer of the store**, and none sets a hostile `SIGSTORE_*`,
