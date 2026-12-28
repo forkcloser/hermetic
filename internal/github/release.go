@@ -150,24 +150,16 @@ func (c Client) Release(ctx context.Context, repo, tag string) (Release, error) 
 	return found, nil
 }
 
-// Releases returns a repository's published releases, the latest created first:
-// the hundred latest, and no more.
+// Releases returns a repository's published releases, every one, the latest
+// created first.
 func (c Client) Releases(ctx context.Context, repo string) ([]Release, error) {
 	if !Repository(repo) {
 		return nil, fmt.Errorf("%w: %q is not a repository of GitHub", ErrAnswer, repo)
 	}
 
-	address := fmt.Sprintf("%s/repos/%s/releases?per_page=%d", c.API, repo, page)
-
-	content, err := c.Fetch.Read(ctx, address, maxAnswer)
+	answered, err := every[release](ctx, c, repo, "releases")
 	if err != nil {
 		return nil, err
-	}
-
-	var answered []release
-
-	if err := json.Unmarshal(content, &answered); err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrAnswer, address, err)
 	}
 
 	releases := make([]Release, 0, len(answered))
@@ -181,10 +173,6 @@ func (c Client) Releases(ctx context.Context, repo string) ([]Release, error) {
 	return releases, nil
 }
 
-// tagPages is how many pages of tags are read: a repository with more is one
-// whose versions hermetic does not list.
-const tagPages = 30
-
 // Tags returns the names of a repository's tags, every one. GitHub says nothing
 // of when a tag was made: a tag's commit carries the date its author gave it.
 func (c Client) Tags(ctx context.Context, repo string) ([]string, error) {
@@ -192,38 +180,62 @@ func (c Client) Tags(ctx context.Context, repo string) ([]string, error) {
 		return nil, fmt.Errorf("%w: %q is not a repository of GitHub", ErrAnswer, repo)
 	}
 
-	var names []string
+	answered, err := every[struct {
+		Name string `json:"name"`
+	}](ctx, c, repo, "tags")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w: GitHub has no repository %s", ErrNoRelease, repo)
+	}
 
-	for number := 1; number <= tagPages; number++ {
-		address := fmt.Sprintf("%s/repos/%s/tags?per_page=%d&page=%d", c.API, repo, page, number)
+	if err != nil {
+		return nil, err
+	}
 
-		content, err := c.Fetch.Read(ctx, address, maxAnswer)
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("%w: GitHub has no repository %s", ErrNoRelease, repo)
-		}
+	names := make([]string, 0, len(answered))
 
+	for _, each := range answered {
+		names = append(names, each.Name)
+	}
+
+	return names, nil
+}
+
+// listedPages is how many pages of a listing are read: a repository with more
+// is one hermetic does not list.
+const listedPages = 30
+
+// every reads a listing of a repository, "releases" or "tags", to its end. A
+// part of a listing is never returned as the listing: what it lacks would read
+// as what the repository does not have.
+func every[T any](ctx context.Context, client Client, repo, listing string) ([]T, error) {
+	var all []T
+
+	for number := 1; ; number++ {
+		address := fmt.Sprintf("%s/repos/%s/%s?per_page=%d&page=%d", client.API, repo, listing, page, number)
+
+		content, err := client.Fetch.Read(ctx, address, maxAnswer)
 		if err != nil {
 			return nil, err
 		}
 
-		var answered []struct {
-			Name string `json:"name"`
-		}
+		var answered []T
 
 		if err := json.Unmarshal(content, &answered); err != nil {
 			return nil, fmt.Errorf("%w: %s: %w", ErrAnswer, address, err)
 		}
 
-		for _, each := range answered {
-			names = append(names, each.Name)
+		// A last page that is full says nothing of what follows it: the next
+		// one does.
+		if number > listedPages && len(answered) > 0 {
+			return nil, fmt.Errorf("%w: %s has more than %d %s", ErrAnswer, repo, listedPages*page, listing)
 		}
+
+		all = append(all, answered...)
 
 		if len(answered) < page {
-			return names, nil
+			return all, nil
 		}
 	}
-
-	return nil, fmt.Errorf("%w: %s has more than %d tags", ErrAnswer, repo, tagPages*page)
 }
 
 // Describe returns what GitHub knows a repository as: its name today and the
