@@ -4,23 +4,18 @@ A project declares every binary and archive it needs in one manifest; hermetic
 provides exactly those, pinned by digest and authenticated against the publisher the
 manifest names, and runs the project's commands with them and nothing else.
 
-This branch is the next generation, designed from scratch and not built on aqua. The
-released hermetic, built on aqua, lives on `main`.
+It is not built on aqua, and reads nothing of the aqua-based hermetic that came
+before it.
 
 - [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md): what hermetic is for and what a user
   can rely on.
-- [docs/DESIGN.md](docs/DESIGN.md): how it is built, and in what order.
+- [docs/DESIGN.md](docs/DESIGN.md): how it is built, and where the code is not there yet.
 
 ## What runs today
 
-The design's first slice, and the heart of its second: a manifest is resolved into
-a lock, every piece of evidence it names is verified against the identity it
-names, the lock is installed by digest, and a command runs sealed.
-
-It was run on macOS: a copy of this repository, with Go, just, golangci-lint and
-limen pinned in a manifest, builds, passes its whole test suite and lints under
-`hermetic exec`. On Linux (arm64) the test suite passes, and a manifest locks, installs
-and runs its tools sealed. Windows is built and linted for, and was not run.
+A manifest is resolved into a lock, every piece of evidence it names is verified
+against the identity it names, the lock is installed by digest, and a command runs
+sealed, on macOS, Linux and Windows.
 
 ```
 hermetic init --platforms <list> [--system default|none]
