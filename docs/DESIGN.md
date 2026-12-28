@@ -349,7 +349,15 @@ over. No approval is involved (R9).
    that says the name stands aside, says that the project is not allowed (R8),
    and goes on as where there is no project (6). The launcher replays that entry
    too: a name typed in a project not allowed starts hermetic once, not every
-   time.
+   time. A project nobody allowed whose files cannot be read (a manifest that
+   is not TOML, an include that is not there) stands aside the same way, with
+   the reason, and no entry is written: an entry is fresh by the files it was
+   computed from, and such a project names none that can be read. There, each
+   call starts hermetic. One that was allowed is refused, with what is wrong
+   with its files. A tree whose repository cannot be read stands aside too,
+   allowed before or not: an approval is of a project of a repository, none
+   can be looked for, and what was allowed is found again when the repository
+   is.
 6. No project runs the name: the same against the global manifest's index, then
    the next `PATH` entry after the links directory the name was typed through (R4). The names the global
    manifest runs when typed are its tools' alone: a program of the host it names
