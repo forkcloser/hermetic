@@ -8,12 +8,11 @@ import (
 	"slices"
 	"strings"
 
-	xos "go.farcloser.world/xos"
-
 	"github.com/forkcloser/hermetic/internal/github"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/resolve"
+	"github.com/forkcloser/hermetic/internal/textfile"
 )
 
 // anywhere parses a command's arguments with its flags written before, between
@@ -297,7 +296,7 @@ func (a App) add(ctx context.Context, arguments []string) error {
 
 	defer done()
 
-	content, err := xos.ReadFile(opened.project.ManifestPath())
+	content, err := textfile.Read(opened.project.ManifestPath())
 	if err != nil {
 		return fmt.Errorf("read the manifest: %w", err)
 	}
@@ -479,7 +478,7 @@ func (a App) remove(ctx context.Context, arguments []string) error {
 	// It is taken out of the manifest that has it.
 	opened.project, _ = opened.project.In(opened.project.Manifest.From[rest[0]])
 
-	content, err := xos.ReadFile(opened.project.ManifestPath())
+	content, err := textfile.Read(opened.project.ManifestPath())
 	if err != nil {
 		return fmt.Errorf("read the manifest: %w", err)
 	}
@@ -532,7 +531,7 @@ func (a App) addAt(ctx context.Context, read asked) error {
 
 	defer done()
 
-	content, err := xos.ReadFile(opened.project.ManifestPath())
+	content, err := textfile.Read(opened.project.ManifestPath())
 	if err != nil {
 		return fmt.Errorf("read the manifest: %w", err)
 	}

@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	xos "go.farcloser.world/xos"
+	"github.com/forkcloser/hermetic/internal/textfile"
 )
 
 // ErrNone is the error for a directory that is in no project.
@@ -177,7 +177,7 @@ func same(one, other string) bool {
 func worktree(gitDirectory string) (string, error) {
 	file := filepath.Join(gitDirectory, "config")
 
-	content, err := xos.ReadFile(file) // #nosec G304 -- the configuration of the git directory asked about.
+	content, err := textfile.Read(file)
 	if err != nil {
 		return "", fmt.Errorf("read %s: %w", file, err)
 	}
@@ -215,7 +215,7 @@ func worktree(gitDirectory string) (string, error) {
 // pointer reads a file that holds a path after a prefix, and returns that path,
 // taken from the file's directory when it is relative.
 func pointer(file, prefix string) (string, error) {
-	content, err := xos.ReadFile(file) // #nosec G304 -- git's own pointer files, in the repository asked about.
+	content, err := textfile.Read(file)
 	if err != nil {
 		return "", fmt.Errorf("read %s: %w", file, err)
 	}

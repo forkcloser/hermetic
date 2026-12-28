@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/forkcloser/hermetic/internal/lockfile"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/project"
+	"github.com/forkcloser/hermetic/internal/textfile"
 )
 
 const minimal = "schema = 1\nplatforms = [\"linux/amd64\"]\n"
@@ -338,4 +340,124 @@ func TestLock(t *testing.T) {
 	if _, err := found.Lock(); !errors.Is(err, lockfile.ErrInvalid) {
 		t.Errorf("with a lock that is not one: Lock = %v, want ErrInvalid", err)
 	}
+}
+
+func TestAFileOfAProjectIsReadOnlyAsAFile(t *testing.T) {
+	t.Parallel()
+
+	// What a repository commits as a link leads where its author likes. The
+	// device these lead to ends at once: one with no end, read as a file, is
+	// read until no memory is left, and that before the project is allowed.
+	link := func(t *testing.T, files tree, parts ...string) {
+		t.Helper()
+
+		if runtime.GOOS == "windows" {
+			t.Skip("a link is not everyone's to make on Windows")
+		}
+
+		path := files.path(parts...)
+
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.Symlink(os.DevNull, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("the manifest", func(t *testing.T) {
+		t.Parallel()
+
+		files := newTree(t)
+		link(t, files, "project", manifest.Directory, manifest.File)
+
+		if _, err := project.Find(files.path("project"), ""); !errors.Is(err, textfile.ErrNotFile) {
+			t.Errorf("Find = %v; want ErrNotFile", err)
+		}
+	})
+
+	t.Run("the lock", func(t *testing.T) {
+		t.Parallel()
+
+		files := newTree(t)
+		files.manifest("project")
+		link(t, files, "project", manifest.Directory, lockfile.File)
+
+		found, err := project.Find(files.path("project"), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := found.Lock(); !errors.Is(err, textfile.ErrNotFile) {
+			t.Errorf("Lock = %v; want ErrNotFile", err)
+		}
+	})
+
+	t.Run("the pointer to a git directory", func(t *testing.T) {
+		t.Parallel()
+
+		files := newTree(t)
+		files.manifest("project")
+		link(t, files, "project", ".git")
+
+		if _, err := project.Find(files.path("project"), ""); !errors.Is(err, textfile.ErrNotFile) {
+			t.Errorf("Find = %v; want ErrNotFile", err)
+		}
+	})
+
+	// The files of the git directory a ".git" file names: the one that names
+	// the tree back, the one that says which directory it shares, and its
+	// configuration, read when no file names the tree back.
+	t.Run("what names a worktree back", func(t *testing.T) {
+		t.Parallel()
+
+		files := newTree(t)
+		files.manifest("project")
+		files.write("gitdir: named\n", "project", ".git")
+		link(t, files, "project", "named", "gitdir")
+
+		if _, err := project.Find(files.path("project"), ""); !errors.Is(err, textfile.ErrNotFile) {
+			t.Errorf("Find = %v; want ErrNotFile", err)
+		}
+	})
+
+	t.Run("what names the directory a worktree shares", func(t *testing.T) {
+		t.Parallel()
+
+		files := newTree(t)
+		files.manifest("project")
+		files.write("gitdir: named\n", "project", ".git")
+		files.write(files.path("project", ".git")+"\n", "project", "named", "gitdir")
+		link(t, files, "project", "named", "commondir")
+
+		if _, err := project.Find(files.path("project"), ""); !errors.Is(err, textfile.ErrNotFile) {
+			t.Errorf("Find = %v; want ErrNotFile", err)
+		}
+	})
+
+	t.Run("the configuration of a git directory", func(t *testing.T) {
+		t.Parallel()
+
+		files := newTree(t)
+		files.manifest("project")
+		files.write("gitdir: named\n", "project", ".git")
+		link(t, files, "project", "named", "config")
+
+		if _, err := project.Find(files.path("project"), ""); !errors.Is(err, textfile.ErrNotFile) {
+			t.Errorf("Find = %v; want ErrNotFile", err)
+		}
+	})
+
+	t.Run("a manifest too long to be one", func(t *testing.T) {
+		t.Parallel()
+
+		files := newTree(t)
+		files.write(minimal+strings.Repeat("# no manifest is this long\n", textfile.Most/27), "project",
+			manifest.Directory, manifest.File)
+
+		if _, err := project.Find(files.path("project"), ""); !errors.Is(err, textfile.ErrTooLong) {
+			t.Errorf("Find = %v; want ErrTooLong", err)
+		}
+	})
 }

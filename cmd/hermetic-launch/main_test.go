@@ -26,6 +26,7 @@ func TestTheLauncherLinksLittle(t *testing.T) {
 		module + "internal/location":   true,
 		module + "internal/run":        true,
 		module + "internal/seal":       true,
+		module + "internal/textfile":   true,
 	}
 
 	allowed := func(dependency string) bool {
