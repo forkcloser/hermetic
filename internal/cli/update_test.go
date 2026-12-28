@@ -360,3 +360,60 @@ opt-out.authenticity = "a test's tool, signed by nobody"
 		t.Errorf("the lock has greet at %q", got)
 	}
 }
+
+func TestUpdateAcceptsASignerForTheToolsNamedAndGivesUpNothingElse(t *testing.T) {
+	t.Parallel()
+
+	// With no tool named it would be every tool's signer that is accepted.
+	rigged := releasedRig(t)
+
+	unnamed := rigged.hermetic(rigged.environ(), "update", "--accept-signer")
+	if unnamed.status != cli.ExitUsage ||
+		!strings.Contains(unnamed.stderr, "--accept-signer takes the tools it is for") {
+		t.Errorf("update --accept-signer, no tool named: %+v; want exit %d", unnamed, cli.ExitUsage)
+	}
+
+	if got := rigged.locked(); got != "1.0.0" {
+		t.Errorf("an update that was not understood locked %s", got)
+	}
+
+	// A version a bot wrote in the manifest, inside the cooldown.
+	bumped := func(t *testing.T) rig {
+		t.Helper()
+
+		fresh := releasedRig(t)
+		fresh.write(strings.Replace(fresh.read(fresh.manifestPath()), `version = "1.0.0"`, `version = "1.2.0"`, 1))
+
+		return fresh
+	}
+
+	// Nobody named that version to update, and accepting a signer is not
+	// giving the cooldown up.
+	rigged = bumped(t)
+
+	young := rigged.hermetic(rigged.environ(), "update", "--accept-signer", "greet")
+	if young.status != cli.ExitFailure || !strings.Contains(young.stderr, "inside the cooldown of 3 days") ||
+		strings.Contains(young.stderr, "taken\n") {
+		t.Errorf("update --accept-signer, of a version inside the cooldown: %+v; want exit %d", young, cli.ExitFailure)
+	}
+
+	if got := rigged.locked(); got != "1.0.0" {
+		t.Errorf("an update that failed locked %s", got)
+	}
+
+	// Each way out of the cooldown is still one.
+	for _, arguments := range [][]string{
+		{"update", "--accept-signer", "--no-cooldown", "greet"},
+		{"update", "--accept-signer", "greet@1.2.0"},
+	} {
+		rigged = bumped(t)
+
+		if taken := rigged.hermetic(rigged.environ(), arguments...); taken.status != 0 {
+			t.Errorf("%v: %+v", arguments, taken)
+		}
+
+		if got := rigged.locked(); got != "1.2.0" {
+			t.Errorf("%v: locked %s", arguments, got)
+		}
+	}
+}
