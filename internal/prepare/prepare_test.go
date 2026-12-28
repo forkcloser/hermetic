@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sync"
 	"testing"
@@ -209,6 +210,87 @@ func openStore(t *testing.T) *store.Store {
 	}
 
 	return held
+}
+
+// A program on Windows that starts a tool by a path of 260 characters fails.
+// The tools directory is env/<record>/bin under its root, with the record's
+// whole digest.
+func TestTheToolsDirectoryLeavesAPathRoomForItsRootAndAFile(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+
+	tools, err := rigged.preparer.Tools(t.Context(), rigged.project, rigged.lock, rigged.linux)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// From the root itself: a directory found by walking up from the tools
+	// directory is under it wherever the tools directory is.
+	home := rigged.preparer.Root.State()
+	record := filepath.Base(filepath.Dir(tools))
+
+	if tools != filepath.Join(home, "env", record, "bin") ||
+		!regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(record) {
+		t.Errorf("the tools directory is %s; want env/<a digest>/bin under %s", tools, home)
+	}
+
+	// A root of a hundred characters and a file's name of eighty fit with it.
+	const most = 73
+
+	if past := len(tools) - len(home); past > most {
+		t.Errorf("the tools directory is %d characters past its root; want %d at most", past, most)
+	}
+}
+
+// A tools directory is its root's, and the working trees whose record is the
+// same have the same one. A tool fetched when its name is first called is
+// fetched under what the directory records as given up: a project must never
+// be handed the directory of one that gave up more.
+func TestWorkingTreesHaveOneToolsDirectoryOnlyForOneRecord(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+
+	tools, err := rigged.preparer.Tools(t.Context(), rigged.project, rigged.lock, rigged.linux)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	elsewhere := rigged.project
+	elsewhere.Dir = t.TempDir()
+
+	again, err := rigged.preparer.Tools(t.Context(), elsewhere, rigged.lock, rigged.linux)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if again != tools {
+		t.Errorf("the same lock in another working tree is prepared in %s; want %s", again, tools)
+	}
+
+	laxer := elsewhere
+	laxer.Manifest.Hosts = map[string]manifest.Host{
+		"old.example.org": {GivesUp: manifest.OptOutTLSLegacy, Why: "it has nothing better"},
+	}
+
+	other, err := rigged.preparer.Tools(t.Context(), laxer, rigged.lock, rigged.linux)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if other == tools {
+		t.Errorf("a project that gives up more has the directory of one that does not: %s", other)
+	}
+
+	record, err := index.ReadTools(filepath.Join(filepath.Dir(tools), index.ToolsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(record.GivesUp) != 0 {
+		t.Errorf("the directory of a project that gives up nothing records %v as given up", record.GivesUp)
+	}
 }
 
 func TestTools(t *testing.T) {

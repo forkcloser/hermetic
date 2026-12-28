@@ -126,16 +126,16 @@ $HERMETIC_HOME/
     locks/                          one lock file per digest in flight
   verified/                   marks for entries this root verified; never cached (D5)
   trust/                      trust-root snapshots (V13, V14)
+  env/<digest>/               one per set of tools, named after its record (D14)
+    bin/                      the sealed PATH's tool directory (R1)
+    tools.json                what each name runs, and each package's file
+    launch                    the launcher the names are made of, when any is
   projects/<repository>/      keyed by the git directory, shared by worktrees
     approval.json             what was allowed, and each name's approved version (R7)
     told                      what was last said of a project not allowed (R8)
     state/                    {state} (R12)
     checkouts/<checkout>/     keyed by the project directory
       index/<name>            what the name runs here (R10)
-      env/<digest>/           one per set of tools, named after its record (D14)
-        bin/                  the sealed PATH's tool directory (R1)
-        tools.json            what each name runs, and each package's file
-        launch                the launcher the names are made of, when any is
       writing                 locked by whoever writes the project's lock (M4)
       uses                    last use, for prune (S4)
   shared/                     {shared} (R12)
@@ -144,8 +144,8 @@ $HERMETIC_HOME/
 `HERMETIC_HOME` names that one directory. Unset, the same tree is laid over the
 platform's directories, named by `filesystem`'s `dirs`: `config.toml`,
 `policy.toml` and the global manifest in the configuration directory; `store/trees`,
-`bin/`, `libexec/`, `launch.json` and `shared/` in the data directory; `verified/`, `trust/` and
-`projects/` in the state directory; `store/blobs` in the cache directory. The trees
+`bin/`, `libexec/`, `launch.json` and `shared/` in the data directory; `verified/`, `trust/`,
+`env/` and `projects/` in the state directory; `store/blobs` in the cache directory. The trees
 are data and the blobs are cache: a tree is checked against its own listing and
 runs with its blob gone, so a cache emptied at any time takes nothing that is
 installed, and offline use (principle 10) ends only for a tree never unpacked here.
@@ -168,8 +168,9 @@ command that calls hermetic finds the same root.
   tree (`--separate-git-dir`) binds the tree to its own directory, as a project
   outside any repository is. The approval and
   `{state}` hang on it, so allowing a clone covers its worktrees and a second clone
-  asks once. `<checkout>` is the project directory. The index and `bin/` hang on
-  it, since they hold paths into one working tree. Outside a repository both are
+  asks once. `<checkout>` is the project directory. The index hangs on
+  it, since it holds paths into one working tree; a tool directory hangs on
+  neither (D14). Outside a repository both are
   the project directory. Each directory holds a `path` file naming what it stands
   for. A clone that moves gets new keys and asks again. The location of the git
   directory is the one thing a cloned repository cannot choose for itself; the
@@ -282,7 +283,8 @@ A failure at any step writes nothing.
 3. For each package of this platform, make sure the store holds the tree the lock
    names: present and marked, or present and hashed now, or downloaded, checked
    against digest and size, unpacked and checked against the tree digest.
-4. Write the checkout's `bin/` and `index/` (below), then the `uses` record.
+4. Write the tool directory (D14) and the checkout's `index/` (below), then the `uses`
+   record.
 
 ### Running sealed (`exec`)
 
@@ -368,13 +370,23 @@ https://github.com/forkcloser/hermetic/issues/184.
 
 ## Running tools
 
-- **D14. The sealed `PATH` is a directory of names, not a list of store paths.** The
-  checkout's tool directory holds one entry per provided name, and beside it a
+- **D14. The sealed `PATH` is a directory of names, not a list of store paths.** A
+  tool directory holds one entry per provided name, and beside it a
   record (`tools.json`) of the file each name runs and of what the lock says of
   each package. The directory is named after the digest of that record, so what
   it means never changes once it exists: a lock that changes gives another
   directory, a command already running keeps the one it started with, and two
-  processes preparing at once make the same one. A tool the store holds, with no
+  processes preparing at once make the same one. It is the root's and no
+  working tree's: the record names no project, and holds all that decides what
+  a name does there but the store, what the project gives up with a host
+  included, so the working trees whose record is the same have one directory
+  and no project is handed what another decided. Approvals, entries and the
+  record of what is used stay each working tree's. The directory is
+  `env/<digest>/bin` under the root and no deeper: on Windows a program that
+  is not built for long paths cannot start a file whose path is 260
+  characters, whatever the machine is set to (the GNU build of `cargo` is
+  one), and the root and the file's own name are in that path too. A tool the
+  store holds, with no
   environment of its own, is a symbolic link straight into the store, so a recipe
   calling `fmt` a thousand times never starts hermetic (R10). A tool with its own
   `env` is the launcher. `unsealed` changes nothing here: it is about a typed

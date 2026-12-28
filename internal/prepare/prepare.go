@@ -257,7 +257,7 @@ func (p Preparer) prepare(
 		return "", err
 	}
 
-	return p.link(owner, record)
+	return p.link(record)
 }
 
 // system adds to a record each program of the host the project runs by name.
@@ -493,8 +493,11 @@ func (p Preparer) fetch(ctx context.Context, asset lockfile.Asset) error {
 
 // link returns the directory holding the names of a record, making it when it
 // does not exist. It is named after the digest of the record: the same tools
-// always give the same directory, and a change of any gives another.
-func (p Preparer) link(owner project.Project, record index.Tools) (string, error) {
+// always give the same directory, and a change of any gives another. Every
+// working tree with that record has this one directory, so nothing decides what
+// a name does there but the record and the store: anything else would be one
+// project's word, held for another.
+func (p Preparer) link(record index.Tools) (string, error) {
 	if p.Launcher != "" {
 		launcher, read := xos.ReadFile(p.Launcher) // #nosec G304 -- the launcher that ships beside hermetic.
 		if read != nil {
@@ -509,7 +512,7 @@ func (p Preparer) link(owner project.Project, record index.Tools) (string, error
 		return "", fmt.Errorf("prepare the tools: %w", err)
 	}
 
-	environments := filepath.Join(p.Root.Checkout(owner.Repository, owner.Dir), "env")
+	environments := p.Root.Environments()
 	final := filepath.Join(environments, digest.Of(content).Hex())
 	tools := filepath.Join(final, binName)
 
