@@ -2101,3 +2101,99 @@ func TestCheckFollowsALinkAsOpenDoes(t *testing.T) {
 		})
 	}
 }
+
+func TestUnpackHoldsATreeAlreadyThereToItsName(t *testing.T) {
+	t.Parallel()
+
+	archive := targz(t, tool()...)
+
+	// A store whose tree is there before this root ever unpacked it: what a
+	// cache restores.
+	there := func(t *testing.T) (rig, digest.Digest, string) {
+		t.Helper()
+
+		first := open(t)
+
+		name, err := first.Unpack(t.Context(), first.put(t, archive), store.FormatTarGz, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		tree, found, err := first.Tree(name)
+		if !found || err != nil {
+			t.Fatalf("the tree unpacked: held %v, %v", found, err)
+		}
+
+		return first.restored(t), name, tree
+	}
+
+	t.Run("intact", func(t *testing.T) {
+		t.Parallel()
+
+		restored, name, _ := there(t)
+
+		again, err := restored.Unpack(t.Context(), digest.Of([]byte(archive)), store.FormatTarGz, "")
+		if err != nil || again != name {
+			t.Fatalf("unpacking onto an intact tree: %s, %v; want %s", again, err, name)
+		}
+
+		if _, found, err := restored.Tree(name); !found || err != nil {
+			t.Errorf("the tree after it: held %v, %v", found, err)
+		}
+	})
+
+	t.Run("altered", func(t *testing.T) {
+		t.Parallel()
+
+		restored, name, tree := there(t)
+
+		rewrite(t, filepath.Join(tree, "tool", "bin", "tool"), "#!/bin/sh\necho other\n", 0o555)
+
+		if _, err := restored.Unpack(
+			t.Context(), digest.Of([]byte(archive)), store.FormatTarGz, "",
+		); !errors.Is(err, store.ErrCorrupt) {
+			t.Errorf("unpacking onto an altered tree: %v; want ErrCorrupt", err)
+		}
+
+		// Nothing recorded the altered tree as checked: it is read again, and
+		// refused again.
+		if _, found, err := restored.Tree(name); found || !errors.Is(err, store.ErrCorrupt) {
+			t.Errorf("the altered tree after it: held %v, %v; want ErrCorrupt", found, err)
+		}
+
+		if left := restored.leftovers(t); len(left) != 0 {
+			t.Errorf("the refusal left %v in the store's temporary directory", left)
+		}
+	})
+}
+
+// What stands at a blob's name when the blob just received cannot take it is
+// held to that name, as a tree is: here a directory, which no rename of a file
+// replaces on any system.
+func TestAddBlobHoldsWhatIsAtItsNameToIt(t *testing.T) {
+	t.Parallel()
+
+	const content = "the content of a blob"
+
+	held := open(t)
+	name := digest.Of([]byte(content))
+
+	entry := filepath.Join(held.dir, "blobs", name.Algorithm(), name.Hex()[:2], name.Hex())
+	if err := os.MkdirAll(entry, 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := held.AddBlob(t.Context(), strings.NewReader(content)); err == nil {
+		t.Error("a blob added where a directory has its name: no error")
+	}
+
+	// Nothing recorded the directory as the blob: it is read again, and
+	// refused again.
+	if path, found, err := held.Blob(name); found || err == nil {
+		t.Errorf("the blob after it: %q, held %v, %v; want an error", path, found, err)
+	}
+
+	if left := held.leftovers(t); len(left) != 0 {
+		t.Errorf("the refusal left %v in the store's temporary directory", left)
+	}
+}

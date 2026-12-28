@@ -272,9 +272,14 @@ func (s *Store) record(kind string, name digest.Digest) error {
 	return nil
 }
 
-// commit renames a finished entry into place. An entry already there is another
-// writer's, and stands.
-func (s *Store) commit(kind string, name digest.Digest, finished string) (string, error) {
+// commit renames a finished entry into place. An entry already there stands, as
+// what check finds it to be: see [Store.held].
+func (s *Store) commit(
+	kind string,
+	name digest.Digest,
+	finished string,
+	check func(path string) error,
+) (string, error) {
 	path := s.entry(kind, name)
 
 	if err := os.MkdirAll(filepath.Dir(path), directoryMode); err != nil {
@@ -282,8 +287,18 @@ func (s *Store) commit(kind string, name digest.Digest, finished string) (string
 	}
 
 	if err := xos.Rename(finished, path); err != nil {
-		if _, exists := os.Lstat(path); exists != nil {
+		// The entry there is not the one just written, and may be one nobody
+		// here wrote: recorded as checked unread, a restored entry would be
+		// trusted for what the finished one is.
+		there, held, checked := s.held(kind, name, check)
+
+		switch {
+		case checked != nil:
+			return "", checked
+		case !held:
 			return "", fmt.Errorf("commit %s to the store: %w", name, err)
+		default:
+			return there, nil
 		}
 	}
 
