@@ -501,7 +501,10 @@ func (r Resolver) evidence(ctx context.Context, entry *manifest.Tool, offered of
 	default:
 		// GitHub keeps its own word for a release with what the repository's
 		// workflows attested: each is read as what it is.
-		workflows := r.stated(ctx, entry, bundles, offered, signers)
+		workflows, err := r.stated(ctx, entry, bundles, offered, signers)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", manifest.EvidenceRelease, err)
+		}
 
 		if len(workflows) > 0 {
 			who, err := r.attester(ctx, workflows, offered)
@@ -557,11 +560,19 @@ func (r Resolver) stated(
 	bundles [][]byte,
 	offered offer,
 	signers map[string]string,
-) [][]byte {
+) ([][]byte, error) {
 	var workflows [][]byte
 
 	for _, bundle := range bundles {
 		release, err := r.Verify.Released(ctx, bundle, offered.blob)
+
+		// Without GitHub's trust root nothing tells its word from a workflow's:
+		// read as a workflow's, its word would be evidence left out of the
+		// entry, or refused as evidence that does not hold.
+		if errors.Is(err, verify.ErrTrust) {
+			return nil, err
+		}
+
 		if err != nil {
 			workflows = append(workflows, bundle)
 
@@ -576,7 +587,7 @@ func (r Resolver) stated(
 		}
 	}
 
-	return workflows
+	return workflows, nil
 }
 
 // served finds a sigstore bundle among a release's files: one beside each of
