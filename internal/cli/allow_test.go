@@ -193,6 +193,70 @@ func TestATypedNameRunsSealedOnceTheProjectIsAllowed(t *testing.T) {
 	}
 }
 
+// A tool's table for a platform is decided by the manifest as its entry is:
+// allow shows it. A name the table gives the tool there is the project's, and
+// so is the entry's name the table takes away: where the host's file has no
+// program for it, it is a command not found, never the next one on PATH.
+func TestAllowShowsWhatAPlatformsTableSaysAndItsNamesAreTheProjects(t *testing.T) {
+	t.Parallel()
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rigged := newRig(t)
+
+	file := "hail-" + host.OS() + "-" + host.Arch() + tooltest.Exe()
+	source := rigged.publisher.URL + "/greet/{version}/hail-{os}-{arch}{exe}"
+
+	rigged.publisher.Set("/greet/v1.0.0/"+file, greeting(t))
+	rigged.write(rigged.manifestText() + `
+[tools.greet.platform."` + host.String() + `"]
+source = "` + source + `"
+provides = { hail = "hail-{os}-{arch}{exe}" }
+`)
+	rigged.must("lock")
+
+	hermetic := installed(t)
+	links := filepath.Join(rigged.home, "bin")
+
+	elsewhere := outside(t)
+	tooltest.Write(t, filepath.Join(elsewhere, "greet"+tooltest.Exe()),
+		tooltest.Program(t, "#!/bin/sh\necho elsewhere\n"))
+
+	caller := rigged.environ("TOKEN=secret", "PATH="+links+string(os.PathListSeparator)+elsewhere+basePath())
+	asked := append([]string{asHermetic + "=1"}, caller...)
+
+	allowed := run(t, rigged.project, asked, hermetic, "allow")
+	if allowed.status != 0 {
+		t.Fatalf("allow: %+v", allowed)
+	}
+
+	for _, shown := range []string{
+		"    from " + rigged.publisher.URL + "/greet/{version}/greet-{os}-{arch}{exe}\n",
+		"    runs as greet\n",
+		"    on " + host.String() + ", from " + source + "\n",
+		"    on " + host.String() + ", runs as hail\n",
+	} {
+		if !strings.Contains(allowed.stdout, shown) {
+			t.Errorf("allow did not show %q:\n%s", shown, allowed.stdout)
+		}
+	}
+
+	sealed := outcome{0, "MODE=plain WHERE=" + rigged.project + " GOFLAGS=unset TOKEN=secret SECRET=unset\n", ""}
+
+	if typed := run(t, rigged.project, asked, filepath.Join(links, "hail"+tooltest.Exe())); typed != sealed {
+		t.Errorf("the name the table gives, typed: %+v; want %+v", typed, sealed)
+	}
+
+	missing := outcome{cli.ExitNotFound, "", "hermetic: command not found: greet\n"}
+
+	if typed := run(t, rigged.project, asked, filepath.Join(links, "greet"+tooltest.Exe())); typed != missing {
+		t.Errorf("the name the table takes away, typed: %+v; want %+v", typed, missing)
+	}
+}
+
 func TestANameIsLinkedBeforeTheProjectIsAllowed(t *testing.T) {
 	t.Parallel()
 
