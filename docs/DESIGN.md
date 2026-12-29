@@ -649,21 +649,22 @@ https://github.com/forkcloser/hermetic/issues/184.
   read of a body included, and sends a credential to its host alone, never
   after a redirect from another.
 - A request that was not answered, or was answered 408, 500, 502, 503 or 504, is
-  sent again by xhttp's `retry`, four times at most, about half a second after
-  the first and twice as long after each: one such answer from a host that then
-  answers is not a failure of the command. A wait the host asks for with
+  sent again by xhttp's `retry`, seven times at most, about half a second after
+  the first and twice as long after each, eight seconds at most, some half a
+  minute in all: a host that fails for that long or less, then answers, is not
+  a failure of the command. A wait the host asks for with
   `Retry-After` is made when it is eight seconds or less, and the answer is the
   failure otherwise. A 429, and a 403 that says a limit is reached, are never
   asked again: the host is left alone, and the error says when it answers. What
   no attempt changes is not tried twice: a handshake refused, a certificate not
   trusted, a redirect out of https, offline. No attempt begins once forty-five
   seconds have passed since the first: the retry is for a failure that passes
-  in a moment. That is more than the thirty seconds a dial is given, so a
+  within the minute. That is more than the thirty seconds a dial is given, so a
   connection that could not be made in time is tried once more, and less than
   the minute a silent host is given, so a host that takes a request and never
-  answers is asked once. A host that fails at once still costs some seven
-  seconds before the command fails, and one that asks for eight seconds each
-  time thirty-two. The bound ends no attempt, and is none on the body. It is
+  answers is asked once. A host that fails at once still costs half a
+  minute before the command fails, and one that asks for eight seconds each
+  time forty seconds. The bound ends no attempt, and is none on the body. It is
   counted for each request: one that is redirected begins again at its target.
 - Content that stops before its end is carried on from the byte it reached, by
   xhttp's `resume`: the rest is asked for by range, four times at most for one

@@ -171,11 +171,14 @@ func New(options Options) (*Client, error) {
 }
 
 // again is when a request is sent again, and how long after: one that was not
-// answered, or was answered by a server that failed for now, four times at
-// most, about half a second after the first and twice as long after each.
+// answered, or was answered by a server that failed for now, seven times at
+// most, about half a second after the first and twice as long after each, eight
+// seconds at most: some half a minute in all. A registry or a proxy that fails
+// does so for longer than a few seconds, and a command that makes hundreds of
+// requests meets one.
 //
 // No attempt begins once forty-five seconds have passed since the first: the
-// retry is for a failure that passes in a moment. That is longer than the
+// retry is for a failure that passes within the minute. That is longer than the
 // thirty seconds a dial is given, so a connection that could not be made in
 // time is tried once more, and shorter than the minute a silent host is given,
 // which is not asked again. It ends no attempt, so a request lasts that and one
@@ -186,7 +189,7 @@ func New(options Options) (*Client, error) {
 // left alone and reported as [ErrLimited], with what it says of when.
 func again() retry.Options {
 	const (
-		retries = 4
+		retries = 7
 		longest = 8 * time.Second
 		within  = 45 * time.Second
 	)

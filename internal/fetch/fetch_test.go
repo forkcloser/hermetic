@@ -630,7 +630,9 @@ func TestGetSendsAgainWhatAServerFailedForNow(t *testing.T) {
 		"/then-passes/502": {read: "the content", asked: 3},
 		"/then-passes/503": {read: "the content", asked: 3},
 		"/then-passes/504": {read: "the content", asked: 3},
-		"/503":             {err: fetch.ErrStatus, asked: 5},
+		// A host that fails at every attempt is asked eight times, over some
+		// half a minute.
+		"/503": {err: fetch.ErrStatus, asked: 8, waited: 20 * time.Second},
 		// Eight seconds is the longest wait a server is given, and it is given.
 		"/503/8": {read: "the content", asked: 2, waited: 8 * time.Second},
 		"/503/9": {err: fetch.ErrStatus, asked: 1},
