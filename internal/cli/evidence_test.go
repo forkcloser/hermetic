@@ -354,13 +354,16 @@ func TestARequestForEvidenceThatFailsIsNoVerdict(t *testing.T) {
 
 			var stderr bytes.Buffer
 
-			status := here(ctx, cli.App{
+			// Not through here: a lock refused its evidence writes no program,
+			// and two of these wait half a minute for a server, during which no
+			// test of the package would start a child.
+			status := cli.App{
 				Args: []string{"lock"}, Environ: rigged.environ(), Dir: rigged.project, Executable: os.Args[0],
 				Stdout: io.Discard, Stderr: &stderr, Roots: rigged.publisher.Roots,
 				GitHub: rigged.publisher.URL, GitHubWeb: rigged.publisher.URL, Now: rigged.now,
 				TrustRoot:       verifytest.Read(t, verifytest.TrustRoot),
 				GitHubTrustRoot: verifytest.Read(t, verifytest.GitHubTrustRoot),
-			})
+			}.Run(ctx)
 
 			said := stderr.String()
 
