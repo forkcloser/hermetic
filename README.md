@@ -226,6 +226,9 @@ What is there, and holds:
   for a version it already holds must find the bytes it recorded; other bytes,
   evidence or not, are refused with the two digests, and taken by name alone
   (`hermetic update --allow-replaced <tool>@<version>`).
+  A lock that is there and cannot be read stops `lock`, `add`, `update` and
+  `remove`: taken for none, it would hold no file to its digest. Removed by
+  hand, the lock is written from nothing.
 - **`add` writes an entry from a release**: the latest version past the cooldown
   or the one named, the file of each platform recognised by its name, what each
   provides read from what it unpacks to, and the evidence found: an attestation

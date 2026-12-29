@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/forkcloser/hermetic/internal/cli"
 	"github.com/forkcloser/hermetic/internal/lockfile"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/textfile"
@@ -14,8 +15,8 @@ import (
 
 // lock reads the lock the project has for what it still resolves. That lock is
 // a file of the project, as its author left it: read only as a file of a
-// lock's length, anything else there resolves nothing, and the lock is written
-// anew, a file.
+// lock's length. Anything else there stops the command, and is left as it is:
+// taken for no lock, it would hold no file to the digest it had.
 func TestLockReadsTheLockThereOnlyAsAFile(t *testing.T) {
 	t.Parallel()
 
@@ -33,7 +34,7 @@ func TestLockReadsTheLockThereOnlyAsAFile(t *testing.T) {
 			}
 		},
 		// A lock in every way but its length, and the size it says its file
-		// has: read, it is the manifest's and is kept as it is.
+		// has: read, it would be the manifest's and be kept as it is.
 		"a lock too long to be one": func(t *testing.T, path, honest string) {
 			t.Helper()
 
@@ -64,11 +65,27 @@ func TestLockReadsTheLockThereOnlyAsAFile(t *testing.T) {
 			}
 
 			plant(t, path, honest)
-			rigged.must("lock")
 
-			if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
-				t.Fatalf("the lock after it: %v, %v; want a file", info, err)
+			planted, err := os.Lstat(path)
+			if err != nil {
+				t.Fatal(err)
 			}
+
+			refused := rigged.hermetic(rigged.environ(), "lock")
+			if refused.status != cli.ExitFailure || !strings.Contains(refused.stderr, "remove it") {
+				t.Fatalf("lock: %+v; want exit %d, saying to remove what is there", refused, cli.ExitFailure)
+			}
+
+			if left, err := os.Lstat(path); err != nil || !os.SameFile(planted, left) || left.Size() != planted.Size() {
+				t.Fatalf("what was there after it: %v, %v; want it left as it was", left, err)
+			}
+
+			// Removed, as the refusal says, the lock is written anew, a file.
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+
+			rigged.must("lock")
 
 			if written := rigged.read(path); written != honest {
 				t.Errorf("the lock after it is not the one the manifest resolves to:\n%.2000s", written)

@@ -380,8 +380,7 @@ func locked(
 		return manifest.Manifest{}, fmt.Errorf("%s: %w", opened.project.ManifestPath(), err)
 	}
 
-	lock, err := resolver.Lock(ctx, updated, previousLock(opened.project),
-		resolve.Allowed{Young: map[string]bool{name: true}})
+	lock, err := relocked(ctx, resolver, opened.project, updated, resolve.Allowed{Young: map[string]bool{name: true}})
 	if err != nil {
 		return manifest.Manifest{}, err
 	}
@@ -504,7 +503,7 @@ func (a App) remove(ctx context.Context, arguments []string) error {
 
 	// What stays is kept as locked when the lock is current, and resolved as
 	// lock would otherwise.
-	lock, err := a.resolver(opened).Lock(ctx, updated, previousLock(opened.project), resolve.Allowed{})
+	lock, err := relocked(ctx, a.resolver(opened), opened.project, updated, resolve.Allowed{})
 	if err != nil {
 		return err
 	}
