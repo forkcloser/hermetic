@@ -1,7 +1,7 @@
 github.com/dlclark/regexp2 v1.11.0 h1:G/nrcoOa7ZXlpoa/91N3X7mM3r8eIlMBBJZvsz/mxKI=
 github.com/dlclark/regexp2 v1.11.0/go.mod h1:DHkYz0B9wPfa6wondMfaivmHpzrQ3v9q8cnmRbL6yW8=
-github.com/forkcloser/go-compress v0.3.1-0.20261227031405-c655fd60a6ca h1:WNAf7VopKvEhxVJ/ReqPbzxssse95kEcuxeNODtXl4I=
-github.com/forkcloser/go-compress v0.3.1-0.20261227031405-c655fd60a6ca/go.mod h1:2+8GumbDpNqKVWXUrAdVP7OjqyY117psf/+hdgFHkaQ=
+github.com/forkcloser/go-compress v0.3.1-0.20261229071535-a11008a9a9dc h1:SymRKn6AKxrx4g+Q7joMp9wmsDn9poKPfdMtRzXq4sQ=
+github.com/forkcloser/go-compress v0.3.1-0.20261229071535-a11008a9a9dc/go.mod h1:2+8GumbDpNqKVWXUrAdVP7OjqyY117psf/+hdgFHkaQ=
 github.com/forkcloser/go-xz/v2 v2.0.0-rc.4.0.20261212200438-1704bd62df2c h1:v2JkGI23TMfzJOPKZ6JwFv/SlCG7ByDo5pK1w6egYyA=
 github.com/forkcloser/go-xz/v2 v2.0.0-rc.4.0.20261212200438-1704bd62df2c/go.mod h1:sqSSvYhjkNZzpHX+tMUmP+nUcAeqyzjPNFGoH8xSjbw=
 github.com/klauspost/compress v1.21.0 h1:sGk6j2IOVftytfzKQhHFlCqk29knNsn5S4tp4k0vNGw=
