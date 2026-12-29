@@ -281,6 +281,44 @@ func TestAToolWhoseVersionsAreNotListed(t *testing.T) {
 	}
 }
 
+// A lock that cannot be read is not taken for none: locking from nothing would
+// hold no file to the digest it had, the one its publisher replaced included.
+func TestALockThatCannotBeReadStopsWhatWritesIt(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	path := filepath.Join(rigged.project, ".hermetic", "hermetic.lock")
+	conflicted := "<<<<<<< ours\n" + rigged.read(path)
+
+	if err := os.WriteFile(path, []byte(conflicted), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rigged.publisher.Set(rigged.asset, tooltest.Program(t, "#!/bin/sh\necho replaced\n"))
+
+	for _, command := range [][]string{{"lock"}, {"update", "greet@v1.0.0"}, {"remove", "greet"}} {
+		refused := rigged.hermetic(rigged.environ(), command...)
+		if refused.status != cli.ExitFailure || !strings.Contains(refused.stderr, "hermetic.lock") ||
+			!strings.Contains(refused.stderr, "remove it") {
+			t.Errorf("%v with a lock that cannot be read: %+v; want exit %d, naming the lock and what to do",
+				command, refused, cli.ExitFailure)
+		}
+
+		if left := rigged.read(path); left != conflicted {
+			t.Errorf("%v wrote a lock over the one it could not read:\n%s", command, left)
+		}
+	}
+
+	// With the lock removed, as the refusal says, locking starts from nothing.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+
+	rigged.must("lock")
+}
+
 // A file its publisher replaced for the version locked is refused when the
 // package is resolved again, and taken by the decision that names it.
 func TestUpdateTakesAReplacedFileByName(t *testing.T) {

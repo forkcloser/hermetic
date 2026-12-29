@@ -225,7 +225,7 @@ func (a App) updateLocked(ctx context.Context, opened session, named []string, s
 		return fmt.Errorf("%s: %w", opened.project.ManifestPath(), err)
 	}
 
-	lock, err := run.resolver.Lock(ctx, updated, previousLock(opened.project), run.allowed)
+	lock, err := relocked(ctx, run.resolver, opened.project, updated, run.allowed)
 	if errors.Is(err, verify.ErrIdentity) && !said.acceptSigner {
 		return fmt.Errorf("%w; when the publisher changed the workflow that signs, and the source repository "+
 			"is the same: hermetic update --accept-signer <tool>", err)

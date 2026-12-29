@@ -21,6 +21,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -38,6 +39,7 @@ import (
 	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/github"
 	"github.com/forkcloser/hermetic/internal/lockfile"
+	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/prepare"
 	"github.com/forkcloser/hermetic/internal/project"
@@ -622,7 +624,7 @@ func (a App) lock(ctx context.Context, arguments []string) error {
 			continue
 		}
 
-		lock, err := a.resolver(opened).Lock(ctx, unit.Manifest, previousLock(within), resolve.Allowed{})
+		lock, err := relocked(ctx, a.resolver(opened), within, unit.Manifest, resolve.Allowed{})
 		if err != nil {
 			return within.Named(err)
 		}
@@ -662,20 +664,44 @@ func writing(ctx context.Context, path string) (func(), error) {
 	}, nil
 }
 
-// previousLock is the lock the project has, for what it still resolves; an absent
-// or unreadable one resolves nothing, and locking writes it anew.
-func previousLock(of project.Project) lockfile.Lock {
-	content, err := textfile.Read(of.LockPath())
+// relocked is a manifest's lock, resolved against the lock the project has:
+// what that one still resolves is kept, and every file it names is held to the
+// digest it has there.
+func relocked(
+	ctx context.Context,
+	resolver resolve.Resolver,
+	within project.Project,
+	wanted manifest.Manifest,
+	allowed resolve.Allowed,
+) (lockfile.Lock, error) {
+	previous, err := previousLock(within)
 	if err != nil {
-		return lockfile.Lock{}
+		return lockfile.Lock{}, err
 	}
 
-	previous, err := lockfile.Parse(content)
-	if err != nil {
-		return lockfile.Lock{}
+	return resolver.Lock(ctx, wanted, previous, allowed)
+}
+
+// previousLock is the lock the project has. An absent one resolves nothing, and
+// locking writes it anew. One that cannot be read is an error: taken for none,
+// it would hold no file to its digest, and say nothing of it.
+func previousLock(within project.Project) (lockfile.Lock, error) {
+	content, err := textfile.Read(within.LockPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return lockfile.Lock{}, nil
 	}
 
-	return previous
+	if err == nil {
+		var previous lockfile.Lock
+
+		if previous, err = lockfile.Parse(content); err == nil {
+			return previous, nil
+		}
+	}
+
+	return lockfile.Lock{}, fmt.Errorf(
+		"%s: %w; to lock from nothing, holding no file to the digest it had, remove it", within.LockPath(), err,
+	)
 }
 
 // replace writes a file whole: a reader sees the old content or the new, never a
