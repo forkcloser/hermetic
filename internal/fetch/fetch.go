@@ -23,7 +23,6 @@ import (
 	"io/fs"
 	"maps"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"time"
@@ -104,8 +103,6 @@ func LevelsOf(givenUp map[string]string) map[string]Level {
 	return levels
 }
 
-const https = "https"
-
 // Options is how a [Client] is made.
 type Options struct {
 	// Offline makes every request fail with [ErrOffline].
@@ -120,7 +117,6 @@ type Options struct {
 // Client makes requests. [New] makes one; it is safe for use by several
 // goroutines.
 type Client struct {
-	offline bool
 	// known is the hosts a credential is presented to.
 	known map[string]bool
 	// levels has one transport for each [Level], in their order.
@@ -152,7 +148,7 @@ func New(options Options) (*Client, error) {
 	}
 
 	made := &Client{
-		offline: options.Offline, known: known,
+		known: known,
 		// A client of xhttp's for that rule alone: it makes no request.
 		followed: xhttp.NewClient(xhttp.Config{Offline: true}).CheckRedirect,
 	}
@@ -337,28 +333,21 @@ func (i *interruption) Unwrap() []error {
 // the caller closes. Each connection, the first and any a redirect leads to, is
 // at its own host's level.
 func (c *Client) Get(ctx context.Context, address string) (io.ReadCloser, error) {
-	if c.offline {
-		return nil, fmt.Errorf("%w: %s was needed", ErrOffline, address)
-	}
-
-	parsed, err := url.Parse(address)
-	if err != nil || parsed.Scheme != https || parsed.Host == "" {
-		return nil, fmt.Errorf("%w: %q is not an https URL", ErrTransport, address)
-	}
-
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, http.NoBody)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %q: %w", ErrTransport, address, err)
+	if err != nil || request.URL.Host == "" {
+		return nil, fmt.Errorf("%w: %q is not the URL of a host", ErrTransport, address)
 	}
+
+	host := request.URL.Host
 
 	response, err := c.http.Do(request)
 	if err != nil {
-		return nil, explain(err, parsed.Host)
+		return nil, explain(err, address, host)
 	}
 
 	switch response.StatusCode {
 	case http.StatusOK:
-		return &answer{ReadCloser: response.Body, host: parsed.Host}, nil
+		return &answer{ReadCloser: response.Body, host: host}, nil
 	case http.StatusNotFound:
 		_ = response.Body.Close()
 
@@ -368,7 +357,7 @@ func (c *Client) Get(ctx context.Context, address string) (io.ReadCloser, error)
 
 		if until, limited := limit(response); limited {
 			return nil, fmt.Errorf("%w: %s answered %s: %s%s",
-				ErrLimited, address, response.Status, until, presented(c.known, parsed.Host))
+				ErrLimited, address, response.Status, until, presented(c.known, host))
 		}
 
 		return nil, fmt.Errorf("%w: %s answered %s", ErrStatus, address, response.Status)
@@ -469,7 +458,7 @@ func (c *Client) Read(ctx context.Context, address string, limit int64) ([]byte,
 }
 
 // explain is the error of a request that was not answered.
-func explain(err error, host string) error {
+func explain(err error, address, host string) error {
 	var (
 		refused     *refusal
 		interrupted *interruption
@@ -483,7 +472,7 @@ func explain(err error, host string) error {
 	case errors.Is(err, xhttp.ErrRedirect), errors.Is(err, xhttp.ErrCleartext):
 		return fmt.Errorf("%w: %w", ErrTransport, err)
 	case errors.Is(err, xhttp.ErrOffline):
-		return fmt.Errorf("%w: %w", ErrOffline, err)
+		return fmt.Errorf("%w: %s was needed", ErrOffline, address)
 	case errors.Is(err, context.Canceled):
 		// The caller gave up: no server failed to answer.
 		return fmt.Errorf("get from %s: %w", host, err)
