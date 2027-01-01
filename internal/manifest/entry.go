@@ -3,7 +3,6 @@ package manifest
 import (
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -12,23 +11,21 @@ import (
 	"github.com/forkcloser/hermetic/internal/platform"
 )
 
-var bareKey = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
-
-// Add returns a manifest with a tool's entry written after everything it
-// holds, and every byte it held as it was. A package of that name already
-// there, or an entry that is not valid, is an error.
+// Add returns a manifest with a tool's entry in it, after the tools it holds,
+// and every byte it held as it was. A package of that name already there, or an
+// entry that is not valid, is an error.
 func Add(content []byte, name string, entry Tool) ([]byte, error) {
-	return appended(content, name, entry.render(tableTools+"."+key(name), nil))
+	return added(content, toml.Key(tableTools, name), name, entry, nil)
 }
 
 // AddArtifact is [Add] for an artifact: a file the project uses and hermetic
 // never runs, kept as it is or, with extract, unpacked.
 func AddArtifact(content []byte, name string, entry Tool, extract bool) ([]byte, error) {
-	return appended(content, name, entry.render(tableArtifacts+"."+key(name), &extract))
+	return added(content, toml.Key(tableArtifacts, name), name, entry, &extract)
 }
 
-// appended is a manifest with an entry written after everything it holds.
-func appended(content []byte, name string, entry []byte) ([]byte, error) {
+// added is a manifest with an entry written at a path no package is at.
+func added(content []byte, table toml.Path, name string, entry Tool, extract *bool) ([]byte, error) {
 	before, err := Parse(content)
 	if err != nil {
 		return nil, err
@@ -38,22 +35,29 @@ func appended(content []byte, name string, entry []byte) ([]byte, error) {
 		return nil, fmt.Errorf("%w: the manifest already has a tool or an artifact named %s", ErrInvalid, name)
 	}
 
-	added := slices.Clone(content)
-	if len(added) > 0 && added[len(added)-1] != '\n' {
-		added = append(added, '\n')
+	document, err := toml.Parse(content)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 
-	if len(added) > 0 {
-		added = append(added, '\n')
+	for _, each := range entry.parts(extract) {
+		write := document.Set
+		if each.section {
+			write = document.SetTable
+		}
+
+		if err := write(table.Key(each.at...), each.value); err != nil {
+			return nil, fmt.Errorf("add %s: %w", name, err)
+		}
 	}
 
-	added = append(added, entry...)
+	changed := document.Bytes()
 
-	if _, err := Parse(added); err != nil {
+	if _, err := Parse(changed); err != nil {
 		return nil, err
 	}
 
-	return added, nil
+	return changed, nil
 }
 
 // Remove returns a manifest without the entry of a tool or of an artifact, the
@@ -77,83 +81,56 @@ func Remove(content []byte, name string) ([]byte, error) {
 	return removed, nil
 }
 
-// render is the entry as a manifest writes it, in its table. An artifact's says
+// part is one thing an entry writes: a table with a header of its own, or a
+// key of the entry's table.
+type part struct {
+	at      []string
+	value   any
+	section bool
+}
+
+// own is the keys of an entry's own table, in the order they are written.
+type own struct {
+	Source   string            `toml:"source,omitempty"`
+	Version  string            `toml:"version,omitempty"`
+	Tag      string            `toml:"tag,omitempty"`
+	Unpack   string            `toml:"unpack,omitempty"`
+	Extract  bool              `toml:"extract,omitempty"`
+	Ext      map[string]string `toml:"ext,omitempty"`
+	Exclude  map[string]string `toml:"exclude,omitempty"`
+	Provides map[string]string `toml:"provides,omitempty"`
+}
+
+// parts is the entry as a manifest writes it, in order. An artifact's says
 // whether it is extracted, and never how: its name does.
-func (t Tool) render(table string, extract *bool) []byte {
-	var text strings.Builder
+func (t Tool) parts(extract *bool) []part {
+	table := own{Source: t.Source, Version: t.Version, Tag: t.Tag, Ext: t.Ext, Provides: t.Provides}
 
-	fmt.Fprintf(&text, "[%s]\n", table)
-	pair(&text, "source", t.Source)
-	pair(&text, "version", t.Version)
-	pair(&text, "tag", t.Tag)
-
-	switch {
-	case extract == nil:
-		pair(&text, "unpack", t.Unpack)
-	case *extract:
-		text.WriteString("extract = true\n")
+	if extract == nil {
+		table.Unpack = t.Unpack
+	} else {
+		table.Extract = *extract
 	}
 
-	inline(&text, "ext", t.Ext)
-
-	excluded := make(map[string]string, len(t.Excluded))
-	for target, why := range t.Excluded {
-		excluded[target.String()] = why
-	}
-
-	inline(&text, "exclude", excluded)
-	inline(&text, "provides", t.Provides)
-	inline(&text, "names.os", t.OS)
-	inline(&text, "names.arch", t.Arch)
-
-	for _, protection := range slices.Sorted(maps.Keys(t.OptOut)) {
-		pair(&text, "opt-out."+key(protection), t.OptOut[protection])
-	}
-
-	if who := t.Authenticity.Attestation; who != nil {
-		fmt.Fprintf(&text, "\n[%s.authenticity.attestation]\n", table)
-		who.render(&text)
-	}
-
-	if signed := t.Authenticity.Sigstore; signed != nil {
-		fmt.Fprintf(&text, "\n[%s.authenticity.sigstore]\n", table)
-		pair(&text, "bundle", signed.Bundle)
-		pair(&text, "checksums", signed.Checksums)
-		signed.render(&text)
-	}
-
-	if signed := t.Authenticity.Minisign; signed != nil {
-		fmt.Fprintf(&text, "\n[%s.authenticity.minisign]\n", table)
-		pair(&text, "signature", signed.Signature)
-		pair(&text, "checksums", signed.Checksums)
-		pair(&text, "key", signed.Key)
-	}
-
-	if signed := t.Authenticity.OpenPGP; signed != nil {
-		fmt.Fprintf(&text, "\n[%s.authenticity.openpgp]\n", table)
-		pair(&text, "signature", signed.Signature)
-		pair(&text, "checksums", signed.Checksums)
-		pair(&text, "key", signed.Key)
-		pair(&text, "fingerprint", signed.Fingerprint)
-	}
-
-	if signed := t.Authenticity.CMS; signed != nil {
-		fmt.Fprintf(&text, "\n[%s.authenticity.cms]\n", table)
-		pair(&text, "signature", signed.Signature)
-		pair(&text, "organization", signed.Organization)
-		pair(&text, "common-name", signed.CommonName)
-		pair(&text, "root", signed.Root)
-		pair(&text, "fingerprint", signed.Fingerprint)
-
-		if dated := signed.Timestamp; dated != nil {
-			inline(&text, "timestamp", map[string]string{"root": dated.Root, "fingerprint": dated.Fingerprint})
+	if len(t.Excluded) > 0 {
+		table.Exclude = make(map[string]string, len(t.Excluded))
+		for target, why := range t.Excluded {
+			table.Exclude[target.String()] = why
 		}
 	}
 
-	if from := t.Authenticity.Release; from != nil {
-		fmt.Fprintf(&text, "\n[%s.authenticity.release]\n", table)
-		fmt.Fprintf(&text, "repository = %s\nid = %d\nowner-id = %d\n", quote(from.Repository), from.ID, from.OwnerID)
+	parts := []part{{value: table, section: true}}
+
+	if len(t.OS) > 0 {
+		parts = append(parts, part{at: []string{"names", "os"}, value: t.OS})
 	}
+
+	if len(t.Arch) > 0 {
+		parts = append(parts, part{at: []string{"names", "arch"}, value: t.Arch})
+	}
+
+	parts = append(parts, optOuts(nil, t.OptOut)...)
+	parts = append(parts, t.Authenticity.written()...)
 
 	targets := slices.SortedFunc(maps.Keys(t.Platform), func(one, other platform.Platform) int {
 		return strings.Compare(one.String(), other.String())
@@ -161,93 +138,108 @@ func (t Tool) render(table string, extract *bool) []byte {
 
 	for _, target := range targets {
 		differs := t.Platform[target]
+		where := []string{"platform", target.String()}
 
-		fmt.Fprintf(&text, "\n[%s.platform.%s]\n", table, quote(target.String()))
-		pair(&text, "source", differs.Source)
-		pair(&text, "unpack", differs.Unpack)
-		inline(&text, "provides", differs.Provides)
-
-		for _, protection := range slices.Sorted(maps.Keys(differs.OptOut)) {
-			pair(&text, "opt-out."+key(protection), differs.OptOut[protection])
-		}
+		parts = append(parts, part{at: where, section: true, value: override{
+			Source: differs.Source, Unpack: differs.Unpack, Provides: provided(differs.Provides),
+		}})
+		parts = append(parts, optOuts(where, differs.OptOut)...)
 	}
 
-	return []byte(text.String())
+	return parts
 }
 
-// render is the identity as a manifest writes it.
-func (i Identity) render(text *strings.Builder) {
-	if i.Signer.Issuer != "" {
-		fmt.Fprintf(text, "signer = { issuer = %s, subject = %s }\n", quote(i.Signer.Issuer), quote(i.Signer.Subject))
+// optOuts is each protection given up, as a key of its own under a table.
+func optOuts(under []string, reasons map[string]string) []part {
+	parts := make([]part, 0, len(reasons))
 
-		return
+	for _, protection := range slices.Sorted(maps.Keys(reasons)) {
+		parts = append(parts, part{at: append(slices.Clone(under), "opt-out", protection), value: reasons[protection]})
 	}
 
-	fmt.Fprintf(text, "source = { repository = %s, id = %d, owner-id = %d, ref = %s }\n",
-		quote(i.Source.Repository), i.Source.ID, i.Source.OwnerID, quote(i.Source.Ref))
+	return parts
+}
+
+// provided is the names a platform's table writes: none is no key.
+func provided(names map[string]string) map[string]any {
+	if len(names) == 0 {
+		return nil
+	}
+
+	written := make(map[string]any, len(names))
+	for name, path := range names {
+		written[name] = path
+	}
+
+	return written
+}
+
+// written is each kind of evidence the entry names, as a table of its own.
+func (a Authenticity) written() []part {
+	var parts []part
+
+	section := func(kind string, value any) {
+		parts = append(parts, part{at: []string{"authenticity", kind}, value: value, section: true})
+	}
+
+	if who := a.Attestation; who != nil {
+		from, by := who.written()
+		section(EvidenceAttestation, identity{Source: from, Signer: by})
+	}
+
+	if signed := a.Sigstore; signed != nil {
+		from, by := signed.written()
+		section(
+			EvidenceSigstore,
+			sigstore{Bundle: signed.Bundle, Checksums: signed.Checksums, Source: from, Signer: by},
+		)
+	}
+
+	if signed := a.Minisign; signed != nil {
+		section(EvidenceMinisign, minisigned{Signature: signed.Signature, Checksums: signed.Checksums, Key: signed.Key})
+	}
+
+	if signed := a.OpenPGP; signed != nil {
+		section(EvidenceOpenPGP, openPGP{
+			Signature: signed.Signature, Checksums: signed.Checksums, Key: signed.Key, Fingerprint: signed.Fingerprint,
+		})
+	}
+
+	if signed := a.CMS; signed != nil {
+		value := cmsSigned{
+			Signature: signed.Signature, Organization: signed.Organization, CommonName: signed.CommonName,
+			Root: signed.Root, Fingerprint: signed.Fingerprint,
+		}
+
+		if dated := signed.Timestamp; dated != nil {
+			value.Timestamp = &authority{Root: dated.Root, Fingerprint: dated.Fingerprint}
+		}
+
+		section(EvidenceCMS, value)
+	}
+
+	if from := a.Release; from != nil {
+		section(EvidenceRelease, released{Repository: from.Repository, ID: from.ID, OwnerID: from.OwnerID})
+	}
+
+	return parts
+}
+
+// written is the identity as a manifest writes it: a signer named by an issuer
+// has no repository.
+func (i Identity) written() (*source, signer) {
+	if i.Signer.Issuer != "" {
+		return nil, signer{Issuer: i.Signer.Issuer, Subject: i.Signer.Subject}
+	}
+
+	signedBy := signer{Workflow: i.Signer.Workflow}
 
 	// The default is not written: an entry says what it decides.
-	if i.Signer.Runners != "" && i.Signer.Runners != RunnersHosted {
-		fmt.Fprintf(text, "signer = { workflow = %s, runners = %s }\n",
-			quote(i.Signer.Workflow), quote(i.Signer.Runners))
-
-		return
+	if i.Signer.Runners != RunnersHosted {
+		signedBy.Runners = i.Signer.Runners
 	}
 
-	fmt.Fprintf(text, "signer = { workflow = %s }\n", quote(i.Signer.Workflow))
-}
-
-// pair writes a key and its value, when there is one.
-func pair(text *strings.Builder, name, value string) {
-	if value != "" {
-		fmt.Fprintf(text, "%s = %s\n", name, quote(value))
-	}
-}
-
-// inline writes a key and a table of strings on one line, when it holds any.
-func inline(text *strings.Builder, name string, values map[string]string) {
-	if len(values) == 0 {
-		return
-	}
-
-	pairs := make([]string, 0, len(values))
-
-	for _, each := range slices.Sorted(maps.Keys(values)) {
-		pairs = append(pairs, key(each)+" = "+quote(values[each]))
-	}
-
-	fmt.Fprintf(text, "%s = { %s }\n", name, strings.Join(pairs, ", "))
-}
-
-// key is a name as TOML writes a key: bare when it can be.
-func key(name string) string {
-	if bareKey.MatchString(name) {
-		return name
-	}
-
-	return quote(name)
-}
-
-// quote is a TOML basic string. The escapes Go writes for what is not printable
-// are TOML's own but for "\x", which is written as TOML's "\u".
-func quote(value string) string {
-	var text strings.Builder
-
-	text.WriteByte('"')
-
-	for _, char := range value {
-		switch {
-		case char == '"' || char == '\\':
-			text.WriteByte('\\')
-			text.WriteRune(char)
-		case char < 0x20 || char == 0x7f:
-			text.WriteString(`\u` + fmt.Sprintf("%04X", char))
-		default:
-			text.WriteRune(char)
-		}
-	}
-
-	text.WriteByte('"')
-
-	return text.String()
+	return &source{
+		Repository: i.Source.Repository, ID: i.Source.ID, OwnerID: i.Source.OwnerID, Ref: i.Source.Ref,
+	}, signedBy
 }
