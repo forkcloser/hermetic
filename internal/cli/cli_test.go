@@ -281,7 +281,9 @@ func (r rig) child(environ []string, args ...string) outcome {
 }
 
 // left is what a child that was run left. One a signal ended has no status,
-// and no test expects one: the test fails, and says which signal it was.
+// and no test expects one: the test fails, and says which signal it was, of
+// which process, and what the system accounted to it. A child ended before it
+// ran has used next to nothing, and one ended at work has.
 func left(t *testing.T, command *exec.Cmd, err error, stdout, stderr *bytes.Buffer) outcome {
 	t.Helper()
 
@@ -289,7 +291,17 @@ func left(t *testing.T, command *exec.Cmd, err error, stdout, stderr *bytes.Buff
 
 	switch {
 	case exited && !exit.Exited():
-		t.Fatalf("%q did not exit: %s\nstdout: %s\nstderr: %s", command.Args, exit, stdout, stderr)
+		t.Fatalf(
+			"%q (process %d) did not exit: %s, after %s of its own time and %s of the system's, %+v\nstdout: %s\nstderr: %s",
+			command.Args,
+			exit.Pid(),
+			exit,
+			exit.UserTime(),
+			exit.SystemTime(),
+			exit.SysUsage(),
+			stdout,
+			stderr,
+		)
 	case exited:
 		return outcome{exit.ExitCode(), stdout.String(), said(stderr.String())}
 	case err != nil:
