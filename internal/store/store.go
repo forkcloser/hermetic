@@ -48,7 +48,8 @@ var (
 	// name says: it is removed, and whoever wants it fetches it again.
 	ErrCorrupt = errors.New("the download is not what its name says")
 	// ErrUnsupported is the error for an archive hermetic cannot unpack: an
-	// unknown format, or an entry of a kind a tree does not hold.
+	// unknown format, an entry of a kind a tree does not hold, or a file of it
+	// that does not read.
 	ErrUnsupported = errors.New("unsupported archive")
 	// ErrUnsafe is the error for an archive entry that would land outside its
 	// tree, or reach outside it.

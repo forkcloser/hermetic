@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -1315,6 +1316,67 @@ func TestUnpackRefusesWhatIsNotAnArchive(t *testing.T) {
 
 	if left := held.leftovers(t); len(left) != 0 {
 		t.Errorf("the refused blobs left %v behind", left)
+	}
+}
+
+// noise is bytes no compressor shortens, so that the middle of an archive of
+// them is the middle of them.
+func noise(length int) string {
+	var (
+		held  strings.Builder
+		block = sha256.Sum256([]byte("noise"))
+	)
+
+	for held.Len() < length {
+		held.Write(block[:])
+		block = sha256.Sum256(block[:])
+	}
+
+	return held.String()[:length]
+}
+
+// An archive with a file that does not read, since it is cut there or its
+// stream does not decompress there, is an archive hermetic cannot unpack, as
+// one whose headers do not read is: the refusal is the archive's, names the
+// file, and leaves nothing in the store.
+func TestUnpackRefusesAnArchiveThatDoesNotReadInsideAFile(t *testing.T) {
+	t.Parallel()
+
+	const big = "tool/share/big"
+
+	held := open(t)
+
+	items := append(tool(), item{name: big, body: noise(1 << 18)})
+
+	cut := func(archive string) string { return archive[:len(archive)/2] }
+
+	text := append(
+		tool(),
+		item{name: big, body: strings.Repeat("a line of a file that a compressor shortens\n", 1<<12)},
+	)
+	damaged := []byte(zipped(t, text...))
+
+	for at := len(damaged) / 2; at < len(damaged)/2+8; at++ {
+		damaged[at] = 0xff
+	}
+
+	for title, test := range map[string]struct {
+		format  store.Format
+		archive string
+	}{
+		"tar.gz, cut":      {store.FormatTarGz, cut(targz(t, items...))},
+		"tar.xz, cut":      {store.FormatTarXz, cut(tarred(t, xz.NewWriter, items...))},
+		"tar.zst, cut":     {store.FormatTarZst, cut(tarred(t, zstd.NewWriter, items...))},
+		"zip, eight bytes": {store.FormatZip, string(damaged)},
+	} {
+		name, err := held.Unpack(t.Context(), held.put(t, test.archive), test.format, "")
+		if !errors.Is(err, store.ErrUnsupported) || !strings.Contains(err.Error(), `"`+big+`" does not read`) {
+			t.Errorf("%s: Unpack = %s, %v; want ErrUnsupported, of %s", title, name, err, big)
+		}
+	}
+
+	if left := held.leftovers(t); len(left) != 0 {
+		t.Errorf("the refused archives left %v behind", left)
 	}
 }
 
