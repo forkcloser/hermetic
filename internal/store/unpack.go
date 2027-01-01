@@ -17,8 +17,6 @@ import (
 
 	"github.com/forkcloser/go-compress/xz"
 	"github.com/forkcloser/go-compress/zstd"
-
-	"github.com/forkcloser/hermetic/internal/digest"
 )
 
 // Format is how a blob becomes a tree.
@@ -50,6 +48,17 @@ func (f Format) Known() bool {
 	}
 }
 
+// entry is what unpacking wrote at a path, which uses "/": a regular file or a
+// symbolic link.
+type entry struct {
+	path string
+	// For a link: its target, as written.
+	link   bool
+	target string
+	// For a file: whether the archive marks it executable.
+	executable bool
+}
+
 // terms is what an archive is held to as it is unpacked: how much it may hold,
 // and the links, by path, it may point out of the tree with.
 type terms struct {
@@ -76,7 +85,7 @@ func unpack(format Format, blob *os.File, into *os.Root, file string, under term
 // directory written as "Tool" and as "tool" is one directory where case is
 // folded, and the tree there is not the one the archive describes. Such an
 // archive is whole only where its names are apart, and is refused elsewhere
-// by saying so, before the tree is held and found not to match its listing.
+// by saying so.
 func distinct(into *os.Root, entries []entry) error {
 	listed := map[string]map[string]bool{}
 
@@ -453,8 +462,8 @@ func unpackZip(blob *os.File, into *os.Root, under terms) ([]entry, error) {
 }
 
 // unpackZipEntry writes one entry of a zip archive, reading at most left bytes of
-// it, and returns its line of the listing, or nil for a directory, and how many
-// bytes it read. limit is the archive's whole allowance, for the error, and
+// it, and returns what it wrote, or nil for a directory, and how many bytes it
+// read. limit is the archive's whole allowance, for the error, and
 // outside the links that may point out of the tree.
 func unpackZipEntry(
 	each *zip.File,
@@ -513,8 +522,8 @@ func unpackZipEntry(
 	return &written, left - counted.left, nil
 }
 
-// unpackTarEntry writes one entry of a tar archive, and returns its line of the
-// listing, or nil for an entry that has none. files holds the files the archive
+// unpackTarEntry writes one entry of a tar archive, and returns what it wrote, or
+// nil for an entry that writes nothing. files holds the files the archive
 // wrote before this entry, by path, and outside the links that may point out of
 // the tree.
 func unpackTarEntry(
@@ -643,9 +652,7 @@ func writeFile(into *os.Root, name string, content io.Reader, executable bool) (
 
 	defer file.Close() //nolint:errcheck // closed and checked below on the path that succeeds.
 
-	hashed := digest.NewHash()
-
-	if _, err := io.Copy(io.MultiWriter(file, hashed), content); err != nil {
+	if _, err := io.Copy(file, content); err != nil {
 		return entry{}, fmt.Errorf("unpack %q: %w", name, err)
 	}
 
@@ -666,7 +673,7 @@ func writeFile(into *os.Root, name string, content io.Reader, executable bool) (
 		return entry{}, fmt.Errorf("unpack %q: %w", name, err)
 	}
 
-	return entry{path: name, executable: executable, content: hashed.Digest()}, nil
+	return entry{path: name, executable: executable}, nil
 }
 
 // writeSame writes at name, which must not exist yet, the file a tar archive's
@@ -699,7 +706,7 @@ func writeSame(into *os.Root, name, target string, files map[string]entry) (entr
 		return entry{}, fmt.Errorf("unpack %q: %w", name, err)
 	}
 
-	return entry{path: name, executable: same.executable, content: same.content}, nil
+	return entry{path: name, executable: same.executable}, nil
 }
 
 // writeLink writes a symbolic link at name, which must not exist yet. Its target is

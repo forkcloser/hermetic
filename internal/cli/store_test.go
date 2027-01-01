@@ -120,10 +120,12 @@ func TestStorePruneIsOfTheRootItRunsUnder(t *testing.T) {
 	// What the named root holds settled long ago.
 	long := time.Now().Add(-48 * time.Hour)
 
-	if err := filepath.WalkDir(filepath.Join(named.home, "store"), func(path string, _ fs.DirEntry, err error) error {
-		return errors.Join(err, os.Chtimes(path, long, long))
-	}); err != nil {
-		t.Fatal(err)
+	for _, dir := range []string{"store", "downloads"} {
+		if err := filepath.WalkDir(filepath.Join(named.home, dir), func(path string, _ fs.DirEntry, err error) error {
+			return errors.Join(err, os.Chtimes(path, long, long))
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// The project of the other root spares nothing here.
@@ -213,7 +215,7 @@ func TestStorePruneSaysWhatItRemovedBeforeItFailed(t *testing.T) {
 	rigged := newRig(t)
 	rigged.must("lock")
 
-	downloads := filepath.Join(rigged.home, "store", "blobs", "sha256")
+	downloads := filepath.Join(rigged.home, "downloads", "blobs", "sha256")
 	if err := os.Chmod(downloads, 0); err != nil {
 		t.Fatal(err)
 	}

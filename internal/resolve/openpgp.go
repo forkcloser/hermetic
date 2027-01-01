@@ -98,7 +98,7 @@ func (r Resolver) pgpSigned(
 
 	content := trust.Bytes(checksums)
 	if signed.checksums == "" {
-		content = func(into io.Writer) error { return r.Store.Digest(blob, into) }
+		content = func(into io.Writer) error { return r.Store.Digest(ctx, blob, into) }
 	}
 
 	if err := keys.Signed(content, signature); err != nil {

@@ -544,7 +544,7 @@ func (r Resolver) asset(
 	}
 
 	return lockfile.Asset{
-		URL: address, Digest: blob, Size: size, Unpack: format, Tree: tree, Provides: provides,
+		URL: address, Digest: blob, Size: size, Unpack: format, Provides: provides,
 		OutsideLinks: entry.OutsideLinks,
 	}, provenance, nil
 }

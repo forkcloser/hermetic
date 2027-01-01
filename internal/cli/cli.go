@@ -307,7 +307,7 @@ func status(err error) int {
 	case among(fetch.ErrTransport, fetch.ErrStatus, fetch.ErrUnanswered):
 		return ExitNetwork
 	case among(resolve.ErrUnverified, resolve.ErrReplaced, verify.ErrEvidence, verify.ErrIdentity, verify.ErrTrust,
-		store.ErrMismatch, store.ErrCorrupt, prepare.ErrTree, ErrOptOuts):
+		store.ErrMismatch, store.ErrCorrupt, ErrOptOuts):
 		return ExitUnverified
 	case among(ErrUnknown, project.ErrNone, project.ErrNoGlobal):
 		return ExitUnknown
@@ -524,7 +524,7 @@ func (a App) open(offline bool) (session, error) {
 // settings allow it.
 func (a App) reach(settings root.Settings) (session, error) {
 	held, err := store.Open(store.Places{
-		Trees: settings.Root.Store(), Blobs: settings.Root.Downloads(), Verified: settings.Root.Verified(),
+		Trees: settings.Root.Store(), Blobs: settings.Root.Downloads(),
 	}, store.Limits{})
 	if err != nil {
 		return session{}, err

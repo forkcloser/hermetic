@@ -52,8 +52,7 @@ func newRig(t *testing.T) rig {
 			base,
 			"store",
 		),
-		Blobs:    filepath.Join(base, "store"),
-		Verified: filepath.Join(base, "verified"),
+		Blobs: filepath.Join(base, "store"),
 	}, store.Limits{})
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +146,6 @@ func TestLock(t *testing.T) {
 		Digest:   digest.Of([]byte("query for linux")),
 		Size:     int64(len("query for linux")),
 		Unpack:   store.FormatNone,
-		Tree:     linux.Tree,
 		Provides: map[string]string{"query": "query-linux-amd64"},
 	}
 
@@ -159,7 +157,7 @@ func TestLock(t *testing.T) {
 	for name, tool := range lock.Tools {
 		for target, asset := range tool.Assets {
 			for provided, where := range asset.Provides {
-				if _, err := rigged.store.Executable(asset.Tree, where); err != nil {
+				if _, err := rigged.store.Executable(asset.Tree(), where); err != nil {
 					t.Errorf("%s (%s): %s: %v", name, target, provided, err)
 				}
 			}

@@ -57,15 +57,15 @@ is not. This is how each guarantee is held, by one mechanism, in one place.
 | No lock entry for a file that fails the manifest's evidence | Every piece of evidence the entry names is verified at every write of the lock, against the identities the entry writes, before the file is unpacked | `verify`, called by `resolve` |
 | No typed name resolves to a project before its user agreed | An approval, in the root, keyed by the repository's git directory, of the digest of what the manifest decides. A link-reachable index entry is written only for decisions that match it | `approval`, `prepare` |
 | A lock hermetic did not write is found | `hermetic verify` resolves and verifies every entry again from the sources and compares | `cli`, `resolve` |
-| Nothing of the downloads runs unchecked | The first row: hermetic runs from a directory it unpacked itself, from a download it hashed then | `store` |
+| Nothing of the downloads is used unchecked, and nothing outside them is written or removed through them | The first row, for evidence too: `lock` verifies evidence of a download read through the same hash. The directories, lock files and entries of the downloads are reached through a handle on their directory (`os.Root`), and a name that leads out of it stops the command | `store` |
 | An archive writes nothing outside its directory | Every entry is written through a handle on the directory (`os.Root`); a name or a link that leaves it fails the unpack; sizes and entries are counted against limits | `store` |
 | A tool sees the variables named and no other | The environment is built from rules, never inherited | `seal` |
 
 What is deliberately absent, because it would answer none of the parties:
 
-- **No digest of unpacked files, anywhere.** Unpacking is hermetic's own code: the
-  same download unpacks to the same files, and a check that it did would be a
-  check of our own code against itself. As a defence of the unpacked directory
+- **No digest of unpacked files, anywhere.** Unpacking is hermetic's own code: one
+  unpacker gives the same files for the same download, and a check that it did
+  would be a check of our own code against itself. As a defence of the unpacked directory
   it would be a pretence: a digest of names, content and one permission bit sees
   no extended attribute, no ACL, no owner, no file flag, no alternate data
   stream. So the lock names the download and nothing of what it unpacks to.
@@ -130,8 +130,13 @@ What is deliberately absent, because it would answer none of the parties:
   told the digest.
 - **D5. Trust goes by who wrote the directory, and there are two.** The
   downloads may have been written by anyone (a cache another job saved): nothing
-  of them is trusted, each is hashed whenever it is unpacked, and so they may be
-  cached, restored and shared. What hermetic unpacked was written by hermetic
+  of them is trusted, each is hashed whenever it is read, no link in their
+  directory is followed out of it, and so they may be cached, restored and
+  shared. The party is whoever wrote the directory before hermetic opened it:
+  the check of a link is made when the directory is opened and when a name is
+  used, and the files are then read and written by path, with `xos`, which
+  keeps a file replaceable while it is open on Windows and `os.Root` does not.
+  What hermetic unpacked was written by hermetic
   alone, in a directory of the root: it is trusted like the rest of the root,
   and it is never restored from anywhere. The two are apart, under names that
   say which is which, so that a CI cache takes one and cannot take the other by
@@ -156,9 +161,12 @@ $HERMETIC_HOME/
   bin/                        links: one launcher per declared name (R4)
   libexec/hermetic-launch     the launcher the links point at
   launch.json                 the root, as the launcher is told it (D3b)
-  downloads/                  files as downloaded, by SHA-256 (D4): not trusted,
-                              the one directory that may be cached or shared (S3)
-  store/<key>/                what hermetic unpacked (D15): never restored
+  downloads/blobs/sha256/     files as downloaded, by SHA-256 (D4): not trusted;
+                              downloads/ is the one directory that may be cached
+                              or shared (S3)
+  store/trees/sha256/<key>/   what hermetic unpacked (D15): never restored
+    tree/                     the files
+    executables               those the archive marks executable
   trust/                      what each trust root last published (D21)
   env/<digest>/               one per set of tools, named after its record (D14)
     bin/                      the sealed PATH's tool directory (R1)
@@ -521,15 +529,18 @@ https://github.com/forkcloser/hermetic/issues/184.
 
 - **D15. An unpacked directory is named by what it was made from.** Its key is
   the SHA-256 of the download's digest, the format, the file's name where the
-  download is itself the file, and the links accepted as they are (D16): all that
-  decides what unpacking writes. The key is local: no file of a project holds
-  it, and nothing is compared with it. A directory is made beside the store,
+  download is itself the file, and the links accepted as they are (D16): all
+  that decides what unpacking writes. The key is local: no file of a project holds it,
+  and nothing is compared with it. A directory is made beside the store,
   flushed, and renamed into place, so one that is there is whole, and an
   interrupted unpack leaves none. Its files are made read-only, and its
   directories where the system honours that: on Windows a directory takes new
   files whatever its attribute. Two processes
   that unpack the same download make the same directory; a lock file per key
-  makes the second wait instead.
+  makes the second wait instead. Beside the files is the list of those the
+  archive marks executable: a Windows volume keeps no such mark, and `lock` and
+  `add` there propose a package's programs from that list. Nothing is checked
+  against it.
 - **D16. Unpacking is a function of the download, and writes inside one
   directory.** The unpacker is hermetic's own, on the standard library's tar and
   zip and on `go-compress`'s decoders; the format is the lock's, never guessed
@@ -779,15 +790,6 @@ What this document says and the code, at the commit this file is in, does not
 do. Each item is removed from this list by the change that closes it. A defect
 against a requirement is an issue in the tracker, not a line here.
 
-- **The lock still names what a download unpacks to.** It carries `tree`, a
-  digest of the unpacked files, and `install` compares it. The store keeps a
-  listing beside each unpacked directory, names the directory by that digest,
-  and keeps marks of what it checked under `verified/` in the state directory.
-  A download with a mark is unpacked without being hashed again. One without is
-  hashed, closed, then opened again by its path to be unpacked, and the
-  comparison of `tree` is what stands behind that. All of it goes
-  (the security section says why); the lock loses the key, and every lock is
-  written again.
 - **The downloads are hermetic's own code** (`internal/store`, `blob.go` and what
   it stands on), not primordium's cache. The cache lacks three things, to be
   added there: a write that is told no digest and answers with the SHA-256; the
@@ -796,9 +798,6 @@ against a requirement is an issue in the tracker, not a line here.
   directory, so a restored directory can make it write a download's files where
   such a link leads: a cache that may be restored is opened beneath its root.
   And it has no release since v0.15.1.
-- **The directories are named otherwise**: `store/blobs` and `store/trees` under
-  `HERMETIC_HOME`, so that caching `store/` there takes the unpacked tools with
-  the downloads.
 - **A file being locked is read to its end, whatever its size.** The read of a
   download stops at a size only once a lock records one.
 - **hermetic writes TOML by hand in two places**, the lock and the entry `add`

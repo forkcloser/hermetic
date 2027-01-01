@@ -59,7 +59,7 @@ func (a App) storeCommand(ctx context.Context, arguments []string) error {
 	}
 
 	held, err := store.Open(store.Places{
-		Trees: settings.Root.Store(), Blobs: settings.Root.Downloads(), Verified: settings.Root.Verified(),
+		Trees: settings.Root.Store(), Blobs: settings.Root.Downloads(),
 	}, store.Limits{})
 	if err != nil {
 		return err

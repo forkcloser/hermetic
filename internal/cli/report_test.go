@@ -125,7 +125,6 @@ type shownPlatform struct {
 	Digest    string     `json:"digest"`
 	Size      int64      `json:"size"`
 	Unpack    string     `json:"unpack"`
-	Tree      string     `json:"tree"`
 	Installed bool       `json:"installed"`
 	Provides  []provided `json:"provides"`
 }

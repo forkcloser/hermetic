@@ -142,7 +142,7 @@ func (r Resolver) minisigned(
 		return err
 	}
 
-	content := trust.Content(func(into io.Writer) error { return r.Store.Digest(blob, into) })
+	content := trust.Content(func(into io.Writer) error { return r.Store.Digest(ctx, blob, into) })
 
 	if checksumsAddress != "" {
 		checksums, err := r.Fetch.Read(ctx, checksumsAddress, maxEvidence)

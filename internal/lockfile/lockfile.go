@@ -1,7 +1,7 @@
 // Package lockfile reads and writes a project's lock, the file in which hermetic
 // writes what it resolved for the manifest: for each tool and platform, the exact
-// file, its digest and size, the digest of the tree it unpacks to, and where in
-// that tree each name it provides is.
+// file, its digest and size, how it unpacks, and where in what it unpacks to
+// each name it provides is.
 //
 // The lock holds answers, not patterns: installing and running read it and
 // compute nothing. People do not edit it; [Lock.Render] writes it whole, in one
@@ -20,7 +20,6 @@
 //	digest = "sha256:…"
 //	size = 5361664
 //	unpack = "tar.gz"
-//	tree = "sha256:…"
 //	provides = { fmt = "fmt_linux_amd64/bin/fmt" }
 //
 //	[artifacts.corpus]
@@ -30,7 +29,6 @@
 //	digest = "sha256:…"
 //	size = 73400320
 //	unpack = "tar.zst"
-//	tree = "sha256:…"
 package lockfile
 
 import (
@@ -117,9 +115,8 @@ type Asset struct {
 	// Digest and Size are the file's.
 	Digest digest.Digest
 	Size   int64
-	// Unpack is how the file becomes a tree, and Tree that tree's digest.
+	// Unpack is how the file becomes a tree.
 	Unpack store.Format
-	Tree   digest.Digest
 	// Provides maps each name the tool is run by to its path in the tree.
 	Provides map[string]string
 	// OutsideLinks is the symbolic links of the file, by their path, that the
@@ -159,7 +156,6 @@ type artifact struct {
 	Digest     digest.Digest `toml:"digest"`
 	Size       int64         `toml:"size"`
 	Unpack     string        `toml:"unpack"`
-	Tree       digest.Digest `toml:"tree"`
 }
 
 type tool struct {
@@ -175,7 +171,6 @@ type asset struct {
 	Digest   digest.Digest     `toml:"digest"`
 	Size     int64             `toml:"size"`
 	Unpack   string            `toml:"unpack"`
-	Tree     digest.Digest     `toml:"tree"`
 	Provides map[string]string `toml:"provides"`
 	Outside  []string          `toml:"outside-links"`
 }
@@ -256,7 +251,7 @@ func checkArtifact(name string, entry artifact) (Artifact, error) {
 	}
 
 	found, err := checkAsset(asset{
-		URL: entry.URL, Digest: entry.Digest, Size: entry.Size, Unpack: entry.Unpack, Tree: entry.Tree,
+		URL: entry.URL, Digest: entry.Digest, Size: entry.Size, Unpack: entry.Unpack,
 	}, where, false)
 	if err != nil {
 		return Artifact{}, err
@@ -329,8 +324,8 @@ func checkAsset(found asset, where string, runs bool) (Asset, error) {
 	}
 
 	switch {
-	case found.Digest.IsZero() || found.Tree.IsZero():
-		return Asset{}, invalid("digest and tree are required")
+	case found.Digest.IsZero():
+		return Asset{}, invalid("digest is required")
 	case found.Size <= 0:
 		return Asset{}, invalid("size = %d is not a file's size", found.Size)
 	case !format.Known():
@@ -358,8 +353,17 @@ func checkAsset(found asset, where string, runs bool) (Asset, error) {
 
 	return Asset{
 		URL: found.URL, Digest: found.Digest, Size: found.Size,
-		Unpack: format, Tree: found.Tree, Provides: found.Provides, OutsideLinks: found.Outside,
+		Unpack: format, Provides: found.Provides, OutsideLinks: found.Outside,
 	}, nil
+}
+
+// Tree is the name of the tree the store unpacks the file to, see [store.Key]:
+// the store's own name for it, which no lock holds.
+func (a Asset) Tree() digest.Digest {
+	// An asset names a file: [Parse] refuses one that does not.
+	file, _ := FileName(a.URL)
+
+	return store.Key(a.Digest, a.Unpack, file, a.OutsideLinks...)
 }
 
 // FileName is the name of the file an https URL serves: the last segment of its

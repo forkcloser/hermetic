@@ -100,19 +100,21 @@ func TestPathsStayUnderTheRoot(t *testing.T) {
 	worktree := settings.Root.Checkout("/repositories/one/.git", "/repositories/one/worktree")
 	other := settings.Root.Checkout("/repositories/two/.git", "/repositories/two")
 
-	if settings.Root.Downloads() != settings.Root.Store() {
-		t.Errorf("a root of one directory keeps its downloads in %q and its store in %q",
-			settings.Root.Downloads(), settings.Root.Store())
+	// A cache of the downloads holds nothing hermetic runs from.
+	if into, err := filepath.Rel(settings.Root.Downloads(), settings.Root.Store()); err != nil ||
+		!strings.HasPrefix(into, "..") {
+		t.Errorf("the store, %q, is under the downloads, %q", settings.Root.Store(), settings.Root.Downloads())
 	}
 
-	for _, path := range []string{settings.Root.Store(), settings.Root.Verified(), here, worktree, other} {
+	if into, err := filepath.Rel(settings.Root.Store(), settings.Root.Downloads()); err != nil ||
+		!strings.HasPrefix(into, "..") {
+		t.Errorf("the downloads, %q, are under the store, %q", settings.Root.Downloads(), settings.Root.Store())
+	}
+
+	for _, path := range []string{settings.Root.Store(), here, worktree, other} {
 		if !strings.HasPrefix(path, home+string(filepath.Separator)) {
 			t.Errorf("%q is not under the root %q", path, home)
 		}
-	}
-
-	if strings.HasPrefix(settings.Root.Verified(), settings.Root.Store()) {
-		t.Error("the verified records are inside the store, where a restored cache would bring its own")
 	}
 
 	if filepath.Dir(filepath.Dir(here)) != filepath.Dir(filepath.Dir(worktree)) {
@@ -148,7 +150,6 @@ func TestAnUnnamedRootIsAtThePlatformsLocations(t *testing.T) {
 		settings.Root.Config():             filepath.Join(base, "config"),
 		settings.Root.Store():              filepath.Join(base, "data"),
 		settings.Root.Downloads():          filepath.Join(base, "cache"),
-		settings.Root.Verified():           filepath.Join(base, "state"),
 		settings.Root.Checkout("/r", "/r"): filepath.Join(base, "state"),
 	} {
 		if path != under && !strings.HasPrefix(path, under+string(filepath.Separator)) {

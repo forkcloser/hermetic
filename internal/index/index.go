@@ -253,14 +253,13 @@ type Name struct {
 }
 
 // Package is a package as its lock records it for this host: enough to fetch
-// its file again and hold it to the same digests, with no lock to read.
+// its file again and hold it to the same digest, with no lock to read.
 type Package struct {
 	Version string `json:"version"`
 	URL     string `json:"url"`
 	Digest  string `json:"digest"`
 	Size    int64  `json:"size"`
 	Unpack  string `json:"unpack"`
-	Tree    string `json:"tree"`
 	// OutsideLinks is the links of the file the lock accepts as they are: the
 	// file is unpacked from this record alone, and is not the tree without them.
 	OutsideLinks []string `json:"outsideLinks,omitempty"`

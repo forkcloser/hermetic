@@ -73,14 +73,14 @@ func TestVerifyHoldsWhatASourceServesTodayToTheLock(t *testing.T) {
 	}
 }
 
-// stored is every file and directory of a root's store and of its records of
-// what it verified, by its path under the root.
+// stored is every file and directory of a root's store and of its downloads, by
+// its path under the root.
 func stored(t *testing.T, home string) []string {
 	t.Helper()
 
 	var found []string
 
-	for _, dir := range []string{"store", "verified"} {
+	for _, dir := range []string{"store", "downloads"} {
 		err := filepath.WalkDir(filepath.Join(home, dir), func(path string, _ fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -140,7 +140,8 @@ func TestVerifyLeavesTheStoreAsItFoundIt(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if !info.IsDir() && !strings.HasSuffix(path, ".lock") || strings.HasPrefix(path, "store/tmp/") {
+		if !info.IsDir() && !strings.HasSuffix(path, ".lock") ||
+			strings.HasPrefix(path, "store/tmp/") || strings.HasPrefix(path, "downloads/tmp/") {
 			t.Errorf("verify left %s in a store that held nothing", path)
 		}
 	}

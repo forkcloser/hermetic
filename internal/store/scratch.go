@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 )
 
@@ -52,12 +51,7 @@ func (s *Store) Scratch(ctx context.Context) (*Store, func(), error) {
 		work[kind] = dir
 	}
 
-	// The records are beside the trees, and inside neither place.
-	scratch, err := Open(Places{
-		Trees:    filepath.Join(work[trees], "held"),
-		Blobs:    work[blobs],
-		Verified: filepath.Join(work[trees], "verified"),
-	}, s.limits)
+	scratch, err := Open(Places{Trees: work[trees], Blobs: work[blobs]}, s.limits)
 	if err != nil {
 		gone()
 

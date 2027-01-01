@@ -49,9 +49,6 @@ var (
 	// ErrEnvironment is the error for a tools directory that is not one
 	// hermetic made, or whose record cannot be relied on.
 	ErrEnvironment = errors.New("not a tools directory of hermetic")
-	// ErrTree is the error for a file that does not unpack to the tree the lock
-	// records.
-	ErrTree = errors.New("the file does not unpack to what the lock records")
 )
 
 // A root is one principal's: nobody else reads it.
@@ -164,18 +161,13 @@ func (p Preparer) Held(ctx context.Context, tools, name string) (string, error) 
 		return "", fmt.Errorf("%w: %s: %w", ErrEnvironment, named.Package, err)
 	}
 
-	tree, err := digest.Parse(described.Tree)
-	if err != nil {
-		return "", fmt.Errorf("%w: %s: %w", ErrEnvironment, named.Package, err)
-	}
-
 	host, err := platform.Host()
 	if err != nil {
 		return "", err
 	}
 
 	asset := lockfile.Asset{
-		URL: described.URL, Digest: blob, Size: described.Size, Unpack: store.Format(described.Unpack), Tree: tree,
+		URL: described.URL, Digest: blob, Size: described.Size, Unpack: store.Format(described.Unpack),
 		OutsideLinks: described.OutsideLinks,
 	}
 
@@ -183,7 +175,7 @@ func (p Preparer) Held(ctx context.Context, tools, name string) (string, error) 
 		return "", err
 	}
 
-	file, err := p.Store.Executable(tree, named.Path)
+	file, err := p.Store.Executable(asset.Tree(), named.Path)
 	if err != nil {
 		return "", fmt.Errorf("%s: %s: %w", named.Package, name, err)
 	}
@@ -320,7 +312,7 @@ func distinct(record index.Tools) error {
 func described(version string, asset lockfile.Asset) index.Package {
 	return index.Package{
 		Version: version, URL: asset.URL, Digest: asset.Digest.String(), Size: asset.Size,
-		Unpack: string(asset.Unpack), Tree: asset.Tree.String(), OutsideLinks: asset.OutsideLinks,
+		Unpack: string(asset.Unpack), OutsideLinks: asset.OutsideLinks,
 	}
 }
 
@@ -333,7 +325,9 @@ func (p Preparer) provide(
 	asset lockfile.Asset,
 	from manifest.Manifest,
 ) error {
-	_, present, err := p.Store.Tree(asset.Tree)
+	tree := asset.Tree()
+
+	_, present, err := p.Store.Tree(tree)
 	if err != nil {
 		return err
 	}
@@ -348,11 +342,11 @@ func (p Preparer) provide(
 			continue
 		}
 
-		executable, err := p.Store.Where(asset.Tree, where)
+		executable, err := p.Store.Where(tree, where)
 
 		// What is there is looked at now; what is not, when it is fetched.
 		if err == nil && present {
-			executable, err = p.Store.Executable(asset.Tree, where)
+			executable, err = p.Store.Executable(tree, where)
 		}
 
 		if err != nil {
@@ -422,38 +416,30 @@ func claim(owners map[string]string, provided, tool string, from manifest.Manife
 	return true, nil
 }
 
-// hold makes sure the store holds the tree of one tool, fetching and unpacking its
-// file when it does not.
+// hold makes sure the store holds the tree of one tool, unpacking its file,
+// which is fetched when the store does not hold it.
 func (p Preparer) hold(
 	ctx context.Context,
 	name, version string,
 	asset lockfile.Asset,
 	target platform.Platform,
 ) error {
-	if _, held, err := p.Store.Tree(asset.Tree); err != nil || held {
+	tree := asset.Tree()
+
+	if _, held, err := p.Store.Tree(tree); err != nil || held {
 		return err
 	}
 
 	// Another process may be making this very tree: wait for it, then look again.
-	release, refused := p.Store.Reserve(ctx, asset.Tree)
+	release, refused := p.Store.Reserve(ctx, tree)
 	if refused != nil {
 		return refused
 	}
 
 	defer release()
 
-	if _, held, err := p.Store.Tree(asset.Tree); err != nil || held {
+	if _, held, err := p.Store.Tree(tree); err != nil || held {
 		return err
-	}
-
-	if _, held, err := p.Store.Blob(asset.Digest); err != nil {
-		return err
-	} else if !held {
-		p.Report(fmt.Sprintf("fetching %s %s (%s)", name, version, target))
-
-		if err := p.fetch(ctx, asset); err != nil {
-			return fmt.Errorf("%s %s (%s): %w", name, version, target, err)
-		}
 	}
 
 	file, err := lockfile.FileName(asset.URL)
@@ -461,17 +447,35 @@ func (p Preparer) hold(
 		return err
 	}
 
-	unpacked, err := p.Store.Unpack(ctx, asset.Digest, asset.Unpack, file, asset.OutsideLinks...)
+	unpack := func() error {
+		if _, failed := p.Store.Unpack(ctx, asset.Digest, asset.Unpack, file, asset.OutsideLinks...); failed != nil {
+			return fmt.Errorf("%s %s (%s): %w", name, version, target, failed)
+		}
+
+		return nil
+	}
+
+	_, held, err := p.Store.Blob(asset.Digest)
 	if err != nil {
+		return err
+	}
+
+	// A file the store holds may be anyone's: the store reads it before it
+	// unpacks it, and removes one that is not what the lock names. It is then
+	// fetched, as a file the store never held.
+	if held {
+		if err := unpack(); !errors.Is(err, store.ErrCorrupt) {
+			return err
+		}
+	}
+
+	p.Report(fmt.Sprintf("fetching %s %s (%s)", name, version, target))
+
+	if err := p.fetch(ctx, asset); err != nil {
 		return fmt.Errorf("%s %s (%s): %w", name, version, target, err)
 	}
 
-	if unpacked != asset.Tree {
-		return fmt.Errorf("%w: %s %s (%s) unpacks to %s, and the lock records %s",
-			ErrTree, name, version, target, unpacked, asset.Tree)
-	}
-
-	return nil
+	return unpack()
 }
 
 // fetch gets one file into the store, held to the digest and size the lock

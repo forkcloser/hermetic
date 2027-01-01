@@ -4,10 +4,7 @@ package store
 
 import "os"
 
-const (
-	flushesDirectories = true
-	flushesReadOnly    = true
-)
+const flushesDirectories = true
 
 // handOver writes a file through to the disk.
 func handOver(file *os.File) error {
