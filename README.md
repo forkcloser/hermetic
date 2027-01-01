@@ -487,7 +487,8 @@ What is not there:
   workflows, which it also signs. Bundles are not kept, so nothing is verified
   again offline: `verify` always reads the sources (`--refetch`, in the
   requirements' words), has no `--offline`, and no `--changed <base>`.
-- The refresh of the trust root over TUF has no test of its own; it was run
+- The refresh of the trust root over TUF is tested for what fails it (a repository that cannot be
+  read, metadata that does not hold); one that succeeds has no test of its own, and was run
   against sigstore's repository.
 - `add` takes a repository of GitHub and nothing else: no URL, no registry, no
   artifact. It recognises files named by an operating system, an architecture

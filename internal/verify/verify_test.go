@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/forkcloser/hermetic/internal/digest"
+	"github.com/forkcloser/hermetic/internal/fetch"
 	"github.com/forkcloser/hermetic/internal/verify"
 	"github.com/forkcloser/hermetic/internal/verify/verifytest"
 )
@@ -179,14 +180,20 @@ func TestBundleNeedsATrustRootThatKnowsTheAuthority(t *testing.T) {
 	}
 }
 
-func TestOfflineWithNoTrustRootKeptIsRefused(t *testing.T) {
+// Offline with no trust root kept, nothing was asked and nothing is known of
+// the root: the refusal is the one of any request made offline, and no verdict.
+func TestOfflineWithNoTrustRootKeptIsARequestNotMade(t *testing.T) {
 	t.Parallel()
 
 	offline := &verify.Verifier{Trust: verify.Trust{Dir: t.TempDir()}}
 
 	_, err := offline.Bundle(t.Context(), fixture(t, attestation), digest.Of(fixture(t, sbom)), curl())
-	if !errors.Is(err, verify.ErrTrust) {
-		t.Fatalf("got %v, want no trust root", err)
+	if !errors.Is(err, fetch.ErrOffline) || errors.Is(err, verify.ErrTrust) {
+		t.Fatalf("got %v, want a request not made offline, and no verdict on the trust root", err)
+	}
+
+	if !strings.Contains(err.Error(), "sigstore's trust root") {
+		t.Errorf("%q does not say whose trust root was needed", err)
 	}
 }
 

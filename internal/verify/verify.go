@@ -24,7 +24,10 @@ var (
 	// ErrOutsider is the error for evidence that holds, signed by a workflow
 	// that is not in the repository it built and that nobody named.
 	ErrOutsider = errors.New("the signing workflow is outside the repository")
-	// ErrTrust is the error for a trust root that cannot be had.
+	// ErrTrust is the error for a trust root that cannot be had: one that is
+	// not a trust root, or that its repository published and that does not
+	// hold. A repository that could not be read is not this error: it is the
+	// request that failed.
 	ErrTrust = errors.New("no trust root")
 )
 

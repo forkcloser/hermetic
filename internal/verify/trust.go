@@ -3,6 +3,7 @@ package verify
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 
 	"go.farcloser.world/trust/sigstore"
 	"go.farcloser.world/trust/tuf"
+
+	"github.com/forkcloser/hermetic/internal/fetch"
 )
 
 // The roots of trust built in: sigstore's public one, and the third version of
@@ -94,7 +97,7 @@ func (t Trust) authority(ctx context.Context, given []byte, from authority) (sig
 		kept := tuf.Source{Dir: filepath.Join(t.Dir, filepath.Base(from.mirror)), Client: t.Client}
 
 		if given, err = repository.Target(ctx, trustedRoot, kept, now()); err != nil {
-			return sigstore.Authority{}, fmt.Errorf("%w: %s, from %s: %w", ErrTrust, from.whose, from.mirror, err)
+			return sigstore.Authority{}, from.unpublished(err)
 		}
 	}
 
@@ -104,6 +107,42 @@ func (t Trust) authority(ctx context.Context, given []byte, from authority) (sig
 	}
 
 	return parsed, nil
+}
+
+// unpublished is the error of a trust root its repository did not give. One the
+// repository published and that does not hold is [ErrTrust]. One that could
+// not be read says nothing of the root, nor of what it would have verified: it
+// is the request that failed, as [fetch.Failed] reports one, and no ErrTrust.
+func (a authority) unpublished(err error) error {
+	switch {
+	case errors.Is(err, tuf.ErrOffline):
+		return fmt.Errorf("%w: %s trust root is not kept, or no longer holds: %w", fetch.ErrOffline, a.whose, err)
+	case !errors.Is(err, tuf.ErrUnread):
+		return fmt.Errorf("%w: %s, from %s: %w", ErrTrust, a.whose, a.mirror, err)
+	// The client's own word for what ended the request, or its caller's: a
+	// handshake refused is not a server that did not answer, and a caller that
+	// gave up is neither.
+	case fetch.Failed(err):
+		return fmt.Errorf("%s trust root was not read: %w", a.whose, err)
+	default:
+		return &unread{whose: a.whose, err: err}
+	}
+}
+
+// unread is a trust root whose repository could not be read: no connection, an
+// answer that is not the file, or one cut short. It is a request that was not
+// answered, [fetch.ErrUnanswered], said in the repository's own words.
+type unread struct {
+	whose string
+	err   error
+}
+
+func (u *unread) Error() string {
+	return fmt.Sprintf("%s trust root was not read: %s", u.whose, u.err)
+}
+
+func (u *unread) Unwrap() []error {
+	return []error{fetch.ErrUnanswered, u.err}
 }
 
 // loaded is a sigstore, had once for all the evidence a Verifier verifies.
