@@ -8,9 +8,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/forkcloser/hermetic/internal/cli"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/root"
 	"github.com/forkcloser/hermetic/internal/store/storetest"
@@ -351,5 +353,230 @@ func TestAHostProgramNamedInTwoCasesByTwoFilesIsRefusedBeforeALock(t *testing.T)
 				t.Errorf("a refused lock left a lock: %v", err)
 			}
 		})
+	}
+}
+
+// A project nobody allowed decides nothing, whatever its manifest holds: one
+// that cannot be read is no reason for its names to stop running, in a tree
+// anybody may have written. Once allowed, its names are the project's, and a
+// manifest that cannot be read is what is wrong with them.
+func TestANameOfAProjectNeverAllowedRunsWhateverItsManifestHolds(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	hermetic := installed(t)
+	links := filepath.Join(rigged.home, "bin")
+	link := filepath.Join(links, "greet"+tooltest.Exe())
+
+	elsewhere := t.TempDir()
+	tooltest.Write(
+		t,
+		filepath.Join(elsewhere, "greet"+tooltest.Exe()),
+		tooltest.Program(t, "#!/bin/sh\necho next on PATH\n"),
+	)
+
+	// Every call here is one hermetic decides: nothing it could replay is kept
+	// for a manifest it cannot read.
+	asked := append([]string{asHermetic + "=1"},
+		rigged.environ("PATH="+links+string(os.PathListSeparator)+elsewhere+basePath())...)
+
+	written := filepath.Join(rigged.project, manifest.Directory, manifest.File)
+
+	sound, err := os.ReadFile(written)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Allowed, for its link to be there and for what follows to differ.
+	if done := run(t, rigged.project, asked, hermetic, "allow"); done.status != 0 {
+		t.Fatalf("allow: %+v", done)
+	}
+
+	if err = os.WriteFile(written, []byte("schema = 1\nno manifest goes on like this\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	stopped := run(t, rigged.project, asked, link)
+	if stopped.status == 0 || stopped.stdout != "" || !strings.Contains(stopped.stderr, "invalid manifest") {
+		t.Errorf("allowed, its manifest unreadable: %+v; want the refusal, and nothing run", stopped)
+	}
+
+	// No longer allowed: disallow reads the manifest it has, which is sound.
+	if err = os.WriteFile(written, sound, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if done := run(t, rigged.project, asked, hermetic, "disallow"); done.status != 0 {
+		t.Fatalf("disallow: %+v", done)
+	}
+
+	if err = os.WriteFile(written, []byte("schema = 1\nno manifest goes on like this\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 2 {
+		through := run(t, rigged.project, asked, link)
+		if through.status != 0 || through.stdout != "next on PATH\n" ||
+			!strings.Contains(through.stderr, "nobody allowed it yet") ||
+			!strings.Contains(through.stderr, "invalid manifest") {
+			t.Errorf("never allowed, its manifest unreadable: %+v; want what comes next, and the reason said", through)
+		}
+	}
+}
+
+// What a tree holds beside a manifest that is not TOML stops no linked name
+// either, while nobody allowed it: an include that is not there, a pointer to
+// a repository that is not there. What is not the tree's word is kept: an
+// approval that cannot be read may be one, and a project the caller names
+// where there is none is the caller's mistake.
+func TestOnlyATreeNobodyAllowedStandsAsideWhenItCannotBeRead(t *testing.T) {
+	t.Parallel()
+
+	const (
+		notTOML = "schema = 1\nno manifest goes on like this\n"
+		line    = "nobody allowed it yet"
+		unbound = "its repository cannot be read"
+	)
+
+	for name, test := range map[string]struct {
+		// allowed leaves the approval there, and what it holds when not empty.
+		allowed  bool
+		approval string
+		breaks   func(t *testing.T, rigged rig, written string, sound []byte)
+		// named is HERMETIC_PROJECT, as a path under the project.
+		named  string
+		status int
+		ran    string
+		says   []string
+	}{
+		"an include that is not there": {
+			breaks: func(t *testing.T, _ rig, written string, sound []byte) {
+				t.Helper()
+				write(t, written, string(sound)+"\n[[include]]\npath = \"shared/none.toml\"\n")
+			},
+			ran:  "next on PATH\n",
+			says: []string{line, "shared/none.toml"},
+		},
+		"a pointer to a repository that is not there": {
+			breaks: func(t *testing.T, rigged rig, _ string, _ []byte) {
+				t.Helper()
+				write(t, filepath.Join(rigged.project, ".git"), "gitdir: "+filepath.Join(rigged.project, "nowhere")+"\n")
+			},
+			ran:  "next on PATH\n",
+			says: []string{unbound, "nowhere"},
+		},
+		// No approval can be looked for: what was allowed of the tree while its
+		// repository could be read is not found, and is there when it can again.
+		"a pointer to a repository that is not there, in a project that was allowed": {
+			allowed: true,
+			breaks: func(t *testing.T, rigged rig, _ string, _ []byte) {
+				t.Helper()
+				write(t, filepath.Join(rigged.project, ".git"), "gitdir: "+filepath.Join(rigged.project, "nowhere")+"\n")
+			},
+			ran:  "next on PATH\n",
+			says: []string{unbound, "nowhere"},
+		},
+		"an approval that cannot be read": {
+			allowed:  true,
+			approval: "no approval goes on like this",
+			breaks: func(t *testing.T, _ rig, written string, _ []byte) {
+				t.Helper()
+				write(t, written, notTOML)
+			},
+			status: cli.ExitFailure,
+			says:   []string{"invalid manifest"},
+		},
+		"no project where the caller names one": {
+			breaks: func(*testing.T, rig, string, []byte) {},
+			named:  "docs",
+			status: cli.ExitUnknown,
+			says:   []string{"no project here"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			rigged := newRig(t)
+			rigged.must("lock")
+
+			hermetic := installed(t)
+			links := filepath.Join(rigged.home, "bin")
+			link := filepath.Join(links, "greet"+tooltest.Exe())
+
+			elsewhere := t.TempDir()
+			tooltest.Write(t, filepath.Join(elsewhere, "greet"+tooltest.Exe()),
+				tooltest.Program(t, "#!/bin/sh\necho next on PATH\n"))
+
+			asked := append([]string{asHermetic + "=1"},
+				rigged.environ("PATH="+links+string(os.PathListSeparator)+elsewhere+basePath())...)
+
+			written := filepath.Join(rigged.project, manifest.Directory, manifest.File)
+
+			sound, err := os.ReadFile(written)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// Allowed, for its link to be there.
+			if done := run(t, rigged.project, asked, hermetic, "allow"); done.status != 0 {
+				t.Fatalf("allow: %+v", done)
+			}
+
+			switch {
+			case test.approval != "":
+				kept, failed := filepath.Glob(filepath.Join(rigged.home, "projects", "*", "approvals", "*.json"))
+				if failed != nil || len(kept) != 1 {
+					t.Fatalf("the approvals of the root: %v, %v", kept, failed)
+				}
+
+				write(t, kept[0], test.approval)
+			case !test.allowed:
+				if done := run(t, rigged.project, asked, hermetic, "disallow"); done.status != 0 {
+					t.Fatalf("disallow: %+v", done)
+				}
+			}
+
+			test.breaks(t, rigged, written, sound)
+
+			if test.named != "" {
+				named := filepath.Join(rigged.project, test.named)
+				if err = os.Mkdir(named, 0o755); err != nil {
+					t.Fatal(err)
+				}
+
+				asked = append(asked, "HERMETIC_PROJECT="+named)
+			}
+
+			for range 2 {
+				through := run(t, rigged.project, asked, link)
+				if through.status != test.status || through.stdout != test.ran {
+					t.Errorf("the name, typed: %+v; want status %d and %q run", through, test.status, test.ran)
+				}
+
+				for _, said := range test.says {
+					if !strings.Contains(through.stderr, said) {
+						t.Errorf("the name, typed, says %q; want %q in it", through.stderr, said)
+					}
+				}
+
+				if strings.Contains(through.stderr, line) && (test.status != 0 || slices.Contains(test.says, unbound)) {
+					t.Errorf(
+						"%q said of a project that is refused, or of a tree no approval can be looked for",
+						through.stderr,
+					)
+				}
+			}
+		})
+	}
+}
+
+// write puts content in a file of a test's.
+func write(t *testing.T, file, content string) {
+	t.Helper()
+
+	if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }

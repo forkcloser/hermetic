@@ -483,7 +483,7 @@ func (a App) launch(ctx context.Context, arguments []string) error {
 	}
 
 	if err != nil {
-		return err
+		return a.unread(ctx, settings, links, command, err)
 	}
 
 	opened, err := a.open(false)
@@ -772,16 +772,74 @@ func (a App) sealed(
 	return run.Command(command, environ)
 }
 
-// inputs is the files that decide what a name runs in the project of this
-// process, as they look now, but for the manifests it includes and their
-// locks, which only reading it names.
-func (a App) inputs(settings root.Settings) ([]index.Input, error) {
+// unread is what a name runs when the files of its project could not be read,
+// with an error: the error for a project that was allowed, and what the name
+// runs outside it for one nobody allowed. Nothing is recorded: what would
+// replay this is every file the manifest names, and it names none that can be
+// read.
+func (a App) unread(ctx context.Context, settings root.Settings, links string, command []string, failed error) error {
+	// No project where the caller says there is one: that is the caller's own
+	// word, HERMETIC_PROJECT, and no tree's.
+	if errors.Is(failed, locate.ErrNone) {
+		return failed
+	}
+
+	says, never := a.neverAllowed(settings, failed)
+	if !never {
+		return failed
+	}
+
+	fmt.Fprintln(a.Stderr, says)
+
+	return a.outside(ctx, settings, links, command)
+}
+
+// neverAllowed reports whether the project of this process, whose manifest
+// failed to be read with an error, is one no approval is found for, and what is
+// said of it then. Until it is allowed a project decides nothing, whatever it
+// holds: a manifest that cannot be read would otherwise stop every name hermetic
+// links, in any tree somebody else wrote. A project whose approval is found is
+// not this one: its names are its own, and what is wrong with its manifest is
+// the answer.
+func (a App) neverAllowed(settings root.Settings, failed error) (string, bool) {
+	dir, err := a.where(settings)
+	if err != nil {
+		return "", false
+	}
+
+	// An approval is of a project of a repository. A tree whose repository
+	// cannot be read is none anybody allowed, whatever was allowed of it while
+	// it could be: no approval can be looked for, and refusing its names
+	// instead would let any tree stop them with a `.git` that leads nowhere.
+	repository, within, err := locate.Bound(dir)
+	if err != nil {
+		// One line, as the launcher writes what it replays.
+		return drawn.Line(fmt.Sprintf(
+			"hermetic: %s: %v: its repository cannot be read (%v), and an approval is of a project of a repository, "+
+				"so its names run as they do outside it",
+			dir, approval.ErrNotAllowed, err,
+		)), true
+	}
+
+	if _, present, err := approval.Read(settings.Root.Approval(repository, within)); err != nil || present {
+		return "", false
+	}
+
+	return drawn.Line(fmt.Sprintf(
+		"hermetic: %s: %v: nobody allowed it yet, and %v, so its names run as they do outside it",
+		dir, approval.ErrNotAllowed, failed,
+	)), true
+}
+
+// where is the directory of the project of this process, found without reading
+// its manifest.
+func (a App) where(settings root.Settings) (string, error) {
 	dir := settings.Project
 
 	if dir == "" {
 		found, err := locate.Nearest(a.Dir)
 		if err != nil {
-			return nil, err
+			return "", err
 		}
 
 		dir = found
@@ -789,7 +847,19 @@ func (a App) inputs(settings root.Settings) ([]index.Input, error) {
 
 	dir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", project.ErrNone, err)
+		return "", fmt.Errorf("%w: %w", project.ErrNone, err)
+	}
+
+	return dir, nil
+}
+
+// inputs is the files that decide what a name runs in the project of this
+// process, as they look now, but for the manifests it includes and their
+// locks, which only reading it names.
+func (a App) inputs(settings root.Settings) ([]index.Input, error) {
+	dir, err := a.where(settings)
+	if err != nil {
+		return nil, err
 	}
 
 	repository, within, err := locate.Bound(dir)
