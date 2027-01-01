@@ -3,8 +3,6 @@ package store
 import (
 	"archive/tar"
 	"archive/zip"
-	"compress/bzip2"
-	"compress/gzip"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +13,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/forkcloser/go-compress/bzip2"
+	"github.com/forkcloser/go-compress/gzip"
 	"github.com/forkcloser/go-compress/xz"
 	"github.com/forkcloser/go-compress/zstd"
 )
@@ -372,7 +372,7 @@ func decompress(format Format, blob io.Reader) (io.ReadCloser, error) {
 	case FormatTarZst:
 		uncompressed, err = zstd.NewReader(blob)
 	case FormatTarBz2:
-		uncompressed, err = io.NopCloser(bzip2.NewReader(blob)), nil
+		uncompressed, err = bzip2.NewReader(blob)
 	case FormatZip, FormatNone:
 		// Not a compressed tar.
 	}
