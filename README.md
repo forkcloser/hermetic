@@ -351,7 +351,9 @@ What is there, and holds:
   error such a character is written as an escape, whatever file the words are
   from, so its rows are hermetic's own. A text long enough for the terminal to
   wrap is not refused (https://github.com/forkcloser/hermetic/issues/184).
-- An approval covers every working tree of the repository, and a later version of
+- An approval is one project's: it covers that project in every working tree of
+  the repository, another project of the repository is allowed on its own, and
+  it covers a later version of
   what was allowed. A changed source, signer, opt-out, variable or `PATH`
   addition, or an earlier version, is not covered: the names then run as they do
   outside any project, and hermetic says so at each call. So do they after
@@ -583,7 +585,7 @@ internal/resolve     a manifest to a lock, authenticated
 internal/verify      evidence against an identity; the trust root
 internal/github      the attestations GitHub holds for a file
 internal/project     a directory's project, with its manifest and lock
-internal/approval    what was allowed for a repository, and whether it still covers
+internal/approval    what was allowed of a project, and whether it still covers
 internal/run         hand the process over to a command
 internal/fetch       the one door to the network
 internal/lockfile    the lock: read, write, stale or not

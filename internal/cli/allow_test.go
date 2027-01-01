@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/forkcloser/hermetic/internal/cli"
+	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/tooltest"
 )
@@ -257,6 +258,79 @@ provides = { hail = "hail-{os}-{arch}{exe}" }
 	}
 }
 
+// An approval is one project's. Two projects of one repository are allowed
+// each on its own, and what is allowed or forgotten of one changes nothing of
+// the other.
+func TestTwoProjectsOfARepositoryAreAllowedEachOnItsOwn(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+
+	// The rig's project is the top of a repository, and a second project of
+	// that repository decides something else.
+	second := filepath.Join(rigged.project, "docs")
+
+	if err := errors.Join(
+		os.Mkdir(filepath.Join(rigged.project, ".git"), 0o755),
+		os.MkdirAll(filepath.Join(second, manifest.Directory), 0o755),
+		os.WriteFile(
+			filepath.Join(second, manifest.Directory, manifest.File),
+			[]byte(strings.Replace(rigged.manifestText(), `MODE = "plain"`, `MODE = "docs"`, 1)),
+			0o644,
+		),
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	hermetic := installed(t)
+	links := filepath.Join(rigged.home, "bin")
+	typed := filepath.Join(links, "greet"+tooltest.Exe())
+
+	elsewhere := outside(t)
+	tooltest.Write(t, filepath.Join(elsewhere, "greet"+tooltest.Exe()),
+		tooltest.Program(t, "#!/bin/sh\necho elsewhere\n"))
+
+	caller := rigged.environ("PATH=" + links + string(os.PathListSeparator) + elsewhere + basePath())
+	asked := append([]string{asHermetic + "=1"}, caller...)
+
+	inSecond := rigged
+	inSecond.project = second
+
+	rigged.must("lock")
+	inSecond.must("lock")
+
+	for _, dir := range []string{rigged.project, second} {
+		if ran := run(t, dir, asked, hermetic, "allow"); ran.status != 0 {
+			t.Fatalf("allow in %s: %+v", dir, ran)
+		}
+	}
+
+	sealed := func(mode, where string) outcome {
+		return outcome{0, "MODE=" + mode + " WHERE=" + where + " GOFLAGS=unset TOKEN=unset SECRET=unset\n", ""}
+	}
+
+	if first := run(t, rigged.project, asked, typed); first != sealed("plain", rigged.project) {
+		t.Errorf("the name in the first project, the second allowed after it: %+v", first)
+	}
+
+	if other := run(t, second, asked, typed); other != sealed("docs", second) {
+		t.Errorf("the name in the second project: %+v", other)
+	}
+
+	if taken := run(t, second, asked, hermetic, "disallow"); taken.status != 0 {
+		t.Fatalf("disallow in the second project: %+v", taken)
+	}
+
+	if first := run(t, rigged.project, asked, typed); first != sealed("plain", rigged.project) {
+		t.Errorf("the name in the first project, the second disallowed: %+v", first)
+	}
+
+	gone := run(t, second, asked, typed)
+	if gone.status != 0 || gone.stdout != "elsewhere\n" || !strings.Contains(gone.stderr, "nobody allowed it yet") {
+		t.Errorf("the name in the second project, once disallowed: %+v", gone)
+	}
+}
+
 func TestANameIsLinkedBeforeTheProjectIsAllowed(t *testing.T) {
 	t.Parallel()
 
@@ -326,7 +400,7 @@ func TestAllowKeepsTheApprovalWhenItCannotLink(t *testing.T) {
 		t.Errorf("allow did not say it allowed:\n%s", refused.stdout)
 	}
 
-	approvals, err := filepath.Glob(filepath.Join(rigged.home, "projects", "*", "approval.json"))
+	approvals, err := filepath.Glob(filepath.Join(rigged.home, "projects", "*", "approvals", "*.json"))
 	if err != nil || len(approvals) != 1 {
 		t.Errorf("approvals kept: %v, %v; want one", approvals, err)
 	}
@@ -535,7 +609,7 @@ func TestAllowRefusesAManifestWhoseTextMakesUpALine(t *testing.T) {
 				t.Errorf("allow wrote a character that draws nothing: %q", refused.stderr)
 			}
 
-			approvals, err := filepath.Glob(filepath.Join(rigged.home, "projects", "*", "approval.json"))
+			approvals, err := filepath.Glob(filepath.Join(rigged.home, "projects", "*", "approvals", "*.json"))
 			if err != nil || len(approvals) != 0 {
 				t.Errorf("approvals kept: %v, %v; want none", approvals, err)
 			}

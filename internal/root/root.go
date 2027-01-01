@@ -345,9 +345,11 @@ func (r Root) Repository(repository string) string {
 	return index.Repository(r.state, repository)
 }
 
-// Approval is the file recording what was allowed in a repository.
-func (r Root) Approval(repository string) string {
-	return filepath.Join(r.Repository(repository), "approval.json")
+// Approval is the file recording what was allowed of one project of a
+// repository, whatever the working tree: within is where the project is in
+// its own.
+func (r Root) Approval(repository, within string) string {
+	return index.Approval(r.state, repository, within)
 }
 
 // ProjectState is what the root keeps of a repository for its tools to write

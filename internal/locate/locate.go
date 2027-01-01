@@ -58,20 +58,42 @@ func exists(path string) bool {
 // repository. The location of that directory is the one thing a cloned repository
 // cannot choose for itself.
 func Repository(dir string) (string, error) {
+	repository, _, err := Bound(dir)
+
+	return repository, err
+}
+
+// Bound is what a project in dir is bound to: the directory [Repository]
+// returns, and where dir is within the working tree it is in, as a path under
+// the tree's top with "/" between its parts, "." for the top itself and for a
+// directory outside any repository. Every working tree of a repository has a
+// project at the same place, and two projects of one repository are at two.
+func Bound(dir string) (repository, within string, err error) {
 	for above := dir; ; above = filepath.Dir(above) {
 		git := filepath.Join(above, gitName)
 
-		info, err := os.Lstat(git)
-		if err == nil {
+		info, looked := os.Lstat(git)
+		if looked == nil {
 			if info.IsDir() {
-				return physical(git)
+				repository, err = physical(git)
+			} else {
+				repository, err = linkedGitDirectory(git)
 			}
 
-			return linkedGitDirectory(git)
+			if err != nil {
+				return "", "", err
+			}
+
+			under, err := filepath.Rel(above, dir)
+			if err != nil {
+				return "", "", fmt.Errorf("%s in %s: %w", dir, above, err)
+			}
+
+			return repository, filepath.ToSlash(under), nil
 		}
 
 		if filepath.Dir(above) == above {
-			return dir, nil
+			return dir, ".", nil
 		}
 	}
 }

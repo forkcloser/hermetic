@@ -39,6 +39,9 @@ type Project struct {
 	// its repository's git directory, which worktrees share, or Dir outside any
 	// repository. A physical path.
 	Repository string
+	// Within is where the project is in its working tree ([locate.Bound]): what
+	// tells it from another project of the same repository.
+	Within string
 	// Manifest is the project's effective manifest: its own, with the packages
 	// of every manifest it includes.
 	Manifest manifest.Manifest
@@ -95,7 +98,7 @@ func Find(start, named string) (Project, error) {
 		return Project{}, err
 	}
 
-	if found.Repository, err = locate.Repository(dir); err != nil {
+	if found.Repository, found.Within, err = locate.Bound(dir); err != nil {
 		return Project{}, err
 	}
 
@@ -122,7 +125,7 @@ func Global(dir string) (Project, error) {
 		return Project{}, err
 	}
 
-	found.Repository, found.Global = dir, true
+	found.Repository, found.Within, found.Global = dir, ".", true
 
 	return found, nil
 }
