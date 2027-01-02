@@ -492,3 +492,53 @@ func TestLockTakesAnotherPlatformsFileWhereEmulationIsGivenUp(t *testing.T) {
 		}
 	}
 }
+
+// A file is no longer than what a package may hold, whoever serves it and
+// however long it says it is: a lock names the address that served more, and
+// keeps nothing of it.
+func TestLockRefusesAFileLongerThanAPackageMayHold(t *testing.T) {
+	t.Parallel()
+
+	const most = 1 << 12
+
+	rigged := newRig(t)
+	base := t.TempDir()
+	storetest.Writable(t, base)
+
+	held, err := store.Open(store.Places{
+		Trees: filepath.Join(base, "store"), Blobs: filepath.Join(base, "store"),
+	}, store.Limits{TreeBytes: most})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rigged.resolver.Store = held
+	long := []byte(strings.Repeat("a", most+1))
+
+	rigged.publisher.Set("/query/v0.9.0/query-linux-amd64", long)
+	rigged.publisher.Set("/query/v0.9.0/query-darwin-arm64", long)
+
+	_, err = rigged.resolver.Lock(t.Context(), rigged.manifestFor(t), lockfile.Lock{}, resolve.Allowed{})
+	if !errors.Is(err, store.ErrTooLarge) ||
+		!strings.Contains(err.Error(), rigged.publisher.URL+"/query/v0.9.0/query-") ||
+		!strings.Contains(err.Error(), "4096 bytes") {
+		t.Fatalf("Lock = %v; want ErrTooLarge naming the address and 4096 bytes", err)
+	}
+
+	if _, found, looked := held.Blob(digest.Of(long)); found || looked != nil {
+		t.Errorf("the refused file is a blob of the store: %v, %v", found, looked)
+	}
+
+	// At the length itself it locks.
+	rigged.publisher.Set("/query/v0.9.0/query-linux-amd64", long[:most])
+	rigged.publisher.Set("/query/v0.9.0/query-darwin-arm64", long[:most])
+
+	if _, err = rigged.resolver.Lock(
+		t.Context(),
+		rigged.manifestFor(t),
+		lockfile.Lock{},
+		resolve.Allowed{},
+	); err != nil {
+		t.Errorf("Lock of the longest file: %v", err)
+	}
+}

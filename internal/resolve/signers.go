@@ -10,6 +10,7 @@ import (
 	"github.com/forkcloser/hermetic/internal/lockfile"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
+	"github.com/forkcloser/hermetic/internal/store"
 	"github.com/forkcloser/hermetic/internal/verify"
 )
 
@@ -58,7 +59,7 @@ func (r Resolver) signing(
 		return nil, fmt.Errorf("%w: %w", ErrDescription, err)
 	}
 
-	blob, err := r.held(ctx, address)
+	blob, _, err := r.held(ctx, address)
 	if err != nil {
 		return nil, err
 	}
@@ -111,20 +112,24 @@ func (r Resolver) attesting(
 	return r.accounted(ctx, bundles, blob, source, who.Signer.Workflow)
 }
 
-// held fetches a file into the store and returns its digest.
-func (r Resolver) held(ctx context.Context, address string) (digest.Digest, error) {
+// held fetches a file into the store and returns its digest and its size.
+func (r Resolver) held(ctx context.Context, address string) (digest.Digest, int64, error) {
 	content, err := r.Fetch.Get(ctx, address)
 	if err != nil {
-		return digest.Digest{}, err
+		return digest.Digest{}, 0, err
 	}
 
-	blob, _, err := r.Store.AddBlob(ctx, content)
+	blob, size, err := r.Store.AddBlob(ctx, content)
 
-	if closed := content.Close(); err == nil && closed != nil && !errors.Is(closed, io.EOF) {
+	switch closed := content.Close(); {
+	case errors.Is(err, store.ErrTooLarge):
+		// The store knows no address: the one that serves too much is named.
+		err = fmt.Errorf("get %s: %w", address, err)
+	case err == nil && closed != nil && !errors.Is(closed, io.EOF):
 		err = fmt.Errorf("get %s: %w", address, closed)
 	}
 
-	return blob, err
+	return blob, size, err
 }
 
 // accounted is the workflow of a bundle that holds over a file and that a source

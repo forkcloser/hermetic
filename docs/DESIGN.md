@@ -573,7 +573,12 @@ https://github.com/forkcloser/hermetic/issues/184.
   store follows no link, and a provided path that goes through one is refused.
   A tar archive's hard link is a second name for a file it holds: the directory
   has a file there, with that content. What is written is counted, bytes and
-  entries, against limits, and an archive past them fails.
+  entries, against limits, and an archive past them fails. A file whose length
+  no lock states yet (`lock`, `add`, `update`, `verify` fetch such files) is
+  written up to the limit in bytes and refused past it, since its host may
+  serve it without end. That limit is the file's own too, unpacked or not: a
+  tool or an artifact whose file is longer is not locked, one a lock names
+  as longer is not fetched, and nothing raises it.
 - **D16b. One algorithm, SHA-256, named wherever a digest is written**, set in
   one place (`internal/digest`).
 - `store prune` removes the unpacked directories no `uses` record of its window
@@ -811,8 +816,6 @@ against a requirement is an issue in the tracker, not a line here.
   directory, so a restored directory can make it write a download's files where
   such a link leads: a cache that may be restored is opened beneath its root.
   And it has no release since v0.15.1.
-- **A file being locked is read to its end, whatever its size.** The read of a
-  download stops at a size only once a lock records one.
 - **hermetic writes its lock by hand**, with its own quoting of TOML. `toml`
   edits a document and has no writer of a whole one, and a lock built by edits
   costs the square of its sections.

@@ -306,7 +306,10 @@ What is there, and holds:
   trusted as the root is, checked against nothing, and never restored from
   elsewhere.
 - An entry of the store is on disk before the store records it, and an archive
-  unpacks within a size and a count of entries.
+  unpacks within a size and a count of entries. A file fetched to write a lock,
+  whose length nobody announced, is written up to that size (32 GiB) and refused
+  past it, naming its address: whoever serves it may never end it. So a tool or
+  an artifact is one file of 32 GiB at most, unpacked or not.
 - Of several processes that want one missing tool, one fetches it. What a killed
   one leaves is removed the next time nobody is writing.
 - `hermetic` is a name in the environment it builds, for the same root and

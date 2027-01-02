@@ -39,10 +39,15 @@ func (s *Store) Blob(name digest.Digest) (string, bool, error) {
 }
 
 // PutBlob stores content, which must have the digest name and be size bytes long,
-// and returns the blob's path. Content that is not what was announced is
-// [ErrMismatch], and leaves nothing in the store. At most size bytes and one are
-// read.
+// and returns the blob's path. A size past [Limits.TreeBytes] is [ErrTooLarge],
+// and nothing is read. Content that is not what was announced is [ErrMismatch],
+// and leaves nothing in the store. At most size bytes and one are read.
 func (s *Store) PutBlob(ctx context.Context, content io.Reader, name digest.Digest, size int64) (string, error) {
+	if most := s.limits.TreeBytes; size > most {
+		return "", fmt.Errorf("%w: %s is announced as %d bytes, and a package holds %d at most",
+			ErrTooLarge, name, size, most)
+	}
+
 	if path, held, err := s.Blob(name); err != nil || held {
 		return path, err
 	}
@@ -65,8 +70,22 @@ func (s *Store) PutBlob(ctx context.Context, content io.Reader, name digest.Dige
 
 // AddBlob stores content nobody announced, and returns its digest and its size:
 // what it is, is what it will be held to from then on.
+//
+// Nobody said how long it is, and whoever serves it may never end it. It is
+// held to [Limits.TreeBytes], the length a tree is held to, whether or not it
+// is unpacked: a longer file is stored by no command. Past it the content is
+// [ErrTooLarge], and leaves nothing in the store. At most that and one byte are
+// read.
 func (s *Store) AddBlob(ctx context.Context, content io.Reader) (digest.Digest, int64, error) {
-	stored, err := s.write(ctx, content, func(written) error { return nil })
+	most := s.limits.TreeBytes
+
+	stored, err := s.write(ctx, io.LimitReader(content, most+1), func(received written) error {
+		if received.size > most {
+			return fmt.Errorf("%w: it is longer than %d bytes, the most a package holds", ErrTooLarge, most)
+		}
+
+		return nil
+	})
 
 	return stored.name, stored.size, err
 }

@@ -295,7 +295,7 @@ func (r Resolver) fetched(
 		address := entry.Asset(target).URL
 		r.Report(fmt.Sprintf("reading %s (%s)", address, target))
 
-		blob, err := r.held(ctx, address)
+		blob, _, err := r.held(ctx, address)
 		if err != nil {
 			return nil, fmt.Errorf("%s (%s): %w", address, target, err)
 		}
