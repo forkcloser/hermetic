@@ -194,7 +194,9 @@ already implies, asked before any typed name resolves to the project.
   whatever keeps them, and what it includes is frozen with it.
 - **M9** A directory's project is the nearest manifest above it, within its
   repository: the search stops at the repository boundary. A worktree or a nested
-  clone is its own project. Nothing is inherited implicitly.
+  clone is its own project. Nothing is inherited implicitly. Above is by the
+  directories themselves: a directory entered through a link has the project
+  of where it is, not of where the link is.
 - **M10** A project relying on behaviour newer than its schema implies states
   `requires = { hermetic = ">= <version>" }`, which an older hermetic refuses.
 - **M11** Platforms name the C library where it matters: `linux/amd64` is glibc,

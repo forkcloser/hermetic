@@ -86,6 +86,58 @@ func run(t *testing.T, dir string, environ []string, file string, args ...string
 	return left(t, command, tooltest.Run(command), &stdout, &stderr)
 }
 
+// A directory of a project entered through a link outside it is the project's:
+// a name typed there runs the project's tool, at the first call and at the ones
+// replayed, and does not run the host's in silence.
+func TestANameTypedThroughALinkIntoAProjectIsTheProjects(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	hermetic := installed(t)
+	links := filepath.Join(rigged.home, "bin")
+	typed := filepath.Join(links, "greet"+tooltest.Exe())
+
+	elsewhere := outside(t)
+	tooltest.Write(t, filepath.Join(elsewhere, "greet"+tooltest.Exe()),
+		tooltest.Program(t, "#!/bin/sh\necho elsewhere\n"))
+
+	within := filepath.Join(rigged.project, "deep", "inside")
+	if err := os.MkdirAll(within, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// The link is in a directory of its own, with no project above it.
+	entered := filepath.Join(outside(t), "entered")
+	if err := os.Symlink(within, entered); err != nil {
+		t.Fatal(err)
+	}
+
+	// A shell that entered by the link says so in PWD, and a process is told
+	// its working directory by that name: without it the system names the
+	// directory itself.
+	path := "PATH=" + links + string(os.PathListSeparator) + elsewhere + basePath()
+	caller := rigged.environ("TOKEN=secret", path, "PWD="+entered)
+	asked := append([]string{asHermetic + "=1"}, caller...)
+
+	rigged.must("allow")
+
+	sealed := outcome{0, "MODE=plain WHERE=" + rigged.project + " GOFLAGS=unset TOKEN=secret SECRET=unset\n", ""}
+
+	if ran := run(t, entered, asked, hermetic, "exec", "--", "greet"); ran != sealed {
+		t.Errorf("exec, from the link: %+v; want %+v", ran, sealed)
+	}
+
+	if first := run(t, entered, asked, typed); first != sealed {
+		t.Errorf("the name, typed first from the link: %+v; want %+v", first, sealed)
+	}
+
+	if next := run(t, entered, caller, typed); next != sealed {
+		t.Errorf("the name, typed again from the link: %+v; want %+v", next, sealed)
+	}
+}
+
 func TestATypedNameRunsSealedOnceTheProjectIsAllowed(t *testing.T) {
 	t.Parallel()
 

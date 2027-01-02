@@ -234,8 +234,14 @@ func prepared(root index.Root, name string, environ []string) (index.Entry, int)
 			return index.Entry{}, stale
 		}
 
-		if project, err = locate.Nearest(dir); err != nil {
+		project, err = locate.Nearest(dir)
+
+		switch {
+		case errors.Is(err, locate.ErrNone):
 			return index.Entry{}, through
+		case err != nil:
+			// A directory that cannot be read is not one with no project.
+			return index.Entry{}, stale
 		}
 	}
 
