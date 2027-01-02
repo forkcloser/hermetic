@@ -25,8 +25,10 @@ func TestUpdateAcceptsANewSignerOfTheSameSource(t *testing.T) {
 	rigged.signed(strings.ReplaceAll(attested(rigged)+sigstore(rigged), verifytest.Workflow, before))
 
 	refused := rigged.hermetic(rigged.environ(), "update", named)
-	if refused.status != cli.ExitUnverified || !strings.Contains(refused.stderr, "hermetic update --accept-signer") {
-		t.Errorf("update, the signer changed: %+v; want exit %d, naming the flag", refused, cli.ExitUnverified)
+	if refused.status != cli.ExitUnverified ||
+		!strings.HasSuffix(refused.stderr, ": hermetic update --accept-signer "+named+"\n") {
+		t.Errorf("update, the signer changed: %+v; want exit %d, and the command as it was named",
+			refused, cli.ExitUnverified)
 	}
 
 	accepted := rigged.hermetic(rigged.environ(), "update", "--accept-signer", named)

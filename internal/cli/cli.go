@@ -247,8 +247,12 @@ func (a App) Run(ctx context.Context) int {
 	case errors.Is(err, errUsage):
 		// A refusal that says what was wrong is worth more than the usage it
 		// would be lost in.
-		if said, explained := strings.CutPrefix(err.Error(), errUsage.Error()+": "); explained {
-			fmt.Fprintf(a.Stderr, "error: %s\n", said)
+		// Several refusals joined are several lines, each with the prefix.
+		prefix := errUsage.Error() + ": "
+		if said := err.Error(); strings.HasPrefix(said, prefix) {
+			for line := range strings.SplitSeq(said, "\n") {
+				fmt.Fprintf(a.Stderr, "error: %s\n", strings.TrimPrefix(line, prefix))
+			}
 		} else {
 			fmt.Fprint(a.Stderr, usage)
 		}

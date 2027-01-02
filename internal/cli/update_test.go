@@ -411,6 +411,17 @@ func TestUpdateAcceptsASignerForTheToolsNamedAndGivesUpNothingElse(t *testing.T)
 		t.Errorf("update --accept-signer, no tool named: %+v; want exit %d", unnamed, cli.ExitUsage)
 	}
 
+	// Two flags that each want a tool are two refusals, each a line of its own.
+	both := rigged.hermetic(rigged.environ(), "update", "--allow-replaced", "--accept-signer")
+
+	lines := strings.Split(strings.TrimSuffix(both.stderr, "\n"), "\n")
+	if both.status != cli.ExitUsage || len(lines) != 2 ||
+		!strings.HasPrefix(lines[0], "error: --allow-replaced takes the tools it is for: ") ||
+		!strings.HasPrefix(lines[1], "error: --accept-signer takes the tools it is for: ") {
+		t.Errorf("update --allow-replaced --accept-signer, no tool named: %+v; want exit %d and a line for each",
+			both, cli.ExitUsage)
+	}
+
 	if got := rigged.locked(); got != "1.0.0" {
 		t.Errorf("an update that was not understood locked %s", got)
 	}

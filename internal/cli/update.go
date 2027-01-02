@@ -227,8 +227,7 @@ func (a App) updateLocked(ctx context.Context, opened session, named []string, s
 
 	lock, err := relocked(ctx, run.resolver, opened.project, updated, run.allowed)
 	if errors.Is(err, verify.ErrIdentity) && !said.acceptSigner {
-		return fmt.Errorf("%w; when the publisher changed the workflow that signs, and the source repository "+
-			"is the same: hermetic update --accept-signer <tool>", err)
+		return otherSigner(err, named)
 	}
 
 	if err != nil {
@@ -253,6 +252,20 @@ func (a App) updateLocked(ctx context.Context, opened session, named []string, s
 	}
 
 	return nil
+}
+
+// otherSigner is the refusal of a file another workflow signed, with the
+// command that accepts it.
+func otherSigner(refused error, named []string) error {
+	// What was named, as it was named: a version named is what got this far,
+	// past the cooldown, and the command without it would stop there.
+	tools := "<tool>"
+	if len(named) > 0 {
+		tools = strings.Join(named, " ")
+	}
+
+	return fmt.Errorf("%w; when the publisher changed the workflow that signs, and the source repository "+
+		"is the same: hermetic update --accept-signer %s", refused, tools)
 }
 
 // latest is the version a tool nobody named a version for is updated to, and

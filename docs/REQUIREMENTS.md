@@ -234,8 +234,8 @@ already implies, asked before any typed name resolves to the project.
   being added, held to that repository by its numbers; `add` shows both: trust on
   first use. `--signer` names the workflow instead.
 - **V10** A change of signer with the source repository unchanged, by id, is accepted
-  by `--accept-signer`, which shows old and new and rewrites the manifest. A changed
-  source repository needs `--signer`.
+  by `--accept-signer`, with the tool named, which shows old and new and rewrites
+  the manifest. A changed source repository needs `--signer`.
 - **V11 Records.** The publisher's SBOM, and what a binary needs from the host
   (static, minimum C library, minimum OS version), checked by `install`. *(later)*
 - **V12 When.** Writing the lock verifies everything, every platform, from the
