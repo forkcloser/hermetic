@@ -1,17 +1,23 @@
 package cli_test
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"go.farcloser.world/filesystem/flock"
+
 	"github.com/forkcloser/hermetic/internal/cli"
 	"github.com/forkcloser/hermetic/internal/store/storetest"
+	"github.com/forkcloser/hermetic/internal/tooltest"
 )
 
 func TestStorePruneSparesWhatAProjectRunsFrom(t *testing.T) {
@@ -83,6 +89,121 @@ func TestStorePruneSparesWhatAProjectRunsFrom(t *testing.T) {
 	); invalid.status != cli.ExitFailure ||
 		!strings.Contains(invalid.stderr, "is not a period") {
 		t.Errorf("store prune --unused-for soon: %+v", invalid)
+	}
+}
+
+// begun starts hermetic as its own process, and returns what gives what it
+// left once it has ended.
+func (r rig) begun(environ []string, args ...string) (ended <-chan struct{}, result func() outcome) {
+	r.t.Helper()
+
+	var stdout, stderr bytes.Buffer
+
+	command := exec.CommandContext(r.t.Context(), os.Args[0], args...)
+	command.Dir = r.project
+	command.Env = slices.Concat(environ, []string{asHermetic + "=1"})
+	command.Stdout, command.Stderr = &stdout, &stderr
+
+	if err := tooltest.Start(command); err != nil {
+		r.t.Fatal(err)
+	}
+
+	var (
+		err  error
+		done = make(chan struct{})
+	)
+
+	go func() {
+		defer close(done)
+
+		err = command.Wait()
+	}()
+
+	return done, func() outcome {
+		r.t.Helper()
+
+		<-done
+
+		return left(r.t, command, err, &stdout, &stderr)
+	}
+}
+
+// A pruning keeps the records of use to itself from when it reads them to the
+// end of its removal. A project prepared meanwhile waits: its record is not
+// one the pruning read too early to spare its tree by.
+func TestAProjectPreparedWhileStorePruneRunsIsPreparedAfterIt(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+
+	// What fetches the tool again is started sealed, and trusts the test's
+	// publisher by what the project passes it.
+	rigged.write(strings.Replace(rigged.manifestText(), `pass-env = ["TOKEN",`,
+		`pass-env = ["`+trusting+`", "TOKEN",`, 1))
+	rigged.must("lock")
+	rigged.must("install")
+
+	trusted := filepath.Join(t.TempDir(), "publisher.pem")
+	if err := os.WriteFile(trusted, rigged.publisher.Certificate, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	environ := rigged.environ("PATH=/usr/bin:/bin", trusting+"="+trusted)
+	greeted := "MODE=plain WHERE=" + rigged.project + " GOFLAGS=unset TOKEN=unset SECRET=unset\n"
+
+	// The pruning is stopped where it removes: another holds the lock of the
+	// prunings, as a pruning under way does.
+	another, err := flock.TryExclusive(filepath.Join(rigged.home, "store", "pruners.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stopped, pruned := rigged.begun(environ, "store", "prune", "--unused-for", "0")
+
+	// It has read the records once nobody else can have their lock.
+	for {
+		mine, busy := flock.TryExclusive(filepath.Join(rigged.home, "using"))
+		if errors.Is(busy, flock.ErrLockWouldBlock) {
+			break
+		}
+
+		if busy == nil {
+			_ = mine.Unlock()
+		}
+
+		select {
+		case <-stopped:
+			t.Fatalf("the pruning ended with the lock of the prunings held by another: %+v", pruned())
+		case <-time.After(time.Millisecond):
+		}
+	}
+
+	ended, prepared := rigged.begun(environ, "exec", "--", "greet")
+
+	// A project that did not wait has ended by now, its tree about to be
+	// removed: the one that waits cannot end before the pruning does.
+	select {
+	case <-ended:
+		t.Errorf("exec ended while the pruning held the records: %+v", prepared())
+	case <-time.After(2 * time.Second):
+	}
+
+	if err = another.Unlock(); err != nil {
+		t.Fatal(err)
+	}
+
+	if removed := pruned(); removed.status != 0 ||
+		!strings.HasPrefix(removed.stdout, "removed 1 trees and 1 downloads, ") {
+		t.Errorf("store prune --unused-for 0, once let go: %+v", removed)
+	}
+
+	// The project finds the store as the pruning left it, and fetches.
+	if ran := prepared(); ran.status != 0 || ran.stdout != greeted {
+		t.Errorf("exec, prepared while the pruning ran: %+v", ran)
+	}
+
+	if ran := rigged.child(environ, "exec", "--offline", "--", "greet"); ran.status != 0 || ran.stdout != greeted {
+		t.Errorf("exec --offline after the pruning: %+v; want the tree held", ran)
 	}
 }
 

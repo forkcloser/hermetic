@@ -67,10 +67,14 @@ func (a App) storeCommand(ctx context.Context, arguments []string) error {
 
 	now := time.Now()
 
-	used, err := prepare.Used(settings.Root, now.Add(-period))
+	// Held until the pruning is over: a project that is prepared meanwhile
+	// records its use after it, and looks for its trees in what is left.
+	used, done, err := prepare.Used(ctx, settings.Root, now.Add(-period))
 	if err != nil {
 		return err
 	}
+
+	defer done()
 
 	// What was committed a moment ago may be a project's that has not finished
 	// being prepared.
