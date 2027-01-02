@@ -67,11 +67,13 @@ func checkArtifact(name string, entry artifact) (Tool, error) {
 	versioned := strings.Contains(entry.Source, versionPlaceholder) ||
 		strings.Contains(entry.Source, majorPlaceholder) || strings.Contains(entry.Source, tagPlaceholder)
 
+	misplaced := checkAddress(table+".source", entry.Source)
+
 	switch {
 	case !toolName.MatchString(name):
 		return Tool{}, fmt.Errorf("%w: %q is not an artifact's name", ErrInvalid, name)
-	case !strings.HasPrefix(entry.Source, "https://"):
-		return Tool{}, invalid("source = %q is not an https URL", entry.Source)
+	case misplaced != nil:
+		return Tool{}, misplaced
 	case entry.Version != "" && !version.MatchString(entry.Version):
 		return Tool{}, invalid("version = %q is not a version", entry.Version)
 	case entry.Version == "" && (versioned || entry.Tag != ""):

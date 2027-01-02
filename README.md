@@ -353,6 +353,15 @@ What is there, and holds:
   error such a character is written as an escape, whatever file the words are
   from, so its rows are hermetic's own. A text long enough for the terminal to
   wrap is not refused (https://github.com/forkcloser/hermetic/issues/184).
+- **A host is written as a URL carries it.** The host of a `source`, of an
+  address of evidence and of an `[opt-out.tls-…]` table is a name of lower-case
+  letters, digits, hyphens and dots, or an address, with its port or none, and
+  nothing before it: no user, no password, no placeholder, no `*`. A name in
+  another script's letters is written in its `xn--` form. Two hosts that draw
+  alike would otherwise be approved one for the other, and so would what is
+  written before an `@`. An address has a path after its host
+  (`https://tool.example/…`), so that evidence written from it (`{url}.sig`)
+  is at the same host.
 - An approval is one project's: it covers that project in every working tree of
   the repository, another project of the repository is allowed on its own, and
   it covers a later version of

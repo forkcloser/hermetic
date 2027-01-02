@@ -535,9 +535,14 @@ func checkMaterial(where, address string, required bool) error {
 	switch {
 	case address == "" && !required:
 		return nil
-	case !strings.HasPrefix(address, "https://") && !strings.HasPrefix(address, urlPlaceholder):
+	case strings.HasPrefix(address, urlPlaceholder):
+	case !strings.HasPrefix(address, "https://"):
 		return fmt.Errorf("%w: %s = %q is not an https URL, nor one made from %s",
 			ErrInvalid, where, address, urlPlaceholder)
+	default:
+		if err := checkAddress(where, address); err != nil {
+			return err
+		}
 	}
 
 	return checkPlaceholders(where, address, append(assetPlaceholders(), urlPlaceholder)...)
