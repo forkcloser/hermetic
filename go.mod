@@ -3,7 +3,7 @@ module github.com/forkcloser/hermetic
 go 1.27.3
 
 require (
-	github.com/forkcloser/go-compress v0.3.1-0.20261229071535-a11008a9a9dc
+	github.com/forkcloser/go-compress v0.3.1-0.20270102024238-901d5efe0fde
 	github.com/klauspost/compress v1.21.0
 	go.farcloser.world/filesystem v0.2.0
 	go.farcloser.world/integrity v1.0.0-rc.1
