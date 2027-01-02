@@ -19,14 +19,13 @@ func (r Resolver) released(
 	tag string,
 	blob digest.Digest,
 ) error {
-	bundles, err := r.GitHub.Attestations(ctx, from.Repository, blob)
-	if err != nil {
-		return err
-	}
-
 	var refused []error
 
-	for _, bundle := range bundles {
+	for bundle, err := range r.GitHub.Attestations(ctx, from.Repository, blob) {
+		if err != nil {
+			return err
+		}
+
 		stated, err := r.Verify.Released(ctx, bundle, blob)
 		if err == nil {
 			err = stated.Of(from.Repository, from.ID, from.OwnerID, tag)
@@ -40,5 +39,5 @@ func (r Resolver) released(
 	}
 
 	return fmt.Errorf("of the %d GitHub holds for %s in %s, none states it is of the release %s: %w",
-		len(bundles), blob, from.Repository, tag, errors.Join(refused...))
+		len(refused), blob, from.Repository, tag, errors.Join(refused...))
 }

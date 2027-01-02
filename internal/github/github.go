@@ -12,7 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"iter"
 	"regexp"
+	"strings"
 
 	"github.com/klauspost/compress/snappy"
 
@@ -73,56 +75,101 @@ type held struct {
 	BundleURL string          `json:"bundle_url"` //nolint:tagliatelle // GitHub's name.
 }
 
-// Attestations returns the attestations GitHub holds, in a repository, for the
-// file with a digest: each a sigstore bundle, as JSON. None is [ErrNone].
-func (c Client) Attestations(
-	ctx context.Context,
-	repo string,
-	file digest.Digest,
-) ([][]byte, error) {
-	if !Repository(repo) {
-		return nil, fmt.Errorf("%w: %q is not a repository of GitHub", ErrAnswer, repo)
+// Attestations is the attestations GitHub holds, in a repository, for the file
+// with a digest: each a sigstore bundle, as JSON, read when the sequence comes
+// to it, so that one is held at a time. None is [ErrNone]. An error is the last
+// of the sequence.
+//
+// The listing is read to its end, a page after the other. What was read of it
+// is not the listing: a caller that stops at an error has not seen what GitHub
+// holds.
+func (c Client) Attestations(ctx context.Context, repo string, file digest.Digest) iter.Seq2[[]byte, error] {
+	return func(yield func([]byte, error) bool) {
+		found := 0
+
+		for listed, err := range c.listed(ctx, repo, file) {
+			if err != nil {
+				yield(nil, err)
+
+				return
+			}
+
+			for _, each := range listed {
+				bundle, err := c.bundle(ctx, each.Bundle, each.BundleURL)
+				if !yield(bundle, err) || err != nil {
+					return
+				}
+
+				found++
+			}
+		}
+
+		if found == 0 {
+			yield(nil, fmt.Errorf("%w: GitHub holds none in %s for %s", ErrNone, repo, file))
+		}
 	}
+}
 
-	address := fmt.Sprintf("%s/repos/%s/attestations/%s?per_page=%d", c.API, repo, file, page)
+// listed is the pages of the attestations of a file, each asked for when the
+// one before it is read, and as many as a listing has ([listedPages]). A file
+// GitHub knows nothing of has none.
+func (c Client) listed(ctx context.Context, repo string, file digest.Digest) iter.Seq2[[]held, error] {
+	return func(yield func([]held, error) bool) {
+		if !Repository(repo) {
+			yield(nil, fmt.Errorf("%w: %q is not a repository of GitHub", ErrAnswer, repo))
 
-	content, err := c.Fetch.Read(ctx, address, maxAnswer)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("%w: GitHub holds none in %s for %s", ErrNone, repo, file)
+			return
+		}
+
+		address := fmt.Sprintf("%s/repos/%s/attestations/%s?per_page=%d", c.API, repo, file, page)
+
+		for number := 1; address != ""; number++ {
+			if number > listedPages {
+				yield(nil, fmt.Errorf("%w: %s holds more than %d attestations for %s",
+					ErrAnswer, repo, listedPages*page, file))
+
+				return
+			}
+
+			listed, next, err := c.pageAt(ctx, address)
+
+			// GitHub answers so for a file it holds nothing for. A page after
+			// the first that is not there is a listing that failed.
+			if errors.Is(err, fs.ErrNotExist) && number == 1 {
+				return
+			}
+
+			if !yield(listed, err) || err != nil {
+				return
+			}
+
+			address = next
+		}
 	}
+}
 
+// pageAt reads one page of the attestations of a file, and where GitHub says
+// the next one is: an address of its API, or the listing is refused.
+func (c Client) pageAt(ctx context.Context, address string) ([]held, string, error) {
+	content, next, err := c.Fetch.Page(ctx, address, maxAnswer)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	var answered answer
 
 	if err := json.Unmarshal(content, &answered); err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrAnswer, address, err)
+		return nil, "", fmt.Errorf("%w: %s: %w", ErrAnswer, address, err)
 	}
 
-	switch {
-	case len(answered.Attestations) == 0:
-		return nil, fmt.Errorf("%w: GitHub holds none in %s for %s", ErrNone, repo, file)
-	case len(answered.Attestations) >= page:
-		// A second page is not read, and a part of the attestations is not all
-		// of them.
-		return nil, fmt.Errorf("%w: %s holds %d attestations or more for %s",
-			ErrAnswer, repo, page, file)
+	// The credential for GitHub goes where its API is, and a page names the
+	// next: it is not followed anywhere else.
+	if next != "" && !strings.HasPrefix(next, c.API+"/") {
+		return nil, "", fmt.Errorf("%w: %s says its next page is at %q, which is not of %s",
+			ErrAnswer, address, next, c.API)
 	}
 
-	bundles := make([][]byte, 0, len(answered.Attestations))
-
-	for _, each := range answered.Attestations {
-		bundle, err := c.bundle(ctx, each.Bundle, each.BundleURL)
-		if err != nil {
-			return nil, err
-		}
-
-		bundles = append(bundles, bundle)
-	}
-
-	return bundles, nil
+	return answered.Attestations, next, nil
 }
 
 // bundle is one attestation: as GitHub gave it inline, or fetched from where

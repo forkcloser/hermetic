@@ -183,17 +183,16 @@ func (r Resolver) attested(
 	who verify.Identity,
 	blob digest.Digest,
 ) (bool, error) {
-	bundles, err := r.GitHub.Attestations(ctx, who.Source.Repository, blob)
-	if err != nil {
-		return false, err
-	}
-
 	var (
 		held, built bool
 		refused     []error
 	)
 
-	for _, bundle := range bundles {
+	for bundle, err := range r.GitHub.Attestations(ctx, who.Source.Repository, blob) {
+		if err != nil {
+			return false, err
+		}
+
 		statement, err := r.Verify.Bundle(ctx, bundle, blob, who)
 		if err != nil {
 			refused = append(refused, err)
@@ -206,7 +205,7 @@ func (r Resolver) attested(
 
 	if !held {
 		return false, fmt.Errorf("of the %d GitHub holds for %s in %s, none holds: %w",
-			len(bundles), blob, who.Source.Repository, errors.Join(refused...))
+			len(refused), blob, who.Source.Repository, errors.Join(refused...))
 	}
 
 	return built, nil
