@@ -392,12 +392,27 @@ func (a App) linking(err error) error {
 	return nil
 }
 
-// chosen is what a command line says besides its command's own flags: one
-// value for the run, whatever copy of the App reads it.
+// chosen is what holds for one run, whatever copy of the App reads it: what
+// the command line says besides its command's own flags, and how the files a
+// typed name is decided from are read.
 type chosen struct {
 	// global is whether the command works on the root's global manifest, and
 	// not on the project of the working directory.
 	global bool
+	// once is set for a typed name ([App.launch]): each file it is decided
+	// from is read once, and the launcher's entry names those bytes. Nil for a
+	// command, which may write a file and read it again.
+	once *textfile.Snapshot
+}
+
+// read reads a file a project is decided from: a manifest, a lock, an
+// approval, the host's configuration.
+func (a App) read(path string) ([]byte, error) {
+	if a.chosen == nil {
+		return textfile.Read(path)
+	}
+
+	return a.chosen.once.Read(path)
 }
 
 // global reports whether the command line named the global manifest.
@@ -492,10 +507,10 @@ func (a App) locate() (root.Settings, project.Project, error) {
 // environment names.
 func (a App) find(settings root.Settings) (project.Project, error) {
 	if a.global() {
-		return project.Global(settings.Root.Config())
+		return project.Through(a.read).Global(settings.Root.Config())
 	}
 
-	return project.Find(a.Dir, settings.Project)
+	return project.Through(a.read).Find(a.Dir, settings.Project)
 }
 
 // open is the project with the root's store; offline is what the command line

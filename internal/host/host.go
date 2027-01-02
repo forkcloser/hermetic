@@ -18,7 +18,6 @@ import (
 	"strings"
 
 	toml "go.farcloser.world/toml"
-	xos "go.farcloser.world/xos"
 )
 
 const (
@@ -57,10 +56,10 @@ func overHermetics(pattern string) bool {
 
 var passName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\*?$`)
 
-// Read reads the configuration at path. A file that is not there is an empty
-// configuration.
-func Read(path string) (Configuration, error) {
-	content, err := xos.ReadFile(path) // #nosec G304 -- the root's own file, at the path the root gives.
+// Read reads the configuration at path, through read. A file that is not there
+// is an empty configuration.
+func Read(read func(path string) ([]byte, error), path string) (Configuration, error) {
+	content, err := read(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Configuration{}, nil
 	}
@@ -69,12 +68,12 @@ func Read(path string) (Configuration, error) {
 		return Configuration{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 
-	read, err := Parse(content)
+	parsed, err := Parse(content)
 	if err != nil {
 		return Configuration{}, fmt.Errorf("%s: %w", path, err)
 	}
 
-	return read, nil
+	return parsed, nil
 }
 
 // Parse reads a configuration.

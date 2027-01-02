@@ -3,7 +3,9 @@ package cli_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/forkcloser/hermetic/internal/cli"
@@ -330,8 +332,9 @@ func TestAFrozenIncludeIsLeftAsItIs(t *testing.T) {
 }
 
 // A typed name is replayed from what was recorded only while every manifest
-// and lock the project is read from looks as it did: an include that changes
-// is asked about again, like the project's own manifest.
+// and lock the project is read from holds what it held: an include that
+// changes is asked about again, like the project's own manifest, whatever the
+// length and the times of its file.
 func TestATypedNameFollowsWhatTheProjectIncludes(t *testing.T) {
 	t.Parallel()
 
@@ -360,16 +363,25 @@ func TestATypedNameFollowsWhatTheProjectIncludes(t *testing.T) {
 	}
 
 	// A pull changes the include and its lock, and leaves the project's own
-	// two files as they were: locking here wrote them again, the same.
+	// two files as they were: locking here wrote them again, the same. What
+	// pulls may keep the times of the files it writes (a copy that preserves
+	// them, a tree restored from a cache), and a version written over another
+	// is as long: every file that is as long as it was gets the time it had.
 	own := []string{
 		filepath.Join(rigged.project, manifest.Directory, manifest.File),
 		filepath.Join(rigged.project, manifest.Directory, "hermetic.lock"),
 	}
-	pulled := func(include string) {
+	theirs := []string{
+		filepath.Join(rigged.project, filepath.FromSlash(baseline)),
+		filepath.Join(rigged.project, "shared", "tools.lock"),
+	}
+	pulled := func(include string) (kept int) {
 		t.Helper()
 
-		before := make([]os.FileInfo, len(own))
-		for index, file := range own {
+		files := slices.Concat(own, theirs)
+		before := make([]os.FileInfo, len(files))
+
+		for index, file := range files {
 			info, err := os.Stat(file)
 			if err != nil {
 				t.Fatal(err)
@@ -381,20 +393,32 @@ func TestATypedNameFollowsWhatTheProjectIncludes(t *testing.T) {
 		rigged.file(baseline, include)
 		rigged.must("lock")
 
-		for index, file := range own {
+		for index, file := range files {
 			after, err := os.Stat(file)
-			if err != nil || after.Size() != before[index].Size() {
-				t.Fatalf("%s changed with the include: %v", file, err)
+
+			switch {
+			case err != nil:
+				t.Fatal(err)
+			case after.Size() != before[index].Size() && slices.Contains(own, file):
+				t.Fatalf("%s changed with the include", file)
+			case after.Size() != before[index].Size():
+				continue
 			}
 
 			if err := os.Chtimes(file, before[index].ModTime(), before[index].ModTime()); err != nil {
 				t.Fatal(err)
 			}
+
+			kept++
 		}
+
+		return kept
 	}
 
 	// A later version in the include.
-	pulled(rigged.header() + rigged.tool("greet", "v2.1.0") + rigged.tool("hello", "v3.0.0"))
+	if kept := pulled(rigged.header() + rigged.tool("greet", "v2.1.0") + rigged.tool("hello", "v3.0.0")); kept != 4 {
+		t.Fatalf("%d files look as they did after a version moved; want the four of them", kept)
+	}
 
 	for range 2 {
 		if said := run(t, rigged.project, asked, typed); said != (outcome{0, "greet v2.1.0\n", ""}) {
@@ -414,6 +438,104 @@ func TestATypedNameFollowsWhatTheProjectIncludes(t *testing.T) {
 		said := run(t, rigged.project, asked, typed)
 		if said.status != 0 || said.stdout != "elsewhere\n" || !strings.Contains(said.stderr, "hermetic allow") {
 			t.Errorf("the name, after the include's source changed: %+v; want what is next on PATH, and a word", said)
+		}
+	}
+}
+
+// What is recorded for a typed name names the bytes it was decided from: files
+// that change while hermetic reads them, and then hold again what they held,
+// do not leave a record that is fresh for one state of them and replays what
+// was decided from another.
+//
+// Nothing here chooses the moment a file changes between two reads of it: an
+// include and its lock go from one version to the other and back, as fast as
+// they can be written, while the name is asked. A record of the wrong state is
+// met in about one round in six where hermetic reads a file more than once.
+func TestATypedNameReplaysWhatTheFilesItNamesDecide(t *testing.T) {
+	t.Parallel()
+
+	rigged := newIncludingRig(t)
+	rigged.must("lock")
+
+	hermetic := installed(t)
+	links := filepath.Join(rigged.home, "bin")
+	typed := filepath.Join(links, "greet"+tooltest.Exe())
+	caller := rigged.environ("PATH=" + links + basePath())
+	asked := append([]string{asHermetic + "=1"}, caller...)
+
+	if allowed := run(t, rigged.project, asked, hermetic, "allow"); allowed.status != 0 {
+		t.Fatalf("allow: %+v", allowed)
+	}
+
+	// The include and its lock, at each of two versions. The project's own
+	// two files are the same for both.
+	files := []string{
+		filepath.Join(rigged.project, filepath.FromSlash(baseline)),
+		filepath.Join(rigged.project, "shared", "tools.lock"),
+	}
+	held := func() [2][]byte {
+		return [2][]byte{[]byte(rigged.read(files[0])), []byte(rigged.read(files[1]))}
+	}
+
+	states := map[string][2][]byte{"v2.0.0": held()}
+
+	rigged.file(baseline, rigged.header()+rigged.tool("greet", "v2.1.0")+rigged.tool("hello", "v3.0.0"))
+	rigged.must("lock")
+
+	states["v2.1.0"] = held()
+
+	// Each file is replaced whole, by a rename: it holds one version or the
+	// other, and nothing in between.
+	put := func(version string) error {
+		for index, file := range files {
+			aside := file + ".aside"
+
+			if err := os.WriteFile(aside, states[version][index], 0o644); err != nil {
+				return err
+			}
+
+			if err := os.Rename(aside, file); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	}
+
+	for round := range 30 {
+		var (
+			changing sync.WaitGroup
+			asking   = make(chan struct{})
+		)
+
+		changing.Go(func() {
+			for {
+				select {
+				case <-asking:
+					return
+				default:
+				}
+
+				// A file that is open is not always replaced where this runs:
+				// the next turn replaces it.
+				_ = put("v2.1.0")
+				_ = put("v2.0.0")
+			}
+		})
+
+		// Whatever it answers: the files change under it.
+		run(t, rigged.project, asked, typed)
+		close(asking)
+		changing.Wait()
+
+		for _, version := range []string{"v2.0.0", "v2.1.0"} {
+			if err := put(version); err != nil {
+				t.Fatal(err)
+			}
+
+			if said := run(t, rigged.project, asked, typed); said != (outcome{0, "greet " + version + "\n", ""}) {
+				t.Fatalf("round %d, the files at %s: the name says %+v", round, version, said)
+			}
 		}
 	}
 }

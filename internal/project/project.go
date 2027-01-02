@@ -53,6 +53,8 @@ type Project struct {
 	Units []Unit
 	// unit is the one of Units a command writes; the project's own when nil.
 	unit *Unit
+	// read is what the project's files are read through.
+	read Through
 }
 
 // Unit is one manifest of a project, and where its lock is.
@@ -70,9 +72,28 @@ type Unit struct {
 	Frozen bool
 }
 
+// Through finds projects whose manifests and locks are read through it: what
+// reads each file once ([textfile.Snapshot]) gives every reader of the project
+// the same bytes.
+type Through func(path string) ([]byte, error)
+
 // Find returns the project of the directory start, or the one named when named is
 // not empty.
 func Find(start, named string) (Project, error) {
+	return Through(textfile.Read).Find(start, named)
+}
+
+// Global returns the global manifest of a root as a project: dir is the
+// directory that holds it, the root's own for what its principal wrote. Its
+// two files are in that directory itself, with no directory of their own, and
+// it is bound to that directory, whatever repository the directory is in. A
+// root that has none is [ErrNoGlobal].
+func Global(dir string) (Project, error) {
+	return Through(textfile.Read).Global(dir)
+}
+
+// Find is [Find], read through it.
+func (read Through) Find(start, named string) (Project, error) {
 	dir := named
 
 	if dir == "" {
@@ -93,7 +114,7 @@ func Find(start, named string) (Project, error) {
 		return Project{}, fmt.Errorf("%w: %s has no %s", ErrNone, dir, filepath.Join(manifest.Directory, manifest.File))
 	}
 
-	found, err := assemble(dir, own(dir, false))
+	found, err := assemble(dir, own(dir, false), read)
 	if err != nil {
 		return Project{}, err
 	}
@@ -105,12 +126,8 @@ func Find(start, named string) (Project, error) {
 	return found, nil
 }
 
-// Global returns the global manifest of a root as a project: dir is the
-// directory that holds it, the root's own for what its principal wrote. Its
-// two files are in that directory itself, with no directory of their own, and
-// it is bound to that directory, whatever repository the directory is in. A
-// root that has none is [ErrNoGlobal].
-func Global(dir string) (Project, error) {
+// Global is [Global], read through it.
+func (read Through) Global(dir string) (Project, error) {
 	if _, err := os.Lstat(GlobalManifestPath(dir)); errors.Is(err, fs.ErrNotExist) {
 		return Project{}, fmt.Errorf("%w: %s is not there", ErrNoGlobal, GlobalManifestPath(dir))
 	}
@@ -120,7 +137,7 @@ func Global(dir string) (Project, error) {
 		return Project{}, fmt.Errorf("%w: %w", ErrNoGlobal, err)
 	}
 
-	found, err := assemble(dir, own(dir, true))
+	found, err := assemble(dir, own(dir, true), read)
 	if err != nil {
 		return Project{}, err
 	}
@@ -147,8 +164,8 @@ func own(dir string, global bool) Unit {
 }
 
 // assemble reads the manifests of the project in dir, from its own.
-func assemble(dir string, own Unit) (Project, error) {
-	found, read := Project{Dir: dir}, loading{dir: dir}
+func assemble(dir string, own Unit, through Through) (Project, error) {
+	found, read := Project{Dir: dir, read: through}, loading{dir: dir, through: through}
 
 	var err error
 
@@ -205,7 +222,7 @@ func (p Project) Frozen(name string) error {
 // Settled reports whether the unit's lock is the one of its manifest: the error
 // is the lock's own, missing or stale.
 func (u Unit) Settled() error {
-	lock, err := u.lock()
+	lock, err := u.lock(textfile.Read)
 	if err != nil {
 		return err
 	}
@@ -238,8 +255,8 @@ func (p Project) LockAsWritten() (lockfile.Lock, error) {
 }
 
 // lock reads the unit's lock. One that is not there is [ErrNotLocked].
-func (u Unit) lock() (lockfile.Lock, error) {
-	content, err := textfile.Read(u.LockPath)
+func (u Unit) lock(read Through) (lockfile.Lock, error) {
+	content, err := read(u.LockPath)
 	if errors.Is(err, fs.ErrNotExist) {
 		return lockfile.Lock{}, fmt.Errorf("%w: %s is missing; to make it: hermetic lock", ErrNotLocked, u.LockPath)
 	}
@@ -294,8 +311,14 @@ func (p Project) units() []Unit {
 func (p Project) locks(checked bool) (lockfile.Lock, error) {
 	merged := lockfile.Lock{Tools: map[string]lockfile.Tool{}, Artifacts: map[string]lockfile.Artifact{}}
 
+	// A project made from a manifest alone was read through nothing.
+	read := p.read
+	if read == nil {
+		read = textfile.Read
+	}
+
 	for _, unit := range p.units() {
-		lock, err := unit.lock()
+		lock, err := unit.lock(read)
 
 		// What an include has not locked yet is not locked: the project's own
 		// lock is the one whose absence is the project's.
@@ -351,8 +374,9 @@ func (p Project) take(merged *lockfile.Lock, unit Unit, lock lockfile.Lock) {
 // loading is a project's manifests being read: its directory, and the units
 // read so far.
 type loading struct {
-	dir   string
-	units []Unit
+	dir     string
+	through Through
+	units   []Unit
 }
 
 // read reads a unit's manifest and those it includes, which it adds to the
@@ -360,7 +384,7 @@ type loading struct {
 // includes being read, the unit's among them: one that includes itself, however
 // far down, is refused.
 func (l *loading) read(unit *Unit, within []string) (manifest.Manifest, error) {
-	content, err := textfile.Read(unit.ManifestPath)
+	content, err := l.through(unit.ManifestPath)
 	if err != nil {
 		return manifest.Manifest{}, fmt.Errorf("read the manifest: %w", err)
 	}

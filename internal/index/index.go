@@ -1,7 +1,7 @@
 // Package index is what a launcher reads to run a name without hermetic: for one
 // name in one working tree, the rules of its sealed environment, and the files
 // those rules were computed from. hermetic writes an entry after it has decided
-// from content; a launcher replays it while those files look as they did.
+// from content; a launcher replays it while those files hold what they held.
 //
 // A launcher runs for every typed name, and links this package: what it imports,
 // the launcher pays for on every call.
@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"iter"
 	"os"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/forkcloser/hermetic/internal/location"
 	"github.com/forkcloser/hermetic/internal/seal"
+	"github.com/forkcloser/hermetic/internal/textfile"
 )
 
 // Version is the format this package reads and writes. An entry or a pointer of
@@ -32,20 +34,69 @@ const Version = 1
 // ErrUnusable is the error for a file of this package that cannot be relied on.
 var ErrUnusable = errors.New("not usable")
 
-// Input is one file an entry was computed from, as it looked then.
+// Input is one file an entry was computed from, as it was then: what it held,
+// for a file whose content decides ([Content]), and how it looked, for one
+// whose presence does ([Look]).
 type Input struct {
 	// Path is the file, absolute.
 	Path string `json:"path"`
 	// Present is whether the file existed. One that did not must still not.
 	Present bool `json:"present"`
+	// Digest is the SHA-256 of what the file held, in hexadecimal.
+	Digest string `json:"digest,omitempty"`
+	// Unread is whether the file was there and could not be read. Nothing
+	// says what such a file holds: an entry is never fresh with one.
+	Unread bool `json:"unread,omitempty"`
 	// Size, Modified (nanoseconds since the epoch) and Mode are what the system
-	// said of it.
+	// said of a file whose content was not asked for.
 	Size     int64  `json:"size,omitempty"`
 	Modified int64  `json:"modified,omitempty"`
 	Mode     uint32 `json:"mode,omitempty"`
 }
 
-// Look is the file at path as it looks now.
+// Content is the file at path by what it holds now: a manifest, a lock, an
+// approval, a configuration, which hermetic decides from.
+//
+// By its content and not by its size and times: a version written over another
+// is as long, and what copies or restores a tree gives a file the times it had,
+// so a file that looks as it did may hold something else.
+func Content(path string) Input {
+	content, err := textfile.Read(path)
+
+	return Held(path, content, err)
+}
+
+// Held is [Content] for a file that was read already: what reading it gave.
+// An entry names the bytes its decisions were taken from, and no other read
+// of the file, which may have changed and changed back meanwhile.
+func Held(path string, content []byte, err error) Input {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return Input{Path: path}
+	case err != nil:
+		return Input{Path: path, Present: true, Unread: true}
+	}
+
+	digest := sha256.Sum256(content)
+
+	return Input{Path: path, Present: true, Digest: hex.EncodeToString(digest[:])}
+}
+
+// same reports whether the file is now as the input says.
+func (i Input) same() bool {
+	switch {
+	case i.Unread:
+		return false
+	case i.Digest != "":
+		return Content(i.Path) == i
+	}
+
+	// One that was absent is absent for both.
+	return Look(i.Path) == i
+}
+
+// Look is the file at path as it looks now, whatever it holds: a program of
+// the host, which is there or is not.
 func Look(path string) Input {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -113,7 +164,7 @@ func Called(names iter.Seq[string], called string) (string, bool) {
 }
 
 // Fresh reports whether the entry is the one of a name, every file it was
-// computed from looks as it did, and the name is still where the rules say. It
+// computed from is as it was, and the name is still where the rules say. It
 // is a shortcut and no authority: what it replays was decided from content.
 func (e Entry) Fresh(name string) bool {
 	// A volume finds a file under names this package does not take for the
@@ -124,7 +175,7 @@ func (e Entry) Fresh(name string) bool {
 	}
 
 	for _, input := range e.Inputs {
-		if Look(input.Path) != input {
+		if !input.same() {
 			return false
 		}
 	}

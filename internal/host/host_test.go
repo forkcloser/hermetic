@@ -15,7 +15,7 @@ func TestRead(t *testing.T) {
 
 	dir := t.TempDir()
 
-	absent, err := host.Read(filepath.Join(dir, host.File))
+	absent, err := host.Read(os.ReadFile, filepath.Join(dir, host.File))
 	if err != nil || len(absent.PassEnv) != 0 {
 		t.Fatalf("a file that is not there: %+v, %v", absent, err)
 	}
@@ -25,13 +25,13 @@ func TestRead(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	read, err := host.Read(path)
+	read, err := host.Read(os.ReadFile, path)
 	if err != nil || !slices.Equal(read.PassEnv, []string{"SSH_AUTH_SOCK", "AWS_*"}) {
 		t.Fatalf("got %+v, %v", read, err)
 	}
 
 	// A file that is there and cannot be read is not an empty configuration.
-	if _, err := host.Read(dir); !errors.Is(err, host.ErrInvalid) {
+	if _, err := host.Read(os.ReadFile, dir); !errors.Is(err, host.ErrInvalid) {
 		t.Fatalf("a directory: got %v, want an invalid configuration", err)
 	}
 }

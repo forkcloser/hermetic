@@ -5,10 +5,12 @@
 package textfile
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"sync"
 
 	xos "go.farcloser.world/xos"
 )
@@ -61,4 +63,46 @@ func Read(path string) ([]byte, error) {
 	}
 
 	return content, nil
+}
+
+// Snapshot reads each file once: what the first read of a path gave, its
+// content or its failure, is what every later read of that path gives.
+//
+// What is decided from several reads of a file is then decided from one state
+// of it, and that state is the one a record of the decision can name: a file
+// that changes while it is read twice would otherwise give a decision that no
+// state of it explains. A nil Snapshot reads the file each time, as [Read].
+type Snapshot struct {
+	mutex sync.Mutex
+	taken map[string]taken
+}
+
+// taken is what one read gave.
+type taken struct {
+	content []byte
+	err     error
+}
+
+// Read is [Read] for the first read of path, and what that one gave for every
+// other. The content is the caller's own to change.
+func (s *Snapshot) Read(path string) ([]byte, error) {
+	if s == nil {
+		return Read(path)
+	}
+
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+
+	had, read := s.taken[path]
+	if !read {
+		had.content, had.err = Read(path)
+
+		if s.taken == nil {
+			s.taken = map[string]taken{}
+		}
+
+		s.taken[path] = had
+	}
+
+	return bytes.Clone(had.content), had.err
 }
