@@ -10,7 +10,7 @@ require (
 	go.farcloser.world/toml v1.0.0-rc.1
 	go.farcloser.world/trust v0.2.0
 	go.farcloser.world/xhttp v0.2.0
-	go.farcloser.world/xos v1.0.0-rc.3
+	go.farcloser.world/xos v1.0.0-rc.4
 )
 
 require (
