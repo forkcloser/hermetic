@@ -172,6 +172,76 @@ opt-out.authenticity = "a test's file, signed by nobody"
 	return rigged
 }
 
+// A package with no version is the file at its address. When its publisher
+// serves another there, the refusal names a command that takes it: the package
+// alone, which has no version to be named with.
+func TestAReplacedFileWithNoVersionIsTakenByItsName(t *testing.T) {
+	t.Parallel()
+
+	rigged := artifactRig(t)
+	rigged.publisher.Set(
+		"/words/more.tar.gz",
+		releasetest.TarGz(t, releasetest.File{Name: "more.txt", Body: "one two"}),
+	)
+
+	const entry = "[artifacts.more]\n"
+
+	rigged.write(rigged.read(rigged.manifestPath()) + entry + `source = "` + rigged.publisher.URL +
+		`/words/more.tar.gz"` + "\nopt-out.authenticity = \"a test's file, signed by nobody\"\n")
+	rigged.must("lock")
+
+	// Described otherwise, the package is resolved again.
+	rigged.publisher.Set("/words/more.tar.gz", releasetest.TarGz(t, releasetest.File{Name: "more.txt", Body: "three"}))
+	rigged.write(strings.Replace(rigged.read(rigged.manifestPath()), entry, entry+"extract = true\n", 1))
+
+	const taking = "hermetic update --allow-replaced more"
+
+	refused := rigged.hermetic(rigged.environ(), "lock")
+	if refused.status != cli.ExitUnverified || !strings.HasSuffix(refused.stderr, taking+"\n") ||
+		strings.Contains(refused.stderr, "version") {
+		t.Fatalf("lock of a replaced file: %+v; want exit %d, naming %q and no version", refused,
+			cli.ExitUnverified, taking)
+	}
+
+	// It has no version to move to, and none to be named with.
+	for _, line := range [][]string{{"update", "more"}, {"update", "--allow-replaced", "more@1"}} {
+		if left := rigged.hermetic(rigged.environ(), line...); left.status != cli.ExitFailure ||
+			!strings.Contains(left.stderr, "more has no version") || !strings.Contains(left.stderr, taking) {
+			t.Errorf("%v: %+v; want it refused, naming %q", line, left, taking)
+		}
+	}
+
+	if took := rigged.hermetic(rigged.environ(), "update", "--allow-replaced", "more"); took.status != 0 {
+		t.Fatalf("%s: %+v", taking, took)
+	}
+
+	where := strings.TrimSpace(rigged.must("path", "more"))
+	if read := rigged.read(filepath.Join(where, "more.txt")); read != "three" {
+		t.Errorf("path more, after the file was taken: %s holds %q", where, read)
+	}
+
+	rigged.must("verify")
+
+	// Replaced again, with its entry as it was: nothing but the command says
+	// the file is to be resolved again.
+	rigged.publisher.Set("/words/more.tar.gz", releasetest.TarGz(t, releasetest.File{Name: "more.txt", Body: "five"}))
+
+	if changed := rigged.hermetic(rigged.environ(), "verify"); changed.status != cli.ExitUnverified {
+		t.Errorf("verify of a file replaced since: %+v; want exit %d", changed, cli.ExitUnverified)
+	}
+
+	if took := rigged.hermetic(rigged.environ(), "update", "--allow-replaced", "more"); took.status != 0 {
+		t.Fatalf("%s, its entry unchanged: %+v", taking, took)
+	}
+
+	where = strings.TrimSpace(rigged.must("path", "more"))
+	if read := rigged.read(filepath.Join(where, "more.txt")); read != "five" {
+		t.Errorf("path more, after the file was taken again: %s holds %q", where, read)
+	}
+
+	rigged.must("verify")
+}
+
 func TestAnArtifactIsUpdatedAsAToolIs(t *testing.T) {
 	t.Parallel()
 

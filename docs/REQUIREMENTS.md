@@ -259,7 +259,8 @@ already implies, asked before any typed name resolves to the project.
   one is named; a named version inside the cooldown is taken and said to be.
 - **U3** The cooldown has a default (three days) and overrides by source in the
   manifest. A downgrade needs `--allow-downgrade`. Other bytes at the version
-  locked need `--allow-replaced`, with the tool named.
+  locked need `--allow-replaced`, with the tool named; so do other bytes at the
+  address of a package with no version.
 - **U4** `outdated` shows what `update` would take, with ages, and changes nothing.
 - **U5** Registries, listed in the manifest and pinned by commit. *(later)*
 - **U6** A registry's pin that moves changes no package. *(later)*

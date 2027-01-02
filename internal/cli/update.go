@@ -27,8 +27,10 @@ type wanted struct {
 }
 
 // targets reads what an update names, "<name>" or "<name>@<version>"; every
-// tool and artifact of the manifest when it names none.
-func targets(named []string, from manifest.Manifest) ([]wanted, error) {
+// tool and artifact of the manifest when it names none. A package with no
+// version has none to move to: it is named only to take the file its source
+// serves now, which replaced says.
+func targets(named []string, from manifest.Manifest, replaced bool) ([]wanted, error) {
 	if len(named) == 0 {
 		var all []wanted
 
@@ -52,9 +54,9 @@ func targets(named []string, from manifest.Manifest) ([]wanted, error) {
 		switch {
 		case !found:
 			return nil, fmt.Errorf("%w: the project has no tool and no artifact named %s", ErrUnknown, name)
-		case entry.Version == "":
-			return nil, fmt.Errorf("%w: %s has no version: its source is one file, which nothing updates",
-				errNoVersion, name)
+		case entry.Version == "" && (version != "" || !replaced):
+			return nil, fmt.Errorf("%w: %s has no version: its source is one file, which nothing updates; "+
+				"to take the file it serves now: hermetic update --allow-replaced %s", errNoVersion, name, name)
 		}
 
 		if slices.ContainsFunc(asked, func(other wanted) bool { return other.name == name }) {
@@ -102,7 +104,7 @@ func (a App) update(ctx context.Context, arguments []string) error {
 		offlineFlag(set, &offline)
 		set.BoolVar(&downgrade, "allow-downgrade", false, "take a version older than the one locked")
 		set.BoolVar(&replaced, "allow-replaced", false,
-			"resolve the tools named again, and take a file their publisher replaced for the version locked")
+			"resolve the tools named again, and take a file their publisher replaced for what is locked")
 		set.BoolVar(&noCooldown, "no-cooldown", false, "take the latest version, however recent")
 		set.BoolVar(&acceptSigner, "accept-signer", false, "trust the workflow that now signs for the same source")
 	})
@@ -111,7 +113,7 @@ func (a App) update(ctx context.Context, arguments []string) error {
 	}
 
 	if err = errors.Join(
-		forTools("--allow-replaced", "<tool>@<version>…", replaced, named),
+		forTools("--allow-replaced", "<tool>[@<version>]…", replaced, named),
 		forTools("--accept-signer", "<tool>…", acceptSigner, named),
 	); err != nil {
 		return err
@@ -198,7 +200,7 @@ func (a App) updateLocked(ctx context.Context, opened session, named []string, s
 		return fmt.Errorf("%s: %w", opened.project.ManifestPath(), err)
 	}
 
-	asked, err := targets(named, from)
+	asked, err := targets(named, from, said.replaced)
 	if err != nil {
 		return err
 	}
@@ -211,13 +213,8 @@ func (a App) updateLocked(ctx context.Context, opened session, named []string, s
 		noCooldown: said.noCooldown, explicit: len(named) > 0, acceptSigner: said.acceptSigner,
 	}
 
-	for _, each := range asked {
-		run.allowed.Downgrade[each.name] = said.downgrade
-		run.allowed.Replaced[each.name] = said.replaced
-
-		if err = run.tool(ctx, each); err != nil {
-			return err
-		}
+	if err = run.decide(ctx, asked, said); err != nil {
+		return err
 	}
 
 	updated, err := manifest.Parse(run.content)
@@ -250,6 +247,27 @@ func (a App) updateLocked(ctx context.Context, opened session, named []string, s
 
 	for _, change := range run.changes {
 		a.sayf("%s\n", change)
+	}
+
+	return nil
+}
+
+// decide gives each package asked for what the flags allow it, and decides the
+// version of those that have one.
+func (u *updating) decide(ctx context.Context, asked []wanted, said updateFlags) error {
+	for _, each := range asked {
+		u.allowed.Downgrade[each.name] = said.downgrade
+		u.allowed.Replaced[each.name] = said.replaced
+
+		// A package with no version has none to move to: named, it is to
+		// take the file its source serves now, which locking does.
+		if entry, _, _ := u.from.Package(each.name); entry.Version == "" {
+			continue
+		}
+
+		if err := u.tool(ctx, each); err != nil {
+			return err
+		}
 	}
 
 	return nil

@@ -169,6 +169,14 @@ func (a Allowed) same(name, version, lockedVersion string, locked, resolved lock
 		return nil
 	}
 
+	// With no version the address is the same one, and the package is named
+	// alone: it has no version to be named with.
+	if version == "" {
+		return fmt.Errorf("%w: %s: %s serves %s, and %s is locked; to take the file it serves now: "+
+			"hermetic update --allow-replaced %s",
+			ErrReplaced, name, resolved.URL, resolved.Digest, locked.Digest, name)
+	}
+
 	served := fmt.Sprintf(
 		"%s serves %s, and %s is locked for that version",
 		resolved.URL,
