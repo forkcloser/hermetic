@@ -4,9 +4,14 @@
 package platform
 
 import (
+	"bytes"
+	"debug/elf"
 	"errors"
 	"fmt"
-	"path/filepath"
+	"io"
+	"io/fs"
+	"os"
+	"path"
 	"runtime"
 	"slices"
 	"strings"
@@ -63,14 +68,12 @@ func Host() (Platform, error) {
 	host := Platform{os: runtime.GOOS, arch: runtime.GOARCH}
 
 	if host.os == linux {
-		// musl's dynamic loader is installed under this name on every musl system,
-		// and on no other.
-		loaders, err := filepath.Glob("/lib/ld-musl-*.so.1")
+		musl, err := Musl("/")
 		if err != nil {
-			return Platform{}, fmt.Errorf("look for the musl loader: %w", err)
+			return Platform{}, err
 		}
 
-		host.musl = len(loaders) > 0
+		host.musl = musl
 	}
 
 	if !slices.Contains(All(), host) {
@@ -78,6 +81,89 @@ func Host() (Platform, error) {
 	}
 
 	return host, nil
+}
+
+const (
+	// shell is where a Linux system has its shell, a program linked against
+	// the system's own C library when it is linked against one.
+	shell = "bin/sh"
+	// Where each C library installs its dynamic loader.
+	muslLoaders  = "lib/ld-musl-*.so.1"
+	glibcLoaders = "lib*/ld-linux*.so.*"
+	// muslLoader is how the file of musl's loader is named.
+	muslLoader = "ld-musl-"
+	// longestLoader is the most that is read of the loader a program names: no
+	// path is longer.
+	longestLoader = 4096
+)
+
+// Musl reports whether the C library of the Linux system installed at root is
+// musl: the one its shell is linked against, so the one whose dynamic loader
+// /bin/sh asks for.
+//
+// Not the one whose loader is installed: Debian's and Ubuntu's musl package,
+// which musl-tools brings in to build for musl, installs musl's loader on a
+// system of glibc. A shell that asks for no loader, a static one, or that is
+// not read, leaves what is installed to say, and musl's loader with none of
+// glibc's is then a system of musl.
+func Musl(root string) (bool, error) {
+	system := os.DirFS(root)
+
+	if loader := interpreter(system, shell); loader != "" {
+		return strings.HasPrefix(path.Base(loader), muslLoader), nil
+	}
+
+	musls, err := fs.Glob(system, muslLoaders)
+	if err != nil {
+		return false, fmt.Errorf("look for the musl loader: %w", err)
+	}
+
+	glibcs, err := fs.Glob(system, glibcLoaders)
+	if err != nil {
+		return false, fmt.Errorf("look for the glibc loader: %w", err)
+	}
+
+	return len(musls) > 0 && len(glibcs) == 0, nil
+}
+
+// interpreter is the dynamic loader the program at a name of system asks for.
+// It is empty for a program that asks for none, and for a file that is no ELF
+// program or is not read.
+func interpreter(system fs.FS, name string) string {
+	file, err := system.Open(name)
+	if err != nil {
+		return ""
+	}
+
+	defer file.Close() //nolint:errcheck // read only: nothing to lose at close.
+
+	anywhere, seeks := file.(io.ReaderAt)
+	if !seeks {
+		return ""
+	}
+
+	program, err := elf.NewFile(anywhere)
+	if err != nil {
+		return ""
+	}
+
+	for _, segment := range program.Progs {
+		if segment.Type != elf.PT_INTERP {
+			continue
+		}
+
+		loader, err := io.ReadAll(io.LimitReader(segment.Open(), longestLoader))
+		if err != nil {
+			return ""
+		}
+
+		// A C string: it ends at its first zero byte.
+		loader, _, _ = bytes.Cut(loader, []byte{0})
+
+		return string(loader)
+	}
+
+	return ""
 }
 
 // OS is the platform's operating system, as Go names it.
