@@ -34,7 +34,16 @@ func ManifestPath(dir string) string {
 
 // Nearest is the closest directory at or above start that holds a manifest,
 // looking no further up than the repository start is in. None is [ErrNone].
+//
+// Above is by the directories themselves, not by the text of start: a working
+// directory entered through a link is named by that link, and what is above
+// the link's name is not what is above the directory.
 func Nearest(start string) (string, error) {
+	start, err := physical(start)
+	if err != nil {
+		return "", err
+	}
+
 	for dir := start; ; dir = filepath.Dir(dir) {
 		if exists(ManifestPath(dir)) {
 			return dir, nil

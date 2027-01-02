@@ -96,6 +96,47 @@ func TestFindTheNearestManifestInTheRepository(t *testing.T) {
 	}
 }
 
+// A working directory entered through a link is named by the link. What is
+// above it is what is above the directory: the project found is the one git
+// finds a repository for, in the same directory.
+func TestFindStartsFromTheDirectoryALinkLeadsTo(t *testing.T) {
+	t.Parallel()
+
+	files := newTree(t)
+	files.directory("repo", ".git")
+	files.manifest("repo")
+	files.directory("other", ".git")
+
+	for link, to := range map[string]string{
+		// Into a project, from outside it.
+		files.path("home", "api"): files.directory("repo", "services", "api"),
+		// Out of a project, into a repository that has none.
+		files.path("repo", "vendored"): files.directory("other", "src"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.Symlink(to, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	found, err := project.Find(files.path("home", "api"), "")
+	if err != nil || found.Dir != files.path("repo") {
+		t.Errorf("Find from a link into the project = %q, %v; want %s", found.Dir, err, files.path("repo"))
+	}
+
+	if found, err = project.Find(files.path("repo", "vendored"), ""); !errors.Is(err, project.ErrNone) {
+		t.Errorf("Find from a link out of the project = %q, %v; want ErrNone", found.Dir, err)
+	}
+
+	// A directory that is not there is not one with no project.
+	if _, err = project.Find(files.path("repo", "absent"), ""); err == nil || errors.Is(err, project.ErrNone) {
+		t.Errorf("Find from a directory that is not there = %v; want an error that is not ErrNone", err)
+	}
+}
+
 func TestFindStopsAtTheRepository(t *testing.T) {
 	t.Parallel()
 
