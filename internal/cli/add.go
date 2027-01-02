@@ -15,29 +15,6 @@ import (
 	"github.com/forkcloser/hermetic/internal/textfile"
 )
 
-// anywhere parses a command's arguments with its flags written before, between
-// or after the others, and returns those that are not flags.
-func (a App) anywhere(command string, arguments []string, define func(*flag.FlagSet)) ([]string, error) {
-	set := a.flagSet(command)
-	define(set)
-
-	var rest []string
-
-	for len(arguments) > 0 {
-		if err := set.Parse(arguments); err != nil {
-			return nil, errUsage
-		}
-
-		if set.NArg() == 0 {
-			break
-		}
-
-		rest, arguments = append(rest, set.Arg(0)), set.Args()[1:]
-	}
-
-	return rest, nil
-}
-
 // asked is what the command line of add says.
 type asked struct {
 	repository, version string
@@ -102,7 +79,7 @@ func (a App) readAdd(arguments []string) (asked, error) {
 
 	var bad error
 
-	rest, err := a.anywhere("add", arguments, func(set *flag.FlagSet) {
+	rest, err := a.flags("add", arguments, func(set *flag.FlagSet) {
 		set.StringVar(&read.name, "name", "", "the tool's name in the project")
 		set.StringVar(&read.signer, "signer", "", "a signing workflow trusted outside the repository")
 		set.Func("exclude", "a platform the tool is not for, and why: <platform>=<why>", func(value string) error {
