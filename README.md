@@ -284,6 +284,10 @@ What is there, and holds:
   `update` and `remove` change the manifest that has the package, which `list`
   and `show` name (`from`); a lock of an include that is stale makes the
   project stale.
+- **A manifest or a lock is at most 256 KiB**, each file of a project on its
+  own: they are read before anyone allowed the project, at every name typed
+  in its tree, and a longer one is refused unread. A project past that puts
+  packages in an include.
 - **An artifact is a file the project uses and hermetic never runs**: a test
   corpus, a source archive, a model. `[artifacts.<name>]` names its `source`, an
   https URL that may write `{version}`, `{major}` and `{tag}`, and whether to

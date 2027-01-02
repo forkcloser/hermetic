@@ -14,7 +14,14 @@ import (
 )
 
 // Most is the length of the longest file [Read] reads, in bytes.
-const Most = 16 << 20
+//
+// A manifest or a lock is decoded in a time that grows with the square of its
+// keys and tables (https://github.com/corecloser/go-toml/issues/147), so its
+// length is what bounds that time: a file of this length written to cost the
+// most is decoded in seconds, and by that square one of sixteen megabytes in
+// hours. The longest lock in use is a fifth of it, for fifteen tools on five
+// platforms, and a project past it has includes to put its packages in.
+const Most = 256 << 10
 
 var (
 	// ErrNotFile is the error for a path that leads to something other than a

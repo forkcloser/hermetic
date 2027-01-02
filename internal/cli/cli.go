@@ -707,8 +707,43 @@ func previousLock(within project.Project) (lockfile.Lock, error) {
 // replace writes a file whole: a reader sees the old content or the new, never a
 // part of either.
 func replace(path string, content []byte) error {
+	if err := fits(path, content); err != nil {
+		return err
+	}
+
 	if err := filesystem.WriteFile(path, content, lockMode); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
+	}
+
+	return nil
+}
+
+// written writes a project's manifest, when it changed, and its lock. The
+// manifest first: stopped between the two, the project is stale, which hermetic
+// lock resolves; the other way round, the lock would say what no manifest
+// decided. A lock too long to be written leaves the manifest as it is.
+func written(within project.Project, changed []byte, lock lockfile.Lock) error {
+	rendered := lock.Render()
+	if err := fits(within.LockPath(), rendered); err != nil {
+		return err
+	}
+
+	if changed != nil {
+		if err := replace(within.ManifestPath(), changed); err != nil {
+			return err
+		}
+	}
+
+	return replace(within.LockPath(), rendered)
+}
+
+// fits refuses a manifest or a lock longer than hermetic reads: written, it
+// would stop every command of its project, this one's next run among them.
+func fits(path string, content []byte) error {
+	if len(content) > textfile.Most {
+		return fmt.Errorf("%w: %s would hold %d bytes, and a manifest or a lock holds %d at most; "+
+			"a project this long has some of its packages in a manifest it includes",
+			textfile.ErrTooLong, path, len(content), textfile.Most)
 	}
 
 	return nil
