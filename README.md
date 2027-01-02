@@ -223,9 +223,11 @@ What is there, and holds:
   are refused together, with the one command that takes them. A release is as young
   as the last file replaced in it.
 - **A file replaced at the version locked is a decision.** A lock written again
-  for a version it already holds must find the bytes it recorded; other bytes,
-  evidence or not, are refused with the two digests, and taken by name alone
-  (`hermetic update --allow-replaced <tool>@<version>`).
+  for a version it already holds must find, for each platform, the bytes it
+  recorded, whatever address serves them now; other bytes, evidence or not,
+  are refused with the two digests, and taken by name alone
+  (`hermetic update --allow-replaced <tool>@<version>`). An entry edited to
+  take another file at the same version is that case too.
   A lock that is there and cannot be read stops `lock`, `add`, `update` and
   `remove`: taken for none, it would hold no file to its digest. Removed by
   hand, the lock is written from nothing.

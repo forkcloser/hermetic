@@ -11,6 +11,7 @@ import (
 	"github.com/forkcloser/hermetic/internal/github"
 	"github.com/forkcloser/hermetic/internal/lockfile"
 	"github.com/forkcloser/hermetic/internal/manifest"
+	"github.com/forkcloser/hermetic/internal/platform"
 	"github.com/forkcloser/hermetic/internal/releasetest"
 	"github.com/forkcloser/hermetic/internal/resolve"
 	"github.com/forkcloser/hermetic/internal/store"
@@ -345,5 +346,102 @@ func TestAFileReplacedAtTheVersionLockedNeedsADecision(t *testing.T) {
 		if err != nil || taken.Tools["fmt"].Assets[target].Digest == first {
 			t.Errorf("%s, allowed: %v", title, err)
 		}
+	}
+}
+
+// The file locked for a version is the one a lock written again must find for
+// a platform, whatever address serves it now: a publisher that puts other
+// bytes under another name of the release, or an entry that takes the version
+// from elsewhere, gives another file than the version that was locked.
+func TestAnotherFileOfTheVersionLockedUnderAnotherAddressNeedsADecision(t *testing.T) {
+	t.Parallel()
+
+	rigged := newDated(t, releasetest.Release{Tag: "v1.5.0", Published: at(1)})
+	file := "/" + forge + "/releases/download/v1.5.0/fmt"
+
+	locked, err := rigged.resolver.Lock(t.Context(), rigged.at(t, "1.5.0"), lockfile.Lock{}, resolve.Allowed{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	target := platformNamed(t, "linux/amd64")
+	first := locked.Tools["fmt"].Assets[target]
+
+	// from is the manifest whose entry takes the version from another address.
+	from := func(suffix string) manifest.Manifest {
+		moved := rigged.at(t, "1.5.0")
+		entry := moved.Tools["fmt"]
+		entry.Source += suffix
+		// A file that is not unpacked keeps its name.
+		entry.Provides = map[string]string{"fmt": "fmt" + suffix}
+		moved.Tools["fmt"] = entry
+
+		return moved
+	}
+
+	rigged.publisher.Set(file+"-renamed", []byte("fmt v1.5.0"))
+	rigged.publisher.Set(file+"-other", []byte("other bytes"))
+
+	same, err := rigged.resolver.Lock(t.Context(), from("-renamed"), locked, resolve.Allowed{})
+	if err != nil || same.Tools["fmt"].Assets[target].Digest != first.Digest {
+		t.Fatalf("the same bytes under another address: %v", err)
+	}
+
+	_, err = rigged.resolver.Lock(t.Context(), from("-other"), locked, resolve.Allowed{})
+	if !errors.Is(err, resolve.ErrReplaced) || !strings.Contains(err.Error(), first.Digest.String()) ||
+		!strings.Contains(err.Error(), "from "+first.URL+";") || !strings.Contains(err.Error(), file+"-other is ") ||
+		!strings.Contains(err.Error(), "hermetic update --allow-replaced fmt@1.5.0") {
+		t.Fatalf("other bytes under another address, at the version locked: got %v", err)
+	}
+
+	taken, err := rigged.resolver.Lock(t.Context(), from("-other"), locked,
+		resolve.Allowed{Replaced: map[string]bool{"fmt": true}})
+	if err != nil || taken.Tools["fmt"].Assets[target].Digest == first.Digest {
+		t.Errorf("allowed: %v", err)
+	}
+
+	// A platform the lock held no file for has none to be held to.
+	wider := from("-other")
+	wider.Platforms = []platform.Platform{platformNamed(t, "linux/arm64")}
+
+	if _, err := rigged.resolver.Lock(t.Context(), wider, locked, resolve.Allowed{}); err != nil {
+		t.Errorf("a platform the lock did not hold: %v", err)
+	}
+}
+
+// A package with no version is the file at its address: an entry edited to
+// another address takes another file, and no version was locked that a
+// decision could be made for.
+func TestAPackageWithNoVersionMovedToAnotherAddressIsAnotherFile(t *testing.T) {
+	t.Parallel()
+
+	rigged := newDated(t)
+	rigged.publisher.Set("/words/words.txt", []byte("words"))
+	rigged.publisher.Set("/words/others.txt", []byte("other words"))
+
+	at := func(file string) manifest.Manifest {
+		parsed, err := manifest.Parse([]byte(`schema = 1
+platforms = ["linux/amd64"]
+cooldown = { default = "0" }
+
+[artifacts.words]
+source = "` + rigged.publisher.URL + `/words/` + file + `"
+opt-out.authenticity = "not signed"
+`))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return parsed
+	}
+
+	locked, err := rigged.resolver.Lock(t.Context(), at("words.txt"), lockfile.Lock{}, resolve.Allowed{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	moved, err := rigged.resolver.Lock(t.Context(), at("others.txt"), locked, resolve.Allowed{})
+	if err != nil || moved.Artifacts["words"].Asset.Digest == locked.Artifacts["words"].Asset.Digest {
+		t.Errorf("an artifact with no version, moved to another address: %v", err)
 	}
 }

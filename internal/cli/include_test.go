@@ -402,9 +402,10 @@ func TestATypedNameFollowsWhatTheProjectIncludes(t *testing.T) {
 		}
 	}
 
-	// Another source in the include is a decision nobody allowed.
+	// Another source in the include is a decision nobody allowed. It serves
+	// the file that is locked: another file at that version stops lock.
 	rigged.publisher.Set("/moved/greet/v2.1.0/greet-"+rigged.host.OS()+"-"+rigged.host.Arch()+tooltest.Exe(),
-		tooltest.Program(t, "#!/bin/sh\necho greet moved\n"))
+		tooltest.Program(t, "#!/bin/sh\necho greet v2.1.0\n"))
 
 	moved := strings.Replace(rigged.tool("greet", "v2.1.0"), "/greet/{version}/", "/moved/greet/{version}/", 1)
 	pulled(rigged.header() + moved + rigged.tool("hello", "v3.0.0"))

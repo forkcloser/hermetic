@@ -37,7 +37,8 @@ var (
 	// names does not hold.
 	ErrUnverified = errors.New("nothing authenticates the tool")
 	// ErrReplaced is the error for a file that is not the one locked for the
-	// same version at the same address: its publisher serves another.
+	// same version, whatever address serves it; for a package with no
+	// version, the one locked at the same address.
 	ErrReplaced = errors.New("the file is not the one locked")
 	// ErrDescription is the error for an entry that does not describe what the
 	// publisher serves.
@@ -151,19 +152,36 @@ func (r Resolver) artifacts(
 	return nil
 }
 
-// same refuses a file resolved for the version the lock before held, from the
-// address it held it from, that is not the file it held: an entry described
-// otherwise is resolved again, and a publisher that has put another file there
-// since is not taken at its word, unless the package was named to take it.
+// same refuses a file resolved for the version the lock before held that is
+// not the file it held for the platform: an entry described otherwise is
+// resolved again, and a publisher that serves another file since is not taken
+// at its word, unless the package was named to take it. The address is no part
+// of it: other bytes under another name of the release, or from another
+// source, are as much another file.
+//
+// A package with no version is the file at its address, and nothing else says
+// what was locked: at another address it is another file by its entry's own
+// words, which no command takes for it.
 func (a Allowed) same(name, version, lockedVersion string, locked, resolved lockfile.Asset) error {
-	if a.Replaced[name] ||
-		lockedVersion != version || locked.URL != resolved.URL || locked.Digest == resolved.Digest {
+	// A platform the lock before held no file for has none to be held to.
+	if a.Replaced[name] || lockedVersion != version || locked.Digest.IsZero() || locked.Digest == resolved.Digest ||
+		(version == "" && locked.URL != resolved.URL) {
 		return nil
 	}
 
-	return fmt.Errorf("%w: %s %s: %s serves %s, and %s is locked for that version; "+
-		"to take the file it serves now: hermetic update --allow-replaced %s@%s",
-		ErrReplaced, name, version, resolved.URL, resolved.Digest, locked.Digest, name, version)
+	served := fmt.Sprintf(
+		"%s serves %s, and %s is locked for that version",
+		resolved.URL,
+		resolved.Digest,
+		locked.Digest,
+	)
+	if locked.URL != resolved.URL {
+		served = fmt.Sprintf("%s is %s, and the file locked for that version is %s from %s",
+			resolved.URL, resolved.Digest, locked.Digest, locked.URL)
+	}
+
+	return fmt.Errorf("%w: %s %s: %s; to take the file it serves now: hermetic update --allow-replaced %s@%s",
+		ErrReplaced, name, version, served, name, version)
 }
 
 // unresolved is a package the lock to write does not keep from the one before.
