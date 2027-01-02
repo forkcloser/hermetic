@@ -72,9 +72,10 @@ func (a App) env(ctx context.Context, arguments []string) error {
 	}
 
 	sealed := seal.Environment(rules, a.Environ, runtime.GOOS)
+	// Lists that hold nothing are written as lists, never as null.
 	report := envReport{
 		Schema: reportSchema, Set: map[string]string{}, Pass: []string{},
-		Unset: seal.Dropped(sealed, a.Environ, runtime.GOOS),
+		Unset: append([]string{}, seal.Dropped(sealed, a.Environ, runtime.GOOS)...),
 	}
 
 	for _, variable := range sealed {
