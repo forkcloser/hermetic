@@ -487,8 +487,8 @@ What is not there:
   signature: the key is not the release's to give. GitHub's own trust root is read for what GitHub
   states of a release, and not for the attestations of a private repository's
   workflows, which it also signs. Bundles are not kept, so nothing is verified
-  again offline: `verify` always reads the sources (`--refetch`, in the
-  requirements' words), has no `--offline`, and no `--changed <base>`.
+  again offline: `verify` always reads the sources, has no `--offline`, and
+  no `--changed <base>`.
 - The refresh of the trust root over TUF is tested for what fails it (a repository that cannot be
   read, metadata that does not hold); one that succeeds has no test of its own, and was run
   against sigstore's repository.

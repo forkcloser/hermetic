@@ -214,10 +214,10 @@ the platform's own variables (`HOME`, the `XDG_*_HOME` ones, `%AppData%`,
   repository. `<checkout>` is the project directory. The index hangs on
   it, since it holds paths into one working tree; a tool directory hangs on
   neither (D14). Outside a repository both are
-  the project directory. Each directory holds a `path` file naming what it stands
-  for. A clone that moves gets new keys and asks again. The location of the git
-  directory is the one thing a cloned repository cannot choose for itself; the
-  manifest's content and the remote URL both can be copied or written by it.
+  the project directory. A clone that moves gets new keys and asks again. The
+  location of the git directory is the one thing a cloned repository cannot
+  choose for itself; the manifest's content and the remote URL both can be
+  copied or written by it.
 
 Machine-written state (`approvals/`, `index/`, `uses`, `tools.json`) is
 versioned, never edited by hand, and replaced atomically, by `filesystem`: a
