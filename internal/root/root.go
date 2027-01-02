@@ -79,18 +79,28 @@ type Locations struct {
 	State string
 }
 
-// Read takes hermetic's settings from an environment, in the form of
-// [os.Environ]. It fails on a HERMETIC_ variable it does not know, on a value it
-// cannot use, and on a root where an earlier hermetic kept its files ([ErrLegacy]). platform is asked for the root's
-// locations only when the
-// environment names no root, which is an error when platform is nil; [Platform]
-// is the one of this process.
-func Read(environ []string, platform func() (Locations, error)) (Settings, error) {
-	var (
-		settings Settings
-		home     string
-		named    bool
-	)
+// Said is what an environment says with hermetic's variables, held to their
+// rules and to nothing of the file system: what [Read] makes its settings of,
+// and all that the launcher reads.
+type Said struct {
+	// Home is the directory [HomeVariable] names, cleaned, and Named whether
+	// the variable is set.
+	Home  string
+	Named bool
+	// Project is the directory named by [ProjectVariable], cleaned, or empty.
+	Project string
+	// Offline is whether [OfflineVariable] is set.
+	Offline bool
+	// GitHubToken is the value of [GitHubTokenVariable], or empty.
+	GitHubToken string
+}
+
+// Variables reads hermetic's variables from an environment, in the form of
+// [os.Environ]. It fails on a HERMETIC_ variable hermetic does not know and on a
+// value it cannot use: a directory that is not an absolute path, a switch that
+// is neither 1 nor 0.
+func Variables(environ []string) (Said, error) {
+	var said Said
 
 	for _, entry := range environ {
 		name, value, _ := strings.Cut(entry, "=")
@@ -100,29 +110,57 @@ func Read(environ []string, platform func() (Locations, error)) (Settings, error
 
 		switch name {
 		case HomeVariable:
-			home, named = value, true
+			said.Home, said.Named = value, true
 		case ProjectVariable:
 			if !filepath.IsAbs(value) {
-				return Settings{}, fmt.Errorf("%w: %s=%q is not an absolute path", ErrValue, name, value)
+				return Said{}, fmt.Errorf("%w: %s=%q is not an absolute path", ErrValue, name, value)
 			}
 
-			settings.Project = filepath.Clean(value)
+			said.Project = filepath.Clean(value)
 		case OfflineVariable:
 			switch value {
 			case "1":
-				settings.Offline = true
+				said.Offline = true
 			case "0", "":
+				said.Offline = false
 			default:
-				return Settings{}, fmt.Errorf("%w: %s=%q is neither 1 nor 0", ErrValue, name, value)
+				return Said{}, fmt.Errorf("%w: %s=%q is neither 1 nor 0", ErrValue, name, value)
 			}
 		case GitHubTokenVariable:
-			settings.GitHubToken = value
+			said.GitHubToken = value
 		default:
-			return Settings{}, fmt.Errorf("%w: %s (hermetic reads %s)", ErrUnknownVariable, name, known())
+			return Said{}, fmt.Errorf("%w: %s (hermetic reads %s)", ErrUnknownVariable, name, known())
 		}
 	}
 
-	if !named {
+	if !said.Named {
+		return said, nil
+	}
+
+	if !filepath.IsAbs(said.Home) {
+		return Said{}, fmt.Errorf("%w: %s=%q is not an absolute path; it names hermetic's root",
+			ErrValue, HomeVariable, said.Home)
+	}
+
+	said.Home = filepath.Clean(said.Home)
+
+	return said, nil
+}
+
+// Read takes hermetic's settings from an environment, in the form of
+// [os.Environ]. It fails as [Variables] does, and on a root where an earlier
+// hermetic kept its files ([ErrLegacy]). platform is asked for the root's
+// locations only when the environment names no root, which is an error when
+// platform is nil; [Platform] is the one of this process.
+func Read(environ []string, platform func() (Locations, error)) (Settings, error) {
+	said, err := Variables(environ)
+	if err != nil {
+		return Settings{}, err
+	}
+
+	settings := Settings{Project: said.Project, Offline: said.Offline, GitHubToken: said.GitHubToken}
+
+	if !said.Named {
 		found, err := under(platform)
 		if err != nil {
 			return Settings{}, err
@@ -133,17 +171,7 @@ func Read(environ []string, platform func() (Locations, error)) (Settings, error
 		return settings, found.refuseLegacy()
 	}
 
-	if !filepath.IsAbs(home) {
-		return Settings{}, fmt.Errorf(
-			"%w: %s=%q is not an absolute path; it names hermetic's root",
-			ErrValue,
-			HomeVariable,
-			home,
-		)
-	}
-
-	home = filepath.Clean(home)
-	settings.Root = Root{home: home, config: home, data: home, state: home, cache: home}
+	settings.Root = Root{home: said.Home, config: said.Home, data: said.Home, state: said.Home, cache: said.Home}
 
 	return settings, settings.Root.refuseLegacy()
 }

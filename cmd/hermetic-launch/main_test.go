@@ -24,6 +24,7 @@ func TestTheLauncherLinksLittle(t *testing.T) {
 		module + "internal/index":      true,
 		module + "internal/locate":     true,
 		module + "internal/location":   true,
+		module + "internal/root":       true,
 		module + "internal/run":        true,
 		module + "internal/seal":       true,
 		module + "internal/textfile":   true,
