@@ -11,6 +11,7 @@ import (
 
 	"github.com/forkcloser/hermetic/internal/cli"
 	"github.com/forkcloser/hermetic/internal/manifest"
+	"github.com/forkcloser/hermetic/internal/root"
 )
 
 // envSaid is what env --json writes.
@@ -73,6 +74,14 @@ func TestEnvWritesWhatSealsAShell(t *testing.T) {
 
 	if strings.Contains(asData.stdout, "secret") {
 		t.Errorf("env --json writes a value of the caller's:\n%s", asData.stdout)
+	}
+
+	// A caller with nothing to unset, as a sealed one is, is told of a list
+	// that holds nothing: a reader goes over it as over the two others. The
+	// root's variable alone is sealed on every system: HOME is not on Windows.
+	bare := rigged.hermetic([]string{root.HomeVariable + "=" + rigged.home}, "env", "--json")
+	if bare.status != 0 || !strings.Contains(bare.stdout, `"unset": []`) {
+		t.Errorf("env --json, nothing to unset: %+v", bare)
 	}
 
 	for _, refused := range [][]string{{"env", "--shell", "sh"}, {"env", "sh"}} {
