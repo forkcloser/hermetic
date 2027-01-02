@@ -46,6 +46,33 @@ func TestRead(t *testing.T) {
 	}
 }
 
+func TestVariables(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "home")
+	project := filepath.Join(t.TempDir(), "project")
+
+	said, err := root.Variables([]string{
+		root.HomeVariable + "=" + filepath.Join(home, "..", "home") + string(filepath.Separator),
+		root.ProjectVariable + "=" + project + string(filepath.Separator) + ".",
+		root.OfflineVariable + "=1",
+		root.OfflineVariable + "=0",
+		root.GitHubTokenVariable + "=a token",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := (root.Said{Home: home, Named: true, Project: project, GitHubToken: "a token"}); said != want {
+		t.Errorf("Variables = %+v, want %+v", said, want)
+	}
+
+	// No root named is not a root named by nothing.
+	if none, err := root.Variables([]string{"PATH=/usr/bin"}); err != nil || none != (root.Said{}) {
+		t.Errorf("Variables, with none of hermetic's = %+v, %v", none, err)
+	}
+}
+
 func TestReadDefaults(t *testing.T) {
 	t.Parallel()
 
@@ -81,6 +108,10 @@ func TestReadRefuses(t *testing.T) {
 
 			if _, err := root.Read(test.environ, nowhere); !errors.Is(err, test.want) {
 				t.Errorf("Read(%q) = %v, want %v", test.environ, err, test.want)
+			}
+
+			if _, err := root.Variables(test.environ); !errors.Is(err, test.want) {
+				t.Errorf("Variables(%q) = %v, want %v", test.environ, err, test.want)
 			}
 		})
 	}

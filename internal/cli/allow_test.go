@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"unicode"
@@ -14,6 +15,7 @@ import (
 	"github.com/forkcloser/hermetic/internal/cli"
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/platform"
+	"github.com/forkcloser/hermetic/internal/root"
 	"github.com/forkcloser/hermetic/internal/tooltest"
 )
 
@@ -191,6 +193,68 @@ func TestATypedNameRunsSealedOnceTheProjectIsAllowed(t *testing.T) {
 	missing := run(t, elsewhere, alone, typed)
 	if missing.status != cli.ExitNotFound || missing.stderr != "hermetic: command not found: greet\n" {
 		t.Errorf("the name, with nothing next: %+v", missing)
+	}
+}
+
+// The launcher answers a typed name alone once hermetic prepared it, so it
+// holds hermetic's variables to hermetic's rules itself: a call is not refused
+// the first time and run the next.
+func TestATypedNameHoldsHermeticsVariablesToTheirRules(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+	rigged.must("lock")
+
+	hermetic := installed(t)
+	links := filepath.Join(rigged.home, "bin")
+	typed := filepath.Join(links, "greet"+tooltest.Exe())
+
+	caller := rigged.environ("TOKEN=secret", "PATH="+links+basePath())
+	asked := append([]string{asHermetic + "=1"}, caller...)
+
+	if allowed := run(t, rigged.project, asked, hermetic, "allow"); allowed.status != 0 {
+		t.Fatalf("allow: %+v", allowed)
+	}
+
+	sealed := outcome{0, "MODE=plain WHERE=" + rigged.project + " GOFLAGS=unset TOKEN=secret SECRET=unset\n", ""}
+
+	if first := run(t, rigged.project, asked, typed); first != sealed {
+		t.Fatalf("the name, typed first: %+v; want %+v", first, sealed)
+	}
+
+	// From here nothing makes this binary be hermetic: a call that reached it
+	// would run the tests instead.
+	above, base := filepath.Split(rigged.project)
+
+	for _, refused := range []struct {
+		set, dir, says string
+	}{
+		{"HERMETIC_OFLINE=1", rigged.project, "HERMETIC_OFLINE"},
+		{root.OfflineVariable + "=yes", rigged.project, "neither 1 nor 0"},
+		{root.ProjectVariable + "=" + base, above, "not an absolute path"},
+		{root.ProjectVariable + "=", rigged.project, "not an absolute path"},
+		{root.HomeVariable + "=home", rigged.project, "not an absolute path"},
+	} {
+		got := run(t, refused.dir, append(slices.Clone(caller), refused.set), typed)
+		if got.status != cli.ExitFailure || got.stdout != "" || !strings.Contains(got.stderr, refused.says) ||
+			!strings.HasPrefix(got.stderr, "hermetic: ") {
+			t.Errorf("the name, typed with %s: %+v; want it refused, saying %q", refused.set, got, refused.says)
+		}
+	}
+
+	// The root is the same one however its path is spelt.
+	spelt := root.HomeVariable + "=" + rigged.home + string(filepath.Separator) + "." + string(filepath.Separator)
+	if same := run(t, rigged.project, append(slices.Clone(caller), spelt), typed); same != sealed {
+		t.Errorf("the name, typed with %s: %+v; want %+v", spelt, same, sealed)
+	}
+
+	if offline := run(
+		t,
+		rigged.project,
+		append(slices.Clone(caller), root.OfflineVariable+"=0"),
+		typed,
+	); offline != sealed {
+		t.Errorf("the name, typed with the network left on: %+v; want %+v", offline, sealed)
 	}
 }
 

@@ -21,6 +21,7 @@ import (
 
 	"github.com/forkcloser/hermetic/internal/index"
 	"github.com/forkcloser/hermetic/internal/locate"
+	"github.com/forkcloser/hermetic/internal/root"
 	"github.com/forkcloser/hermetic/internal/run"
 	"github.com/forkcloser/hermetic/internal/seal"
 )
@@ -28,10 +29,6 @@ import (
 const (
 	exitFailure  = 1
 	exitNotFound = 127
-
-	homeVariable    = "HERMETIC_HOME"
-	projectVariable = "HERMETIC_PROJECT"
-	offlineVariable = "HERMETIC_OFFLINE"
 
 	windows = "windows"
 	// extension is what the file of a program ends with on Windows.
@@ -58,6 +55,15 @@ func launch(argv, environ []string) int {
 		name = name[:cut]
 	}
 
+	// The variables are held to hermetic's rules here too: a call this launcher
+	// answers alone must not take what hermetic would have refused.
+	said, err := root.Variables(environ)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "hermetic: %v\n", err)
+
+		return exitFailure
+	}
+
 	// What a launcher that stood aside said of the name, when it is this file
 	// it handed over to. A launcher that cannot say its own file takes nothing.
 	self, _ := os.Executable()
@@ -68,7 +74,7 @@ func launch(argv, environ []string) int {
 		return provided(tools, record, name, argv, environ)
 	}
 
-	root, err := belonging()
+	held, err := belonging()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "hermetic: %s: %v; to repair: hermetic allow\n", name, err)
 
@@ -77,26 +83,26 @@ func launch(argv, environ []string) int {
 
 	command := append([]string{name}, argv[1:]...)
 
-	entry, state := prepared(root, name, environ)
+	entry, state := prepared(held, name, said)
 
 	// A name no project runs here is the global manifest's to run, and what the
 	// project said of standing aside is said all the same.
-	said := ""
+	aside := ""
 	if state == through {
-		said = entry.Says
-		entry, state = global(root, name, environ)
+		aside = entry.Says
+		entry, state = global(held, name, said)
 	}
 
 	// Hermetic, when it is asked, says it itself.
-	if said != "" && state != stale {
-		fmt.Fprintln(os.Stderr, said)
+	if aside != "" && state != stale {
+		fmt.Fprintln(os.Stderr, aside)
 	}
 
 	switch state {
 	case fresh:
-		return replay(entry, command, environ)
+		return replay(entry, command, environ, said.Offline)
 	case through:
-		next, err := run.After(name, root.Links, environ)
+		next, err := run.After(name, held.Links, environ)
 		if err != nil {
 			return status(err)
 		}
@@ -107,16 +113,16 @@ func launch(argv, environ []string) int {
 	default:
 		// With the links directory the name was called through, which is not
 		// the one of the root hermetic reads when the caller names another.
-		asked := append([]string{"hermetic", "launch", "--after", root.Links, name, "--"}, argv[1:]...)
+		asked := append([]string{"hermetic", "launch", "--after", held.Links, name, "--"}, argv[1:]...)
 
-		return status(run.File(root.Hermetic, asked, environ))
+		return status(run.File(held.Hermetic, asked, environ))
 	}
 }
 
 // replay runs a command as the entry of its name says: under the name the
 // project writes, with the project's locations made, in the sealed environment
 // or, for a tool that runs unsealed, in the caller's.
-func replay(entry index.Entry, command, environ []string) int {
+func replay(entry index.Entry, command, environ []string, offline bool) int {
 	command[0] = entry.Name
 
 	for _, each := range entry.Locations {
@@ -133,7 +139,7 @@ func replay(entry index.Entry, command, environ []string) int {
 		return status(run.In(rules.Tools, command, seal.Unsealed(rules, environ, runtime.GOOS)))
 	}
 
-	rules.Offline = value(environ, offlineVariable) == "1"
+	rules.Offline = offline
 
 	return status(run.Command(command, seal.Strings(seal.Environment(rules, environ, runtime.GOOS))))
 }
@@ -220,13 +226,13 @@ const (
 
 // prepared is what hermetic last wrote for a name in the project of this
 // process, when it can still be relied on.
-func prepared(root index.Root, name string, environ []string) (index.Entry, int) {
+func prepared(held index.Root, name string, said root.Said) (index.Entry, int) {
 	// A caller that names another root is answered by that root's own records.
-	if value(environ, homeVariable) != root.Home {
+	if said.Home != held.Home {
 		return index.Entry{}, stale
 	}
 
-	project := value(environ, projectVariable)
+	project := said.Project
 
 	if project == "" {
 		dir, err := os.Getwd()
@@ -249,7 +255,7 @@ func prepared(root index.Root, name string, environ []string) (index.Entry, int)
 		return index.Entry{}, stale
 	}
 
-	path, err := index.Path(root.State, repository, project, name)
+	path, err := index.Path(held.State, repository, project, name)
 	if err != nil {
 		return index.Entry{}, stale
 	}
@@ -259,25 +265,25 @@ func prepared(root index.Root, name string, environ []string) (index.Entry, int)
 
 // global is what hermetic last wrote for a name in the root's global manifest,
 // when it can still be relied on.
-func global(root index.Root, name string, environ []string) (index.Entry, int) {
+func global(held index.Root, name string, said root.Said) (index.Entry, int) {
 	// A process that names its project sees that project alone: nothing of
 	// the global manifest is in a sealed environment, which always names one.
-	if root.Global == "" || value(environ, projectVariable) != "" {
+	if held.Global == "" || said.Project != "" {
 		return index.Entry{}, through
 	}
 
-	if _, err := os.Lstat(root.Global); err != nil {
+	if _, err := os.Lstat(held.Global); err != nil {
 		return index.Entry{}, through
 	}
 
 	// Hermetic records the manifest under its directory as the system
 	// resolves it, as it does a project.
-	dir, err := filepath.EvalSymlinks(filepath.Dir(root.Global))
+	dir, err := filepath.EvalSymlinks(filepath.Dir(held.Global))
 	if err != nil {
 		return index.Entry{}, stale
 	}
 
-	path, err := index.Path(root.State, dir, dir, name)
+	path, err := index.Path(held.State, dir, dir, name)
 	if err != nil {
 		return index.Entry{}, stale
 	}
@@ -317,18 +323,4 @@ func status(err error) int {
 	}
 
 	return exitFailure
-}
-
-// value is the value of a variable in an environment, the last when it is set
-// more than once.
-func value(environ []string, name string) string {
-	found := ""
-
-	for _, entry := range environ {
-		if key, rest, cut := strings.Cut(entry, "="); cut && key == name {
-			found = rest
-		}
-	}
-
-	return found
 }
