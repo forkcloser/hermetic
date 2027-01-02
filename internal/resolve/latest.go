@@ -29,6 +29,15 @@ type Latest struct {
 	// Waiting is the latest version for general use that is later still and
 	// inside the cooldown; nil when there is none.
 	Waiting *Published
+	// Later is the latest version that is later than the one the tool is at
+	// and, like it, not for general use: a pre-release by its name or by its
+	// publisher's word. It is past the cooldown, or has no date: its Since is
+	// then the zero time. It is set when nothing is taken and nothing waits,
+	// and is never taken: whoever is at such a version names the next one.
+	Later *Published
+	// LaterWaiting is to Later what Waiting is to Take: the latest such
+	// version that is later still and inside the cooldown.
+	LaterWaiting *Published
 }
 
 // ErrUndated is the error for a later version whose age nothing tells, under
@@ -73,9 +82,12 @@ func (r Resolver) Latest(
 		latest       Latest
 		take, behind = current, current
 		now          = r.now()
+		ahead        = earlyFrom(current)
 	)
 
 	for _, release := range releases {
+		ahead.see(entry, release.Tag, release.Prerelease, release.Since, now.Sub(release.Since) < cooldown)
+
 		written, isVersion := entry.VersionOf(release.Tag)
 		parsed, isOrdered := version.Parse(written)
 
@@ -98,7 +110,57 @@ func (r Resolver) Latest(
 		latest.Waiting = nil
 	}
 
+	latest.Later, latest.LaterWaiting = ahead.told(latest)
+
 	return latest, nil
+}
+
+// early is what the versions a publisher lists say to a tool at a version that
+// is not for general use: whether it is at one, by its name or by the mark of
+// its own release, and the latest later ones of that kind, past the cooldown
+// and inside it.
+type early struct {
+	is                 bool
+	from, last, behind version.Version
+	passed, held       *Published
+}
+
+// earlyFrom is what a tool at the version current starts from.
+func earlyFrom(current version.Version) early {
+	return early{is: !current.Stable(), from: current, last: current, behind: current}
+}
+
+// see takes one listed version: the tag it is listed under, whether its
+// publisher marked it a pre-release, since when it is published, and whether
+// that is inside the cooldown.
+func (e *early) see(entry manifest.Tool, tag string, marked bool, since time.Time, young bool) {
+	written, isVersion := entry.VersionOf(tag)
+	parsed, isOrdered := version.Parse(written)
+
+	switch {
+	case !isVersion || !isOrdered || !parsed.Comparable(e.from) || (!marked && parsed.Stable()):
+	case written == entry.Version:
+		e.is = true
+	case !young && parsed.Compare(e.last) > 0:
+		e.passed, e.last = &Published{Version: written, Since: since}, parsed
+	case young && parsed.Compare(e.behind) > 0:
+		e.held, e.behind = &Published{Version: written, Since: since}, parsed
+	}
+}
+
+// told is the versions such a tool is told of, the one past the cooldown and
+// the one that waits later still: none when it is at a version for general
+// use, or when one is taken or waits.
+func (e *early) told(latest Latest) (later, waiting *Published) {
+	if !e.is || latest.Take != nil || latest.Waiting != nil {
+		return nil, nil
+	}
+
+	if e.behind.Compare(e.last) <= 0 {
+		return e.passed, nil
+	}
+
+	return e.passed, e.held
 }
 
 // tagged is [Resolver.Latest] for a tool whose versions are a repository's tags.
@@ -117,9 +179,13 @@ func (r Resolver) tagged(
 	var (
 		latest Latest
 		take   = current
+		ahead  = earlyFrom(current)
 	)
 
 	for _, tag := range tags {
+		// A tag has no date: what it is told of says so under a cooldown.
+		ahead.see(entry, tag, false, time.Time{}, false)
+
 		written, isVersion := entry.VersionOf(tag)
 		parsed, isOrdered := version.Parse(written)
 
@@ -127,6 +193,8 @@ func (r Resolver) tagged(
 			latest.Take, take = &Published{Version: written}, parsed
 		}
 	}
+
+	latest.Later, _ = ahead.told(latest)
 
 	if latest.Take != nil && cooldown > 0 {
 		return Latest{}, fmt.Errorf(
