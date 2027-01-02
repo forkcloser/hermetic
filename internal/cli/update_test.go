@@ -241,6 +241,61 @@ func TestUpdateWritesNothingWhenItFails(t *testing.T) {
 	}
 }
 
+// A tool at a date is told of the latest later one that is past the cooldown,
+// with the command that takes it, and of the one inside it with no command:
+// taking a version by name gives the cooldown up.
+func TestALaterDateInsideTheCooldownIsSaidAndNotNamed(t *testing.T) {
+	t.Parallel()
+
+	rigged := releasedRig(t)
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rigged.publisher.Publish(t, greetRepository,
+		releasetest.Release{Tag: "v2026-12-01", Published: march(19)},
+		releasetest.Release{Tag: "v2026-11-01", Published: march(10)},
+		releasetest.Release{Tag: "v2026-10-01", Published: march(1)},
+	)
+	rigged.publisher.Set(
+		"/"+greetRepository+"/releases/download/v2026-10-01/greet-"+host.OS()+"-"+host.Arch()+tooltest.Exe(),
+		tooltest.Program(t, "#!/bin/sh\necho greet 2026-10-01\n"),
+	)
+	rigged.write(strings.Replace(rigged.read(rigged.manifestPath()), `version = "1.0.0"`, `version = "2026-10-01"`, 1))
+	rigged.must("lock")
+
+	before := rigged.read(rigged.manifestPath())
+
+	const told = "greet 2026-10-01 is not for general use (a pre-release, by its name or its publisher's word), " +
+		"and no later version is: an update takes none. 2026-11-01 is later; to take it: " +
+		"hermetic update greet@2026-11-01. 2026-12-01 is later, published 24 hours ago, inside the cooldown of " +
+		"3 days until 2026-03-22T12:00:00Z"
+
+	if got := rigged.must("outdated"); got != told+"\n" {
+		t.Errorf("outdated: %q; want %q", got, told)
+	}
+
+	ran := rigged.hermetic(rigged.environ(), "update")
+	if ran.status != 0 || ran.stdout != "" || !strings.Contains(ran.stderr, told) ||
+		rigged.read(rigged.manifestPath()) != before {
+		t.Errorf("update: %+v; want nothing taken, and %q", ran, told)
+	}
+
+	// With the one past the cooldown gone, the one inside it is named by no
+	// command.
+	rigged.publisher.Publish(t, greetRepository,
+		releasetest.Release{Tag: "v2026-12-01", Published: march(19)},
+		releasetest.Release{Tag: "v2026-10-01", Published: march(1)},
+	)
+
+	if got := rigged.must("outdated"); strings.Contains(got, "hermetic update") ||
+		!strings.Contains(got, "takes none. 2026-12-01 is later, published 24 hours ago, inside the cooldown") {
+		t.Errorf("outdated, every later one inside the cooldown: %q", got)
+	}
+}
+
 func TestOutdated(t *testing.T) {
 	t.Parallel()
 

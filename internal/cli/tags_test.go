@@ -93,3 +93,76 @@ func TestVersionsAreListedFromARepositorysTags(t *testing.T) {
 		t.Errorf("versions that name no repository: %+v", invalid)
 	}
 }
+
+// A tool at a version hermetic reads as a pre-release, a date here, is not
+// told it is at the latest while a later one is tagged: update and outdated
+// name it, and the command that takes it.
+func TestAToolAtADateIsToldOfTheNextOne(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+
+	host, err := platform.Host()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rigged.publisher.Set("/repos/acme/greet/tags",
+		[]byte(`[{"name":"v2026-12-01"},{"name":"v2026-11-01"},{"name":"v2026-10-01"},{"name":"v2025-01-01"}]`))
+
+	for _, dated := range []string{"v2026-10-01", "v2026-12-01"} {
+		rigged.publisher.Set("/greet/"+dated+"/greet-"+host.OS()+"-"+host.Arch()+tooltest.Exe(),
+			tooltest.Program(t, "#!/bin/sh\necho greet "+dated+"\n"))
+	}
+
+	rigged.manifest("version = \"v2026-10-01\"\nversions = { github-tags = \"acme/greet\" }")
+	rigged.must("lock")
+
+	const told = "greet v2026-10-01 is not for general use (a pre-release, by its name or its publisher's word), " +
+		"and no later version is: an update takes none. v2026-12-01 is later; to take it: " +
+		"hermetic update greet@v2026-12-01"
+
+	if got := rigged.must("outdated"); got != told+"\n" {
+		t.Errorf("outdated: %q; want %q", got, told)
+	}
+
+	for _, arguments := range [][]string{{"update"}, {"update", "greet"}} {
+		ran := rigged.hermetic(rigged.environ(), arguments...)
+		if ran.status != 0 || ran.stdout != "" || !strings.Contains(ran.stderr, told) {
+			t.Errorf("%v: %+v; want nothing taken, and %q", arguments, ran, told)
+		}
+	}
+
+	// Under a cooldown the command that takes it gives the cooldown up, and a
+	// tag has no date: that is said with the command.
+	written := filepath.Join(rigged.project, manifest.Directory, manifest.File)
+
+	content, err := os.ReadFile(written)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cooled := strings.Replace(string(content), `default = "0"`, `default = "3d"`, 1)
+	if err := os.WriteFile(written, []byte(cooled), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	const undated = "v2026-12-01 is later, and nothing dates it, so the cooldown of 3 days cannot be checked; " +
+		"to take it: hermetic update greet@v2026-12-01\n"
+
+	if got := rigged.must("outdated"); !strings.HasSuffix(got, undated) {
+		t.Errorf("outdated, under a cooldown: %q; want it to end %q", got, undated)
+	}
+
+	if err := os.WriteFile(written, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := rigged.must("update", "greet@v2026-12-01"); got != "greet v2026-10-01 → v2026-12-01\n" {
+		t.Errorf("update, with the version named: %q", got)
+	}
+
+	if got := rigged.must("outdated"); got != "greet v2026-12-01 is the latest\n" {
+		t.Errorf("outdated, once at the last date: %q", got)
+	}
+}

@@ -294,10 +294,51 @@ func (u *updating) latest(
 		// Nothing newer, and its signer is still asked about.
 		return entry.Version, false, nil
 	default:
-		u.app.report(fmt.Sprintf("%s %s is the latest", name, entry.Version))
+		u.app.report(atLatest(name, entry.Version, latest, effective, u.resolver))
 
 		return "", false, nil
 	}
+}
+
+// atLatest is what is said of a tool no update moves. One at a version that
+// is not for general use is not told it is at the latest while a later one of
+// that kind is released: an update takes versions for general use alone, and
+// hermetic reads as a pre-release what a publisher may mean as a date or a
+// revision (2026-10-01, 1.2.3-1).
+//
+// The later one is held to the cooldown as one an update takes is: the command
+// that takes a version by name gives the cooldown up. One inside it is said
+// with its age and no command, and one nothing dates is said to be so.
+func atLatest(name, current string, latest resolve.Latest, cooldown time.Duration, resolver resolve.Resolver) string {
+	if latest.Later == nil && latest.LaterWaiting == nil {
+		return fmt.Sprintf("%s %s is the latest", name, current)
+	}
+
+	said := fmt.Sprintf("%s %s is not for general use (a pre-release, by its name or its publisher's word), "+
+		"and no later version is: an update takes none.", name, current)
+
+	if later := latest.Later; later != nil {
+		undated := ""
+		if later.Since.IsZero() && cooldown > 0 {
+			undated = fmt.Sprintf(", and nothing dates it, so the cooldown of %s cannot be checked",
+				resolve.Period(cooldown))
+		}
+
+		said += fmt.Sprintf(" %s is later%s; to take it: hermetic update %s@%s",
+			later.Version, undated, name, later.Version)
+	}
+
+	if held := latest.LaterWaiting; held != nil {
+		if latest.Later != nil {
+			said += "."
+		}
+
+		said += fmt.Sprintf(" %s is later, published %s ago, inside the cooldown of %s until %s",
+			held.Version, resolve.Period(resolver.Age(held.Since)), resolve.Period(cooldown),
+			held.Since.Add(cooldown).UTC().Format(time.RFC3339))
+	}
+
+	return said
 }
 
 // tool decides the version one tool is updated to, and writes it in the
@@ -495,7 +536,7 @@ func (a App) outdatedIn(
 
 		switch {
 		case latest.Take == nil:
-			a.sayf("%s %s is the latest%s\n", name, entry.Version, whose)
+			a.sayf("%s%s\n", atLatest(name, entry.Version, latest, cooldown, resolver), whose)
 		case latest.Take.Since.IsZero():
 			a.sayf("%s %s → %s%s\n", name, entry.Version, latest.Take.Version, whose)
 		default:

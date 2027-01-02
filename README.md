@@ -520,7 +520,12 @@ What is not there:
   condition. Tags are read through GitHub's API, which has neither a
   hybrid key exchange nor a long curve: the project settles for `tls-legacy`
   with `api.github.com`, and with no other host for it. Versions are
-  ordered when they are numbers and dots, with a pre-release after a dash. One
+  ordered when they are numbers and dots, with a pre-release after a dash: a
+  date (`2026-10-01`) and a revision (`1.2.3-1`) are read as pre-releases.
+  `update` takes no pre-release, by its name or by its publisher's word. For
+  a tool at one, with nothing later for general use, `update` and `outdated`
+  name the latest later one that is past the cooldown, which is taken by name
+  (`update <name>@<version>`), and say of one inside it how old it is. One
   with a word among its numbers, between dots (`2.56.1.windows.1`) or against a
   number (`10.6p2`, `1.27rc1`), is ordered against those with the same word at
   the same place, and moves among them alone: `10.6p1` to `10.7p1`, and never
