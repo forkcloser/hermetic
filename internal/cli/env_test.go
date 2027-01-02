@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -83,9 +84,9 @@ func TestEnvWritesWhatSealsAShell(t *testing.T) {
 
 	// No shell of Windows is known to evaluate what env writes into the seal.
 	if runtime.GOOS == "windows" {
-		if none := rigged.hermetic(caller, "env"); none.status != cli.ExitFailure || none.stdout != "" ||
+		if none := rigged.hermetic(caller, "env"); none.status != cli.ExitFailure || none.stdout != "(exit 1)\n" ||
 			!strings.Contains(none.stderr, "--json") {
-			t.Errorf("env, on Windows: %+v; want it refused, and --json named", none)
+			t.Errorf("env, on Windows: %+v; want it refused, a line that fails written, and --json named", none)
 		}
 
 		return
@@ -142,6 +143,125 @@ func TestAShellThatEvaluatesEnvIsSealed(t *testing.T) {
 	want := "MODE=it's \\ plain WHERE=" + rigged.project + " GOFLAGS=unset TOKEN=secret SECRET=unset\n"
 	if evaluated.status != 0 || evaluated.stdout != want {
 		t.Errorf("greet, in a shell that evaluated env: %+v; want %q", evaluated, want)
+	}
+}
+
+// A shell that evaluates what a failed env wrote fails as env did. Nothing
+// written is a success there: the shell would go on, under set -e too, with
+// the environment it had.
+func TestAShellThatEvaluatesAFailedEnvFails(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("the shell this test evaluates in is sh")
+	}
+
+	// A project with no lock has nothing env can seal with.
+	rigged := newRig(t)
+	caller := rigged.environ("PATH=/usr/bin:/bin", asHermetic+"=1")
+
+	for _, failing := range []struct {
+		arguments []string
+		status    int
+	}{
+		{arguments: []string{"env"}, status: cli.ExitStale},
+		{arguments: []string{"env", "--offline", "sh"}, status: cli.ExitUsage},
+	} {
+		written := rigged.hermetic(caller, failing.arguments...)
+		if want := fmt.Sprintf("(exit %d)\n", failing.status); written.status != failing.status ||
+			written.stdout != want || written.stderr == "" {
+			t.Errorf("%v: %+v; want status %d, %q written, and the failure said", failing.arguments, written,
+				failing.status, want)
+		}
+	}
+
+	// What reads data reads the status, and no line of a shell's, wherever
+	// the command line says it and whatever else of it cannot be read.
+	for _, asData := range [][]string{
+		{"env", "--json"},
+		{"env", "-json=true", "--offline"},
+		{"env", "--bogus", "--json"},
+		{"env", "--json", "sh"},
+		{"env", "sh", "--json"},
+		{"env", "--json=false", "--json"},
+		{"env", "--json", "--json=false", "-json=1"},
+	} {
+		if written := rigged.hermetic(caller, asData...); written.status == 0 || written.stdout != "" {
+			t.Errorf("%v: %+v; want a failure and nothing written", asData, written)
+		}
+	}
+
+	// Saying that data is not asked for is not asking for it, and the last
+	// word said is the one that counts, as where the flags are read.
+	for _, asWords := range [][]string{
+		{"env", "--json=false"},
+		{"env", "--json", "--json=false"},
+		{"env", "-json", "-json=f"},
+		{"env", "--json=true", "--json=0"},
+		{"env", "--json", "--offline", "--json=false"},
+		{"env", "--json=false", "--", "--json"},
+	} {
+		written := rigged.hermetic(caller, asWords...)
+		if written.status == 0 || written.stdout != fmt.Sprintf("(exit %d)\n", written.status) {
+			t.Errorf("%v: %+v; want a failure, and the shell's line with its status", asWords, written)
+		}
+	}
+
+	// README's two forms. Under -e the one step stops the shell; without it,
+	// its status is env's. The second form stops with or without -e.
+	const twoCommands = `sealed="$("$1" env)" || exit; eval "$sealed"; echo sealed`
+
+	for _, form := range []struct {
+		flags, script string
+	}{
+		{"-c", `eval "$("$1" env)" && echo sealed`},
+		{"-ec", `eval "$("$1" env)"; echo sealed`},
+		{"-c", twoCommands},
+		{"-ec", twoCommands},
+	} {
+		evaluated := run(t, rigged.project, caller, "/bin/sh", form.flags, form.script, "sh", os.Args[0])
+		if evaluated.status != cli.ExitStale || evaluated.stdout != "" {
+			t.Errorf("sh %s %s: %+v; want status %d and nothing run", form.flags, form.script, evaluated,
+				cli.ExitStale)
+		}
+	}
+
+	// Where no hermetic is, nothing writes the line: the one step goes on,
+	// which README says, and the second form stops.
+	absent := filepath.Join(t.TempDir(), "hermetic")
+
+	for _, flags := range []string{"-c", "-ec"} {
+		evaluated := run(t, rigged.project, caller, "/bin/sh", flags, twoCommands, "sh", absent)
+		if evaluated.status == 0 || evaluated.stdout != "" {
+			t.Errorf("sh %s %s, with no hermetic: %+v; want a failure and nothing run", flags, twoCommands, evaluated)
+		}
+	}
+
+	// A shell whose directory is gone, or closed to it: where hermetic cannot
+	// name its working directory it fails before it reads its command, and
+	// where it can, for want of a project.
+	// A shell asked for data there writes no line of a shell's either.
+	for title, lose := range map[string]string{"removed": `rmdir "$2"`, "closed": `chmod 000 .. .`} {
+		for _, then := range []string{`eval "$("$1" env)"`, `"$1" env --json`} {
+			parent := filepath.Join(t.TempDir(), "parent")
+			lost := filepath.Join(parent, "lost")
+
+			if err := os.MkdirAll(lost, 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			// What the test's directory is removed through.
+			t.Cleanup(func() {
+				_ = os.Chmod(parent, 0o755)
+				_ = os.Chmod(lost, 0o755)
+			})
+
+			evaluated := run(t, lost, caller, "/bin/sh", "-ec", lose+"; "+then+"; echo sealed", "sh", os.Args[0], lost)
+			if evaluated.status == 0 || evaluated.stdout != "" {
+				t.Errorf("a directory %s, then %s: %+v; want a failure and nothing written or run", title, then,
+					evaluated)
+			}
+		}
 	}
 }
 

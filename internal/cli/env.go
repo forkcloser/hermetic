@@ -39,6 +39,7 @@ type envReport struct {
 // env writes what turns the environment of the POSIX shell that evaluates it
 // into the project's sealed one: the variables to unset, and those to set.
 // What the seal passes from the caller is left as it is, and never written.
+// When it fails, [App.Run] writes the line that fails that shell.
 func (a App) env(ctx context.Context, arguments []string) error {
 	asJSON, offline := false, false
 
