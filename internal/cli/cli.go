@@ -427,13 +427,41 @@ func (a App) flagSet(command string) *flag.FlagSet {
 	return set
 }
 
-// flags parses a command's arguments, and returns those that are not flags.
+// flags parses a command's arguments with its flags written before, between or
+// after the others, and returns those that are not flags. After "--" nothing
+// is a flag.
 func (a App) flags(command string, arguments []string, define func(*flag.FlagSet)) ([]string, error) {
 	set := a.flagSet(command)
 
 	if define != nil {
 		define(set)
 	}
+
+	var rest []string
+
+	for len(arguments) > 0 {
+		if err := set.Parse(arguments); err != nil {
+			return nil, errUsage
+		}
+
+		// The parser stops at the first argument that is no flag, and says
+		// nothing of a "--" it passed on its way there.
+		if read := len(arguments) - set.NArg(); set.NArg() == 0 || (read > 0 && arguments[read-1] == "--") {
+			return append(rest, set.Args()...), nil
+		}
+
+		rest, arguments = append(rest, set.Arg(0)), set.Args()[1:]
+	}
+
+	return rest, nil
+}
+
+// leading parses the flags written before a command's other arguments, and
+// returns those, whatever they are: what follows the first is another
+// program's command line, whose flags are its own.
+func (a App) leading(command string, arguments []string, define func(*flag.FlagSet)) ([]string, error) {
+	set := a.flagSet(command)
+	define(set)
 
 	if err := set.Parse(arguments); err != nil {
 		return nil, errUsage
@@ -812,7 +840,7 @@ func (a App) install(ctx context.Context, arguments []string) error {
 func (a App) exec(ctx context.Context, arguments []string) error {
 	explain, offline := false, false
 
-	command, err := a.flags("exec", arguments, func(set *flag.FlagSet) {
+	command, err := a.leading("exec", arguments, func(set *flag.FlagSet) {
 		offlineFlag(set, &offline)
 		set.BoolVar(&explain, "explain", false, "list each variable and the layer that let it in")
 	})
