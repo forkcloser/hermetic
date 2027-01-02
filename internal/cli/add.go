@@ -385,12 +385,7 @@ func locked(
 		return manifest.Manifest{}, err
 	}
 
-	// The manifest first, as update does.
-	if err = replace(opened.project.ManifestPath(), changed); err != nil {
-		return manifest.Manifest{}, err
-	}
-
-	return updated, replace(opened.project.LockPath(), lock.Render())
+	return updated, written(opened.project, changed, lock)
 }
 
 // clash refuses a tool whose programs are, in the project as it is with what it
@@ -508,11 +503,7 @@ func (a App) remove(ctx context.Context, arguments []string) error {
 		return err
 	}
 
-	if err = replace(opened.project.ManifestPath(), changed); err != nil {
-		return err
-	}
-
-	return replace(opened.project.LockPath(), lock.Render())
+	return written(opened.project, changed, lock)
 }
 
 // addAt adds a tool, or an artifact, from the address of its file: a publisher

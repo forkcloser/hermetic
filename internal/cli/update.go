@@ -235,16 +235,13 @@ func (a App) updateLocked(ctx context.Context, opened session, named []string, s
 		return err
 	}
 
-	// The manifest first: stopped between the two, the project is stale, which
-	// hermetic lock resolves; the other way round, the lock would say what no
-	// manifest decided.
+	// A manifest update changed nothing of is left as it was written.
+	var changed []byte
 	if len(run.changes) > 0 {
-		if err = replace(opened.project.ManifestPath(), run.content); err != nil {
-			return err
-		}
+		changed = run.content
 	}
 
-	if err = replace(opened.project.LockPath(), lock.Render()); err != nil {
+	if err = written(opened.project, changed, lock); err != nil {
 		return err
 	}
 
