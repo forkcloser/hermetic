@@ -95,7 +95,7 @@ func (s *Store) Runnable(name digest.Digest, file, system string) (string, error
 		return "", fmt.Errorf("the tree %s: %w", name, fs.ErrNotExist)
 	}
 
-	under, err := os.OpenRoot(tree)
+	under, err := xos.OpenRoot(tree)
 	if err != nil {
 		return "", fmt.Errorf("open the tree %s: %w", name, err)
 	}
@@ -128,7 +128,7 @@ func (s *Store) Built(name digest.Digest, file string) (machine.Built, bool, err
 		return machine.Built{}, false, fmt.Errorf("the tree %s: %w", name, fs.ErrNotExist)
 	}
 
-	under, err := os.OpenRoot(tree)
+	under, err := xos.OpenRoot(tree)
 	if err != nil {
 		return machine.Built{}, false, fmt.Errorf("open the tree %s: %w", name, err)
 	}
@@ -226,7 +226,7 @@ func build(blob *os.File, format Format, file, work string, under terms) error {
 		return fmt.Errorf("create the tree: %w", err)
 	}
 
-	into, err := os.OpenRoot(content)
+	into, err := xos.OpenRoot(content)
 	if err != nil {
 		return fmt.Errorf("open the tree: %w", err)
 	}
@@ -330,7 +330,7 @@ func sealDirectories(dir string) error {
 // by its path under dir. It works through a handle on dir, so that nothing visit
 // touches is outside dir, whatever links the tree holds.
 func eachDirectory(dir string, visit func(under *os.Root, name string) error) error {
-	under, err := os.OpenRoot(dir)
+	under, err := xos.OpenRoot(dir)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", dir, err)
 	}
@@ -415,7 +415,7 @@ func (s *Store) Programs(name digest.Digest, system string) ([]string, error) {
 		return nil, fmt.Errorf("the tree %s: %w", name, fs.ErrNotExist)
 	}
 
-	under, err := os.OpenRoot(tree)
+	under, err := xos.OpenRoot(tree)
 	if err != nil {
 		return nil, fmt.Errorf("open the tree %s: %w", name, err)
 	}

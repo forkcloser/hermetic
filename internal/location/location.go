@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	xos "go.farcloser.world/xos"
 )
 
 // mode is the mode of a directory made for a project's tools to write to, and
@@ -37,7 +39,7 @@ func (l Location) Make() error {
 		return fmt.Errorf("make %s: %w", l.Root, err)
 	}
 
-	root, err := os.OpenRoot(l.Root)
+	root, err := xos.OpenRoot(l.Root)
 	if err != nil {
 		return fmt.Errorf("make %s: %w", l.Dir(), err)
 	}

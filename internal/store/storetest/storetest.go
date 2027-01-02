@@ -3,8 +3,9 @@ package storetest
 
 import (
 	"io/fs"
-	"os"
 	"testing"
+
+	xos "go.farcloser.world/xos"
 )
 
 // The mode of a directory that can be removed, and the bits that let one be
@@ -22,7 +23,7 @@ func Writable(t *testing.T, dir string) {
 	t.Helper()
 
 	t.Cleanup(func() {
-		under, err := os.OpenRoot(dir)
+		under, err := xos.OpenRoot(dir)
 		if err != nil {
 			return
 		}
