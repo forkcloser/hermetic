@@ -268,6 +268,12 @@ func (r Root) Uses(repository, checkout string) string {
 	return filepath.Join(r.Checkout(repository, checkout), usesFile)
 }
 
+// Using is the file locked by whoever writes a file of [Root.Uses], and alone
+// by whoever reads them all to decide what the store may lose.
+func (r Root) Using() string {
+	return filepath.Join(r.state, "using")
+}
+
 // EveryUses is the file of [Root.Uses] for each working tree the root holds a
 // directory for, whether that file is there or not.
 func (r Root) EveryUses() ([]string, error) {

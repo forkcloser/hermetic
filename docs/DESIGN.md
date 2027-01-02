@@ -180,15 +180,17 @@ $HERMETIC_HOME/
       index/<name>            what the name runs here (R10)
       writing                 locked by whoever writes the project's lock (M4)
       uses                    last use, for prune (S4)
+  using                       locked by whoever writes a uses record, and alone
+                              by a prune (S4)
   shared/                     {shared} (R12)
 ```
 
 `HERMETIC_HOME` names that one directory. Unset, the same tree is laid over the
 platform's directories, named by `filesystem`'s `dirs`: `config.toml` and the
 global manifest in the configuration directory; `store/`, `bin/`, `libexec/`,
-`launch.json` and `shared/` in the data directory; `trust/`, `env/` and
-`projects/` in the state directory; `downloads/` in the cache directory. What is
-unpacked is data and what is downloaded is cache: a tool runs with its download
+`launch.json` and `shared/` in the data directory; `trust/`, `env/`,
+`projects/` and `using` in the state directory; `downloads/` in the cache
+directory. What is unpacked is data and what is downloaded is cache: a tool runs with its download
 gone, so a cache emptied at any time takes nothing that is installed, and
 offline use (principle 10) ends only for a tool never unpacked here. What a
 `verify` fetches and unpacks is kept apart from both and removed when the check
@@ -315,6 +317,9 @@ A failure at any step writes nothing.
 1. Read manifest and lock; refuse a stale project (M6).
 2. Write the `uses` record, first: what is unpacked next is then never
    something no project names, which a prune running at the same time would take.
+   It is written under the lock a prune holds from reading the records to its
+   end: a prune that did not read the record is over before step 3 looks for a
+   directory, which is then fetched again and not taken from under the project.
 3. For each package of this platform, make sure the store holds it unpacked
    (D15): the directory is there, or its download is hashed and unpacked, fetched
    first when the downloads do not hold it.

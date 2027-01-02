@@ -2,6 +2,7 @@ package prepare_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"io/fs"
@@ -723,4 +724,61 @@ func newFetch(t *testing.T, options fetch.Options) *fetch.Client {
 	}
 
 	return client
+}
+
+// A pruning decides from the records of use, then removes. A project prepared
+// between the two records its use once the pruning is over, and looks for its
+// trees in what the pruning left: it is never told of a tree the pruning then
+// takes.
+func TestAProjectPreparedDuringAPruningRecordsItsUseAfterIt(t *testing.T) {
+	t.Parallel()
+
+	rigged := newRig(t)
+
+	if _, err := rigged.preparer.Tools(t.Context(), rigged.project, rigged.lock, rigged.linux); err != nil {
+		t.Fatal(err)
+	}
+
+	// A window nothing was prepared in: the pruning spares no tree.
+	later := time.Now().Add(time.Hour)
+
+	used, done, err := prepare.Used(t.Context(), rigged.preparer.Root, later)
+	if err != nil || len(used) != 0 {
+		t.Fatalf("Used = %v, %v; want nothing used", used, err)
+	}
+
+	waiting, stop := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer stop()
+
+	if _, err = rigged.preparer.Tools(
+		waiting, rigged.project, rigged.lock, rigged.linux,
+	); !errors.Is(err, context.DeadlineExceeded) {
+		done()
+		t.Fatalf("Tools, while a pruning holds the records of use: %v; want it to wait for the pruning", err)
+	}
+
+	removed, err := rigged.preparer.Store.Prune(t.Context(), used, later, false)
+
+	done()
+
+	if err != nil || removed.Trees != 2 {
+		t.Fatalf("Prune = %+v, %v; want the two trees removed", removed, err)
+	}
+
+	tools, err := rigged.preparer.Tools(t.Context(), rigged.project, rigged.lock, rigged.linux)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if read, readErr := os.ReadFile(recorded(t, tools, "query")); readErr != nil || string(read) != "query for linux" {
+		t.Errorf("query, prepared after the pruning, is %q, %v; want its tool", read, readErr)
+	}
+
+	// What it recorded is what the next pruning spares.
+	spared, release, err := prepare.Used(t.Context(), rigged.preparer.Root, time.Now().Add(-time.Hour))
+	if err != nil || len(spared) != 2 {
+		t.Fatalf("Used, after the project was prepared = %v, %v; want its two trees", spared, err)
+	}
+
+	release()
 }

@@ -203,7 +203,7 @@ func (p Preparer) prepare(
 		return "", fmt.Errorf("%w: %s is not among the manifest's platforms", ErrPlatform, target)
 	}
 
-	if err := p.use(owner, lock, target); err != nil {
+	if err := p.use(ctx, owner, lock, target); err != nil {
 		return "", err
 	}
 
