@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/forkcloser/go-compress/bzip2"
 	"github.com/forkcloser/go-compress/gzip"
@@ -621,7 +622,8 @@ func (m *member) refused(name string, err error) error {
 // local is the canonical form of an archive entry's name, a path under the tree
 // that uses "/"; a name that is not one is [ErrUnsafe]. A backslash is refused: it
 // is a separator on one host and a character on another, and a tree is the same on
-// every host.
+// every host. So is a name that is not UTF-8, as [ErrUnsupported]: one disk
+// takes its bytes and another refuses them.
 func local(name string) (string, error) {
 	cleaned := strings.TrimSuffix(strings.TrimPrefix(name, "./"), "/")
 
@@ -632,6 +634,10 @@ func local(name string) (string, error) {
 		return "", fmt.Errorf("%w: %q holds a backslash", ErrUnsafe, name)
 	case path.Clean(cleaned) != cleaned || !filepath.IsLocal(filepath.FromSlash(cleaned)):
 		return "", fmt.Errorf("%w: %q is not a path under the tree", ErrUnsafe, name)
+	case !utf8.ValidString(cleaned):
+		// After what is unsafe: a name that leaves the tree is that first,
+		// whatever its bytes.
+		return "", fmt.Errorf("%w: the name %q is not UTF-8", ErrUnsupported, name)
 	default:
 		return cleaned, nil
 	}
