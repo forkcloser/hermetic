@@ -413,6 +413,16 @@ for a program to use. A text long enough for the
 terminal to wrap is not refused, and what follows the wrap reads as a line:
 https://github.com/forkcloser/hermetic/issues/184.
 
+A host is the one thing of that text its reader knows a publisher by, so it
+is held to the form a URL carries: a name of lower-case letters, digits,
+hyphens and dots, or an address, its port or none, nothing before it. A name
+in another script's letters is written in its `xn--` form, and a source holds
+no user, no password and no placeholder in its host. The host of a source, of
+an address of evidence and of a table of `[opt-out]` are read by the same
+rule. An address has a path, which is where its host ends: evidence written
+from a tool's address (`{url}.sig`) adds to that path and is at the tool's
+host.
+
 ## Running tools
 
 - **D14. The sealed `PATH` is a directory of names, not a list of store paths.** A

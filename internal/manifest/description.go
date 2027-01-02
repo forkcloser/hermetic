@@ -178,10 +178,14 @@ func checkOverride(where string, differs override) (Override, error) {
 	switch {
 	case differs.Source == "" && differs.Unpack == "" && differs.Provides == nil && len(differs.OptOut) == 0:
 		return Override{}, fmt.Errorf("%w: %s says nothing that differs", ErrInvalid, where)
-	case differs.Source != "" && !strings.HasPrefix(differs.Source, "https://"):
-		return Override{}, fmt.Errorf("%w: %s.source = %q is not an https URL", ErrInvalid, where, differs.Source)
 	case differs.Provides != nil && len(differs.Provides) == 0:
 		return Override{}, fmt.Errorf("%w: %s.provides names nothing to run", ErrInvalid, where)
+	}
+
+	if differs.Source != "" {
+		if err := checkAddress(where+".source", differs.Source); err != nil {
+			return Override{}, err
+		}
 	}
 
 	if err := checkPlaceholders(where+".source", differs.Source, assetPlaceholders()...); err != nil {

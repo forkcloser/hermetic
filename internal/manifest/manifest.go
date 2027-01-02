@@ -42,6 +42,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
 	"net/url"
 	"path"
 	"path/filepath"
@@ -678,11 +679,13 @@ func checkTool(name string, entry tool) (Tool, error) {
 		return fmt.Errorf("%w: %s: %s", ErrInvalid, table, fmt.Sprintf(format, args...))
 	}
 
+	misplaced := checkAddress(table+".source", entry.Source)
+
 	switch {
 	case !toolName.MatchString(name):
 		return Tool{}, fmt.Errorf("%w: %q is not a tool's name", ErrInvalid, name)
-	case !strings.HasPrefix(entry.Source, "https://"):
-		return Tool{}, invalid("source = %q is not an https URL", entry.Source)
+	case misplaced != nil:
+		return Tool{}, misplaced
 	case !version.MatchString(entry.Version):
 		return Tool{}, invalid("version = %q is not a version", entry.Version)
 	case entry.Unpack == "" && entry.Ext[extDefault] == "":
@@ -929,12 +932,9 @@ func checkHosts(read map[string]map[string]string) (map[string]Host, error) {
 		}
 
 		for host, why := range read[protection] {
-			parsed, err := url.Parse("https://" + host)
-
 			switch had, twice := hosts[host]; {
-			case err != nil || parsed.Host != host || parsed.Hostname() == "" || host != strings.ToLower(host):
-				return nil, fmt.Errorf("%w: opt-out.%s: %q is not a host as a URL writes it, in lower case",
-					ErrInvalid, protection, host)
+			case !carried(host):
+				return nil, fmt.Errorf("%w: opt-out.%s: %+q is not %s", ErrInvalid, protection, host, hostForm)
 			case strings.TrimSpace(why) == "":
 				return nil, fmt.Errorf("%w: opt-out.%s.%q gives no reason", ErrInvalid, protection, host)
 			case twice:
@@ -951,6 +951,66 @@ func checkHosts(read map[string]map[string]string) (map[string]Host, error) {
 	}
 
 	return hosts, nil
+}
+
+// hostForm is what [carried] holds a host to, for the one who wrote another.
+const hostForm = "a host as a URL carries it: a name of lower-case letters, digits, hyphens and dots, or an " +
+	"address, with its port or none and nothing before it (a name in other letters is written in its xn-- form)"
+
+// carried reports whether a host is written as a URL carries it to a server: a
+// name in lower case and in ASCII, or an address, with its port or none. A name
+// in other letters has an ASCII form, which is the one asked for. Written in
+// its letters it can draw as another host does, to the one who approves what
+// the manifest says. A host is one host: a pattern is none.
+func carried(host string) bool {
+	parsed, err := url.Parse("https://" + host)
+	if err != nil {
+		return false
+	}
+
+	name := parsed.Hostname()
+	written := name
+
+	if strings.HasPrefix(host, "[") {
+		// A zone names an interface of this machine, and no host.
+		literal, notOne := netip.ParseAddr(name)
+		if notOne != nil || literal.Zone() != "" || name != strings.ToLower(name) {
+			return false
+		}
+
+		written = "[" + name + "]"
+	} else if name == "" || strings.ContainsFunc(name, func(letter rune) bool {
+		return (letter < 'a' || letter > 'z') && (letter < '0' || letter > '9') && letter != '-' && letter != '.'
+	}) {
+		return false
+	}
+
+	// Whatever else the parser took from it is not the host's.
+	return host == written || (parsed.Port() != "" && host == written+":"+parsed.Port())
+}
+
+// checkAddress checks where a file is: an https URL whose host is written as
+// [carried] reads one, and a path after it. Nothing is before the host: what
+// is written before an @ draws as the host and is not it. And the host ends
+// where the path starts: with none, what an address made of this one adds
+// ({url}.sig) would be read as more of the host.
+func checkAddress(where, address string) error {
+	after, secure := strings.CutPrefix(address, "https://")
+	if !secure {
+		return fmt.Errorf("%w: %s = %q is not an https URL", ErrInvalid, where, address)
+	}
+
+	host, _, pathed := strings.Cut(after, "/")
+	if !carried(host) {
+		return fmt.Errorf("%w: %s = %+q: %+q is not %s", ErrInvalid, where, address, host, hostForm)
+	}
+
+	if !pathed {
+		return fmt.Errorf("%w: %s = %+q names a host and no file: nothing follows %+q, not a /",
+			ErrInvalid, where, address, host)
+	}
+
+	return nil
 }
 
 // Decision is the digest of what the tool's entry decides about which bytes the
