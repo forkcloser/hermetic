@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"unicode"
 
@@ -17,48 +18,60 @@ import (
 	"github.com/forkcloser/hermetic/internal/tooltest"
 )
 
-// installed is a directory holding hermetic and the launcher that ships beside
-// it, as an installation does: hermetic is this test binary, the launcher is
-// built.
+// installation is the hermetic the tests of this process share, once one of
+// them has asked for it, and why there is none.
+//
+//nolint:gochecknoglobals // made once for the tests of a process.
+var installation struct {
+	once   sync.Once
+	placed string
+	err    error
+}
+
+// installed is hermetic as an installation has it, with the launcher that
+// ships beside it: this test binary under hermetic's name, in the directory
+// [TestMain] built the launcher in. No test changes it.
+//
+// One file for every test, and not a hard link to this binary in a directory
+// of each: such a link is made and removed with its test's directory, and
+// macOS ends, now and then, a program started while a hard link to its file is
+// made or removed, whatever path started it
+// (https://github.com/forkcloser/hermetic/issues/194).
 func installed(t *testing.T) string {
 	t.Helper()
 
-	dir := t.TempDir()
+	installation.once.Do(func() {
+		installation.placed, installation.err = itself(filepath.Dir(os.Args[0]))
+	})
 
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(dir, "hermetic-launch"+tooltest.Exe()),
-		"github.com/forkcloser/hermetic/cmd/hermetic-launch")
-
-	var output bytes.Buffer
-
-	build.Stdout, build.Stderr = &output, &output
-
-	if err := tooltest.Run(build); err != nil {
-		t.Fatalf("build the launcher: %v\n%s", err, output.String())
+	if installation.err != nil {
+		t.Fatal(installation.err)
 	}
 
-	return itself(t, dir)
+	return installation.placed
 }
 
-// itself puts this test binary in dir under hermetic's name, and returns where.
-//
-// It is linked where the two directories are on one file system, and copied
-// where they are not.
-func itself(t *testing.T, dir string) string {
-	t.Helper()
-
-	placed := filepath.Join(dir, "hermetic"+tooltest.Exe())
-	if os.Link(os.Args[0], placed) == nil {
-		return placed
-	}
-
+// itself puts a copy of this test binary in dir under hermetic's name, and
+// returns where. A copy, and no hard link: see [installed].
+func itself(dir string) (string, error) {
 	self, err := os.ReadFile(os.Args[0])
 	if err != nil {
-		t.Fatal(err)
+		return "", err
 	}
 
-	tooltest.Write(t, placed, self)
+	// Aside, then in place: a file of that name may be there from a run
+	// before, and one that was started is not written over.
+	placed := filepath.Join(dir, "hermetic"+tooltest.Exe())
+	aside := placed + ".new"
 
-	return placed
+	written := tooltest.Writing()
+	defer written()
+
+	if err := os.WriteFile(aside, self, 0o755); err != nil {
+		return "", err
+	}
+
+	return placed, os.Rename(aside, placed)
 }
 
 // basePath is what follows a caller's own directories on its PATH: where Unix
@@ -389,7 +402,10 @@ func TestAllowKeepsTheApprovalWhenItCannotLink(t *testing.T) {
 	rigged := newRig(t)
 
 	// A hermetic installed alone, with no launcher beside it.
-	alone := itself(t, t.TempDir())
+	alone, err := itself(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	refused := run(t, rigged.project, append([]string{asHermetic + "=1"}, rigged.environ()...), alone, "allow")
 	if refused.status != cli.ExitFailure || !strings.Contains(refused.stderr, "install the launcher") {
