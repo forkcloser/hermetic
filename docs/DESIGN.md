@@ -816,7 +816,7 @@ against a requirement is an issue in the tracker, not a line here.
 - **hermetic writes its lock by hand**, with its own quoting of TOML. `toml`
   edits a document and has no writer of a whole one, and a lock built by edits
   costs the square of its sections.
-- **Nothing is fuzzed, and nothing is benchmarked.** The unpacker, the lock and
-  manifest readers and the index reader take bytes someone else wrote.
+- **Nothing is benchmarked.** A launcher runs for every typed name, and nothing
+  measures what one costs.
 - **No test kills a writer of the store**, and none sets a hostile `SIGSTORE_*`,
   `TUF_*` or `SSL_CERT_FILE` to hold V14.
