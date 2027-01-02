@@ -28,6 +28,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -195,6 +196,9 @@ type App struct {
 	// form; GitHub's, kept fresh, when nil.
 	GitHubTrustRoot []byte
 
+	// unstarted is what kept the process from naming its working directory or
+	// its own file: the failure of whatever command it was asked for.
+	unstarted error
 	// chosen is set by the command line as it is read.
 	chosen *chosen
 }
@@ -202,23 +206,15 @@ type App struct {
 // Main runs the command line of this process, and returns the status to exit
 // with.
 func Main() int {
-	dir, err := os.Getwd()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+	dir, noDirectory := os.Getwd()
+	self, noFile := os.Executable()
 
-		return ExitFailure
-	}
-
-	self, err := os.Executable()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-
-		return ExitFailure
-	}
-
+	// Said by Run, as any failure of the command asked for: env's is written
+	// for the shell that evaluates it, too.
 	app := App{
 		Args: os.Args[1:], Environ: os.Environ(), Platform: root.Platform,
 		Dir: dir, Executable: self, Stdout: os.Stdout, Stderr: os.Stderr,
+		unstarted: errors.Join(noDirectory, noFile),
 	}
 
 	if info, read := debug.ReadBuildInfo(); read {
@@ -239,8 +235,53 @@ func (a App) Run(ctx context.Context) int {
 	// What an error says may be a file's own words, a manifest's or a lock's:
 	// its rows are the ones hermetic joined, with nothing in one that ends it
 	// or moves a terminal.
-	err := drawn.Error(reading.dispatch(ctx))
+	ended := a.ended(drawn.Error(reading.dispatch(ctx)))
 
+	// A shell that evaluates nothing succeeds, and goes on with the
+	// environment it had: an env that failed, wherever it did, writes the line
+	// that fails there with its status. What reads data reads the status.
+	if ended != 0 && len(a.Args) > 0 && a.Args[0] == "env" && !asksData(a.Args[1:]) {
+		fmt.Fprintf(a.Stdout, "(exit %d)\n", ended)
+	}
+
+	return ended
+}
+
+// asksData reports whether a command line names --json. It is read from the
+// arguments as they are: a failure met before the command reads its flags, or
+// in another of them, is one of a command that was asked for data all the same.
+//
+// Every argument before "--" is read, and the last --json decides, as it does
+// where the flags are read: a command line that says yes then no writes a
+// shell's words, and its failure is one a shell evaluates.
+func asksData(arguments []string) bool {
+	asked := false
+
+	for _, argument := range arguments {
+		if argument == "--" {
+			break
+		}
+
+		named, isFlag := strings.CutPrefix(argument, "-")
+		if !isFlag {
+			continue
+		}
+
+		name, value, valued := strings.Cut(strings.TrimPrefix(named, "-"), "=")
+		if name != "json" {
+			continue
+		}
+
+		// A value no flag takes is a failure of what asked for data.
+		yes, err := strconv.ParseBool(value)
+		asked = !valued || err != nil || yes
+	}
+
+	return asked
+}
+
+// ended says why a command failed, and returns the status it ends with.
+func (a App) ended(err error) int {
 	switch {
 	case err == nil:
 		return 0
@@ -317,6 +358,10 @@ func status(err error) int {
 }
 
 func (a App) dispatch(ctx context.Context) error {
+	if a.unstarted != nil {
+		return a.unstarted
+	}
+
 	if len(a.Args) == 0 {
 		return errUsage
 	}

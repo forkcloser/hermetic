@@ -397,9 +397,17 @@ What is there, and holds:
   for it): each variable to unset, each to set, and nothing of what the seal
   passes, which stays as it is and whose value is never written. `--json` gives
   an editor, or any other shell, the same as `set`, `pass` and `unset`. A
-  variable a shell has no way to name stays, and `env` says which. On Windows
-  `env` writes with `--json` alone: a POSIX shell there keeps a `PATH` of its
-  own form, and nothing is written yet for PowerShell.
+  variable a shell has no way to name stays, and `env` says which. An `env`
+  that fails writes one line, `(exit <status>)`, and nothing with `--json`:
+  the shell that evaluates it fails with `env`'s status, and stops there under
+  `set -e`. Where hermetic is
+  not there to write it (not installed, or ended by a signal), that shell
+  evaluates nothing and goes on unsealed. A script that must stop then too
+  takes what `env` writes in a command of its own,
+  `sealed="$(hermetic env)" || exit`, and evaluates it in the next,
+  `eval "$sealed"`. On Windows `env` writes the sealed environment with
+  `--json` alone: a POSIX shell there keeps a `PATH` of its own form, and
+  nothing is written yet for PowerShell.
 - `PATH` is the project's tools, then the directories of the project its manifest
   adds, and nothing of the operating system. A program of the host a project runs
   is named in its manifest with the one file it is, by operating system
