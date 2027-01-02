@@ -398,3 +398,72 @@ func TestHermeticsOwnTokenIsPresentedToGitHub(t *testing.T) {
 		t.Errorf("GitHub was asked with %q", got)
 	}
 }
+
+// many makes GitHub hold a number of attestations for the signed file, served a
+// hundred a page as GitHub does, of which the one at held, if any, is the
+// release's own and the others hold for nothing.
+func many(t *testing.T, publisher *releasetest.Server, count, held int) {
+	t.Helper()
+
+	const size = 100
+
+	own := `{"bundle":` + string(verifytest.Read(t, verifytest.Attestation)) + `}`
+
+	publisher.Handle(attestationsPath(t), func(writer http.ResponseWriter, request *http.Request) {
+		from, _ := strconv.Atoi(request.URL.Query().Get("after"))
+
+		listed := make([]string, 0, size)
+		for number := from; number < min(from+size, count); number++ {
+			if number == held {
+				listed = append(listed, own)
+
+				continue
+			}
+
+			listed = append(listed, `{"bundle":{"number":`+strconv.Itoa(number)+`}}`)
+		}
+
+		if from+size < count {
+			writer.Header().Set("Link", `<`+publisher.URL+attestationsPath(t)+`?per_page=100&after=`+
+				strconv.Itoa(from+size)+`>; rel="next"`)
+		}
+
+		_, _ = writer.Write([]byte(`{"attestations":[` + strings.Join(listed, ",") + `]}`))
+	})
+}
+
+// A file GitHub holds many attestations for, as one that is the same bytes in
+// many releases, is held to the one that holds, wherever it is among them.
+func TestAFileOfManyAttestationsIsHeldToTheOneThatHolds(t *testing.T) {
+	t.Parallel()
+
+	for _, held := range []int{0, 99, 100, 249} {
+		rigged := signedRig(t)
+		rigged.signed(attested(rigged))
+		many(t, rigged.publisher, 250, held)
+
+		rigged.must("lock")
+
+		lock, err := os.ReadFile(filepath.Join(rigged.project, manifest.Directory, "hermetic.lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if !strings.Contains(string(lock), "evidence = [\"attestation\"]\nprovenance = true\n") {
+			t.Errorf("held at %d: the lock does not record what was verified:\n%s", held, lock)
+		}
+
+		if asked := rigged.publisher.Requests(attestationsPath(t)); asked != 3 {
+			t.Errorf("held at %d: the listing was asked %d times; want its 3 pages", held, asked)
+		}
+	}
+
+	rigged := signedRig(t)
+	rigged.signed(attested(rigged))
+	many(t, rigged.publisher, 250, -1)
+
+	none := rigged.hermetic(rigged.environ(), "lock")
+	if none.status != cli.ExitUnverified || !strings.Contains(none.stderr, "of the 250 GitHub holds") {
+		t.Errorf("none that holds: lock exited %d:\n%.400s", none.status, none.stderr)
+	}
+}

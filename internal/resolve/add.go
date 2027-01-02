@@ -493,28 +493,8 @@ func bundleSuffixes() []string {
 func (r Resolver) evidence(ctx context.Context, entry *manifest.Tool, offered offer) (map[string]string, error) {
 	signers := map[string]string{}
 
-	bundles, err := r.GitHub.Attestations(ctx, offered.source.Name, offered.blob)
-
-	switch {
-	case errors.Is(err, github.ErrNone):
-	case err != nil:
+	if err := r.stated(ctx, entry, offered, signers); err != nil {
 		return nil, err
-	default:
-		// GitHub keeps its own word for a release with what the repository's
-		// workflows attested: each is read as what it is.
-		workflows, err := r.stated(ctx, entry, bundles, offered, signers)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", manifest.EvidenceRelease, err)
-		}
-
-		if len(workflows) > 0 {
-			who, err := r.attester(ctx, workflows, offered)
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", manifest.EvidenceAttestation, err)
-			}
-
-			entry.Authenticity.Attestation, signers[manifest.EvidenceAttestation] = &who, who.Signer.Workflow
-		}
 	}
 
 	bundle, checksums, served := offered.served()
@@ -551,45 +531,95 @@ func (r Resolver) evidence(ctx context.Context, entry *manifest.Tool, offered of
 // gitHubItself is who signs what GitHub states of a release.
 const gitHubItself = "GitHub itself"
 
-// stated finds, among what GitHub holds for a file, its own word that the file
-// is of the release being added, and writes it in the entry. It returns the
-// rest: what a workflow may have attested. A statement of another release, one
-// that holds the same file, says nothing of this one and is left out of both.
-func (r Resolver) stated(
-	ctx context.Context,
-	entry *manifest.Tool,
-	bundles [][]byte,
-	offered offer,
-	signers map[string]string,
-) ([][]byte, error) {
-	var workflows [][]byte
+// stated reads what GitHub holds for the file of a release being added, and
+// writes in the entry what it finds there. GitHub keeps its own word for a
+// release with what the repository's workflows attested, and each is read as
+// what it is: its word that the file is of this release, and, among the rest,
+// the first a workflow attested that holds and that the owner's repository
+// accounts for. A statement of another release, one that holds the same file,
+// says nothing of this one and is neither.
+//
+// Each is read and judged before the next is asked for: a file may have many.
+func (r Resolver) stated(ctx context.Context, entry *manifest.Tool, offered offer, signers map[string]string) error {
+	var (
+		attested bool
+		others   int
+		refused  []error
+	)
 
-	for _, bundle := range bundles {
-		release, err := r.Verify.Released(ctx, bundle, offered.blob)
-
-		// Without GitHub's trust root, one that is none or one that was not
-		// read, nothing tells its word from a workflow's: read as a
-		// workflow's, its word would be evidence left out of the entry, or
-		// refused as evidence that does not hold.
-		if errors.Is(err, verify.ErrTrust) || fetch.Failed(err) {
-			return nil, err
+	for bundle, err := range r.GitHub.Attestations(ctx, offered.source.Name, offered.blob) {
+		if errors.Is(err, github.ErrNone) {
+			return nil
 		}
 
 		if err != nil {
-			workflows = append(workflows, bundle)
+			return err
+		}
+
+		itsWord, err := r.gitHubs(ctx, bundle, entry, offered, signers)
+		if err != nil {
+			return fmt.Errorf("%s: %w", manifest.EvidenceRelease, err)
+		}
+
+		if itsWord {
+			continue
+		}
+
+		others++
+
+		if attested {
+			continue
+		}
+
+		who, err := r.attester(ctx, bundle, offered)
+		if err != nil {
+			refused = append(refused, err)
 
 			continue
 		}
 
-		if release.Of(offered.source.Name, offered.source.ID, offered.source.OwnerID, offered.tag) == nil {
-			entry.Authenticity.Release = &manifest.Released{
-				Repository: offered.source.Name, ID: offered.source.ID, OwnerID: offered.source.OwnerID,
-			}
-			signers[manifest.EvidenceRelease] = gitHubItself
-		}
+		attested = true
+		entry.Authenticity.Attestation, signers[manifest.EvidenceAttestation] = &who, who.Signer.Workflow
 	}
 
-	return workflows, nil
+	if others > 0 && !attested {
+		return fmt.Errorf("%s: of the %d GitHub holds for %s, none is accepted: %w",
+			manifest.EvidenceAttestation, others, offered.blob, errors.Join(refused...))
+	}
+
+	return nil
+}
+
+// gitHubs reports whether a bundle GitHub holds for a file is GitHub's own word
+// of a release, and writes it in the entry when the release is the one added.
+func (r Resolver) gitHubs(
+	ctx context.Context,
+	bundle []byte,
+	entry *manifest.Tool,
+	offered offer,
+	signers map[string]string,
+) (bool, error) {
+	release, err := r.Verify.Released(ctx, bundle, offered.blob)
+
+	switch {
+	case errors.Is(err, verify.ErrTrust) || fetch.Failed(err):
+		// Without GitHub's trust root, one that is none or one that was not
+		// read, nothing tells its word from a workflow's: read as a
+		// workflow's, its word would be evidence left out of the entry, or
+		// refused as evidence that does not hold.
+		return false, err
+	case err != nil:
+		return false, nil //nolint:nilerr // a bundle that is not GitHub's word is whatever else it may be.
+	}
+
+	if release.Of(offered.source.Name, offered.source.ID, offered.source.OwnerID, offered.tag) == nil {
+		entry.Authenticity.Release = &manifest.Released{
+			Repository: offered.source.Name, ID: offered.source.ID, OwnerID: offered.source.OwnerID,
+		}
+		signers[manifest.EvidenceRelease] = gitHubItself
+	}
+
+	return true, nil
 }
 
 // served finds a sigstore bundle among a release's files: one beside each of
@@ -618,26 +648,15 @@ func (o offer) served() (bundle, checksums string, found bool) {
 	return "", "", false
 }
 
-// attester is who the attestations GitHub holds for a file are from: the first
-// that holds and that the owner's repository accounts for.
-func (r Resolver) attester(ctx context.Context, bundles [][]byte, offered offer) (manifest.Identity, error) {
-	var refused []error
-
-	for _, bundle := range bundles {
-		holder, err := r.Verify.Signed(ctx, bundle, offered.blob)
-		if err == nil {
-			var who manifest.Identity
-
-			if who, err = offered.identity(holder); err == nil {
-				return who, nil
-			}
-		}
-
-		refused = append(refused, err)
+// attester is who an attestation GitHub holds for a file is from, when it holds
+// and the owner's repository accounts for it.
+func (r Resolver) attester(ctx context.Context, bundle []byte, offered offer) (manifest.Identity, error) {
+	holder, err := r.Verify.Signed(ctx, bundle, offered.blob)
+	if err != nil {
+		return manifest.Identity{}, err
 	}
 
-	return manifest.Identity{}, fmt.Errorf("of the %d GitHub holds for %s, none is accepted: %w",
-		len(bundles), offered.blob, errors.Join(refused...))
+	return offered.identity(holder)
 }
 
 // signer is who the bundle the entry names is from.

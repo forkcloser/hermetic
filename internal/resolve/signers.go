@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 
 	"github.com/forkcloser/hermetic/internal/digest"
 	"github.com/forkcloser/hermetic/internal/lockfile"
@@ -81,7 +82,7 @@ func (r Resolver) signing(
 
 		if found[manifest.EvidenceSigstore], err = r.accounted(
 			ctx,
-			[][]byte{bundle},
+			func(yield func([]byte, error) bool) { yield(bundle, nil) },
 			covered,
 			source,
 			signed.Signer.Workflow,
@@ -103,12 +104,7 @@ func (r Resolver) attesting(
 ) (string, error) {
 	source := identity(who, entry.Ref(who.Source)).Source
 
-	bundles, err := r.GitHub.Attestations(ctx, source.Repository, blob)
-	if err != nil {
-		return "", err
-	}
-
-	return r.accounted(ctx, bundles, blob, source, who.Signer.Workflow)
+	return r.accounted(ctx, r.GitHub.Attestations(ctx, source.Repository, blob), blob, source, who.Signer.Workflow)
 }
 
 // held fetches a file into the store and returns its digest.
@@ -132,7 +128,7 @@ func (r Resolver) held(ctx context.Context, address string) (digest.Digest, erro
 // first.
 func (r Resolver) accounted(
 	ctx context.Context,
-	bundles [][]byte,
+	bundles iter.Seq2[[]byte, error],
 	file digest.Digest,
 	source verify.Source,
 	trusted string,
@@ -142,7 +138,11 @@ func (r Resolver) accounted(
 		refused []error
 	)
 
-	for _, bundle := range bundles {
+	for bundle, err := range bundles {
+		if err != nil {
+			return "", err
+		}
+
 		holder, err := r.Verify.Signed(ctx, bundle, file)
 		if err == nil {
 			// Any workflow: which one signs is what is asked.
@@ -161,7 +161,7 @@ func (r Resolver) accounted(
 
 	if first == "" {
 		return "", fmt.Errorf("of %d, none holds from %s (repository %d, owner %d) at %s: %w",
-			len(bundles), source.Repository, source.ID, source.OwnerID, source.Ref, errors.Join(refused...))
+			len(refused), source.Repository, source.ID, source.OwnerID, source.Ref, errors.Join(refused...))
 	}
 
 	return first, nil

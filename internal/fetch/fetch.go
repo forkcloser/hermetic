@@ -333,35 +333,12 @@ func (i *interruption) Unwrap() []error {
 // the caller closes. Each connection, the first and any a redirect leads to, is
 // at its own host's level.
 func (c *Client) Get(ctx context.Context, address string) (io.ReadCloser, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, http.NoBody)
-	if err != nil || request.URL.Host == "" {
-		return nil, fmt.Errorf("%w: %q is not the URL of a host", ErrTransport, address)
-	}
-
-	host := request.URL.Host
-
-	response, err := c.http.Do(request)
+	answered, err := c.request(ctx, address)
 	if err != nil {
-		return nil, explain(err, address, host)
+		return nil, err
 	}
 
-	switch response.StatusCode {
-	case http.StatusOK:
-		return &answer{ReadCloser: response.Body, host: host}, nil
-	case http.StatusNotFound:
-		_ = response.Body.Close()
-
-		return nil, fmt.Errorf("%w: %s answered %s (%w)", ErrStatus, address, response.Status, fs.ErrNotExist)
-	default:
-		_ = response.Body.Close()
-
-		if until, limited := limit(response); limited {
-			return nil, fmt.Errorf("%w: %s answered %s: %s%s",
-				ErrLimited, address, response.Status, until, presented(c.known, host))
-		}
-
-		return nil, fmt.Errorf("%w: %s answered %s", ErrStatus, address, response.Status)
-	}
+	return answered, nil
 }
 
 // answer is the content of a response, whose read fails as a request does: one
@@ -370,6 +347,8 @@ type answer struct {
 	io.ReadCloser
 
 	host string
+	// next is where the host says the page after this one is, or nothing.
+	next string
 }
 
 func (a *answer) Read(into []byte) (int, error) {
@@ -436,12 +415,22 @@ func presented(known map[string]bool, host string) string {
 // Read is [Client.Get] for content held in memory: what is at address, whole,
 // when it is no longer than limit bytes, and [ErrTooLong] otherwise.
 func (c *Client) Read(ctx context.Context, address string, limit int64) ([]byte, error) {
-	body, err := c.Get(ctx, address)
+	content, _, err := c.Page(ctx, address, limit)
+
+	return content, err
+}
+
+// Page is [Client.Read] for one page of a listing: the page, and the address of
+// the page after it as the host gives it, in a Link header whose relation is
+// "next" (RFC 8288). A last page has none. The address is the host's word: its
+// caller decides whether it is asked.
+func (c *Client) Page(ctx context.Context, address string, limit int64) (content []byte, next string, err error) {
+	body, err := c.request(ctx, address)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
-	content, err := io.ReadAll(io.LimitReader(body, limit+1))
+	content, err = io.ReadAll(io.LimitReader(body, limit+1))
 
 	if closed := body.Close(); err == nil {
 		err = closed
@@ -449,11 +438,44 @@ func (c *Client) Read(ctx context.Context, address string, limit int64) ([]byte,
 
 	switch {
 	case err != nil:
-		return nil, fmt.Errorf("get %s: %w", address, err)
+		return nil, "", fmt.Errorf("get %s: %w", address, err)
 	case int64(len(content)) > limit:
-		return nil, fmt.Errorf("%w: %s holds more than %d bytes", ErrTooLong, address, limit)
+		return nil, "", fmt.Errorf("%w: %s holds more than %d bytes", ErrTooLong, address, limit)
 	default:
-		return content, nil
+		return content, body.next, nil
+	}
+}
+
+// request asks for what is at address, and returns the response that has it.
+func (c *Client) request(ctx context.Context, address string) (*answer, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, http.NoBody)
+	if err != nil || request.URL.Host == "" {
+		return nil, fmt.Errorf("%w: %q is not the URL of a host", ErrTransport, address)
+	}
+
+	host := request.URL.Host
+
+	response, err := c.http.Do(request)
+	if err != nil {
+		return nil, explain(err, address, host)
+	}
+
+	switch response.StatusCode {
+	case http.StatusOK:
+		return &answer{ReadCloser: response.Body, host: host, next: following(response.Header)}, nil
+	case http.StatusNotFound:
+		_ = response.Body.Close()
+
+		return nil, fmt.Errorf("%w: %s answered %s (%w)", ErrStatus, address, response.Status, fs.ErrNotExist)
+	default:
+		_ = response.Body.Close()
+
+		if until, limited := limit(response); limited {
+			return nil, fmt.Errorf("%w: %s answered %s: %s%s",
+				ErrLimited, address, response.Status, until, presented(c.known, host))
+		}
+
+		return nil, fmt.Errorf("%w: %s answered %s", ErrStatus, address, response.Status)
 	}
 }
 
