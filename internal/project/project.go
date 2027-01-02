@@ -152,7 +152,7 @@ func assemble(dir string, own Unit) (Project, error) {
 
 	var err error
 
-	if found.Manifest, err = read.read(&own, nil); err != nil {
+	if found.Manifest, err = read.read(&own); err != nil {
 		return Project{}, err
 	}
 
@@ -353,13 +353,23 @@ func (p Project) take(merged *lockfile.Lock, unit Unit, lock lockfile.Lock) {
 type loading struct {
 	dir   string
 	units []Unit
+	// known is each include read, by its path: where it is among the units,
+	// and its effective manifest.
+	known map[string]known
+	// within is the includes being read, each inside the one before.
+	within map[string]bool
+}
+
+// known is an include read.
+type known struct {
+	unit      int
+	effective manifest.Manifest
 }
 
 // read reads a unit's manifest and those it includes, which it adds to the
-// units read, and returns the unit's effective manifest. Within is the
-// includes being read, the unit's among them: one that includes itself, however
-// far down, is refused.
-func (l *loading) read(unit *Unit, within []string) (manifest.Manifest, error) {
+// units read, and returns the unit's effective manifest. An include that
+// includes itself, however far down, is refused.
+func (l *loading) read(unit *Unit) (manifest.Manifest, error) {
 	content, err := textfile.Read(unit.ManifestPath)
 	if err != nil {
 		return manifest.Manifest{}, fmt.Errorf("read the manifest: %w", err)
@@ -369,34 +379,25 @@ func (l *loading) read(unit *Unit, within []string) (manifest.Manifest, error) {
 		return manifest.Manifest{}, fmt.Errorf("%s: %w", unit.ManifestPath, err)
 	}
 
+	if l.within == nil {
+		l.known, l.within = map[string]known{}, map[string]bool{}
+	}
+
+	l.within[unit.Include] = true
+	defer delete(l.within, unit.Include)
+
 	included := make([]manifest.Included, 0, len(unit.Manifest.Includes))
 
 	for _, each := range unit.Manifest.Includes {
-		if slices.Contains(within, each.Path) || each.Path == unit.Include {
+		if l.within[each.Path] {
 			return manifest.Manifest{}, fmt.Errorf("%w: %s: include %q includes itself",
 				manifest.ErrInvalid, unit.ManifestPath, each.Path)
 		}
 
-		where, outside := l.inside(each.Path)
-		if outside != nil {
-			return manifest.Manifest{}, fmt.Errorf("%s: %w", unit.ManifestPath, outside)
-		}
-
-		// Two manifests may include the same one: it is one unit, read once
-		// more for whoever includes it.
-		// What a frozen file includes moves with it.
-		inner := Unit{
-			Include: each.Path, ManifestPath: where,
-			LockPath: filepath.Join(l.dir, filepath.FromSlash(manifest.LockBeside(each.Path))),
-			Frozen:   each.Frozen || unit.Frozen,
-		}
-
-		effective, unread := l.read(&inner, append(within, unit.Include))
+		effective, unread := l.include(each, unit)
 		if unread != nil {
 			return manifest.Manifest{}, unread
 		}
-
-		l.know(inner)
 
 		included = append(included, manifest.Included{Path: each.Path, Manifest: effective})
 	}
@@ -409,16 +410,57 @@ func (l *loading) read(unit *Unit, within []string) (manifest.Manifest, error) {
 	return effective, nil
 }
 
-// know adds a unit to those read. Two manifests may include the same one, which
-// is one unit; included twice and frozen once, it is frozen.
-func (l *loading) know(unit Unit) {
-	known := slices.IndexFunc(l.units, func(known Unit) bool { return known.Include == unit.Include })
+// include is the effective manifest of an include of a unit. Two manifests
+// may include the same one: it is one unit, and is read once. Read once for
+// each path of includes that leads to it, a manifest at the bottom of a few
+// levels that each include two is read a number of times that doubles with
+// every level.
+func (l *loading) include(each manifest.Include, from *Unit) (manifest.Manifest, error) {
+	// What a frozen file includes moves with it.
+	frozen := each.Frozen || from.Frozen
 
-	switch {
-	case known < 0:
-		l.units = append(l.units, unit)
-	case unit.Frozen:
-		l.units[known].Frozen = true
+	if read, already := l.known[each.Path]; already {
+		if frozen {
+			l.freeze(each.Path)
+		}
+
+		return read.effective, nil
+	}
+
+	where, err := l.inside(each.Path)
+	if err != nil {
+		return manifest.Manifest{}, fmt.Errorf("%s: %w", from.ManifestPath, err)
+	}
+
+	inner := Unit{
+		Include: each.Path, ManifestPath: where,
+		LockPath: filepath.Join(l.dir, filepath.FromSlash(manifest.LockBeside(each.Path))),
+		Frozen:   frozen,
+	}
+
+	effective, err := l.read(&inner)
+	if err != nil {
+		return manifest.Manifest{}, err
+	}
+
+	l.known[each.Path] = known{unit: len(l.units), effective: effective}
+	l.units = append(l.units, inner)
+
+	return effective, nil
+}
+
+// freeze makes an include read a frozen one, with what it includes: included
+// twice and frozen once, a manifest is frozen.
+func (l *loading) freeze(include string) {
+	unit := &l.units[l.known[include].unit]
+	if unit.Frozen {
+		return
+	}
+
+	unit.Frozen = true
+
+	for _, each := range unit.Manifest.Includes {
+		l.freeze(each.Path)
 	}
 }
 

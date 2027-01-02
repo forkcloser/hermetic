@@ -2,6 +2,8 @@ package project_test
 
 import (
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -470,4 +472,128 @@ func TestAFileOfAProjectIsReadOnlyAsAFile(t *testing.T) {
 			t.Errorf("Find = %v; want ErrTooLong", err)
 		}
 	})
+}
+
+// including is a manifest that includes the paths given, the frozen ones said
+// so.
+func including(paths ...string) string {
+	var content strings.Builder
+
+	content.WriteString(minimal)
+
+	for _, written := range paths {
+		include, frozen := strings.CutSuffix(written, " frozen")
+
+		content.WriteString("[[include]]\npath = \"" + include + "\"\n")
+
+		if frozen {
+			content.WriteString("frozen = true\n")
+		}
+	}
+
+	return content.String()
+}
+
+// A manifest that several include is one unit, and is read once. Read once
+// for each path of includes that leads to it, the manifests at the bottom of
+// these forty levels, which each include the two of the next, would be read
+// 2^40 times: a project somebody else wrote is read before anyone allowed it.
+func TestAManifestIncludedByManyPathsIsReadOnce(t *testing.T) {
+	t.Parallel()
+
+	const levels = 40
+
+	tr := newTree(t)
+	tr.directory(".git")
+
+	at := func(level int) []string {
+		return []string{fmt.Sprintf("shared/%02da.toml", level), fmt.Sprintf("shared/%02db.toml", level)}
+	}
+
+	tr.write(including(at(0)...), manifest.Directory, manifest.File)
+
+	for level := range levels {
+		below := at(level + 1)
+		if level == levels-1 {
+			below = nil
+		}
+
+		for _, path := range at(level) {
+			tr.write(including(below...), filepath.FromSlash(path))
+		}
+	}
+
+	found, err := project.Find(tr.root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The deepest first, and the project's own last.
+	if len(found.Units) != 2*levels+1 || found.Units[0].Include != at(levels - 1)[0] ||
+		found.Units[2*levels].Include != "" {
+		t.Errorf("%d units, from %q to %q; want %d, from the deepest include to the project's own",
+			len(found.Units), found.Units[0].Include, found.Units[len(found.Units)-1].Include, 2*levels+1)
+	}
+
+	// The second of the project's includes frozen: every level under it was
+	// read through the first, and is frozen by a walk that stops at what is
+	// frozen already, or it would double with every level too.
+	tr.write(including(at(0)[0], at(0)[1]+" frozen"), manifest.Directory, manifest.File)
+
+	if found, err = project.Find(tr.root, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	frozen := 0
+
+	for _, unit := range found.Units {
+		if unit.Frozen {
+			frozen++
+		}
+	}
+
+	// All but the first include and the project's own.
+	if frozen != 2*levels-1 || len(found.Units) != 2*levels+1 {
+		t.Errorf("%d of %d units frozen; want %d of %d", frozen, len(found.Units), 2*levels-1, 2*levels+1)
+	}
+}
+
+// What a frozen file includes moves with it, by whichever path the project
+// came to it first: included twice and frozen once, a manifest is frozen, and
+// so is what it includes.
+func TestAManifestFrozenByOnePathIsFrozenWithWhatItIncludes(t *testing.T) {
+	t.Parallel()
+
+	tr := newTree(t)
+	tr.directory(".git")
+
+	// The first path to common.toml and to deep.toml is not a frozen one.
+	tr.write(including("common.toml", "vendor.toml frozen", "own.toml"), manifest.Directory, manifest.File)
+	tr.write(including("common.toml"), "vendor.toml")
+	tr.write(including("deep.toml"), "common.toml")
+	tr.write(including(), "deep.toml")
+	tr.write(including(), "own.toml")
+
+	found, err := project.Find(tr.root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	frozen := map[string]bool{}
+	for _, unit := range found.Units {
+		frozen[unit.Include] = unit.Frozen
+	}
+
+	want := map[string]bool{"deep.toml": true, "common.toml": true, "vendor.toml": true, "own.toml": false, "": false}
+	if !maps.Equal(frozen, want) {
+		t.Errorf("frozen: %v; want %v", frozen, want)
+	}
+
+	// A manifest that includes itself, through one read already or not.
+	tr.write(including("vendor.toml"), "deep.toml")
+
+	if _, err := project.Find(tr.root, ""); !errors.Is(err, manifest.ErrInvalid) ||
+		!strings.Contains(err.Error(), "includes itself") {
+		t.Errorf("an include that includes itself: got %v", err)
+	}
 }
