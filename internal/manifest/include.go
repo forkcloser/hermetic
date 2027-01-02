@@ -49,9 +49,10 @@ func LockBeside(include string) string {
 // checkIncludes checks the includes of a manifest as written: each a path
 // inside the project, once.
 func checkIncludes(read []include) ([]Include, error) {
-	checked := make([]Include, 0, len(read))
+	checked, seen := make([]Include, 0, len(read)), make(map[string]struct{}, len(read))
 
 	for _, each := range read {
+		_, twice := seen[each.Path]
 		invalid := func(format string, args ...any) error {
 			return fmt.Errorf("%w: include %q: %s", ErrInvalid, each.Path, fmt.Sprintf(format, args...))
 		}
@@ -66,9 +67,11 @@ func checkIncludes(read []include) ([]Include, error) {
 			return nil, invalid("path ends in %s: its lock is beside it, in .lock", extension)
 		case each.Path == path.Join(Directory, File):
 			return nil, invalid("it is the project's own manifest")
-		case slices.ContainsFunc(checked, func(other Include) bool { return other.Path == each.Path }):
+		case twice:
 			return nil, invalid("it is included twice")
 		}
+
+		seen[each.Path] = struct{}{}
 
 		for _, name := range each.Exclude {
 			if !toolName.MatchString(name) {
@@ -85,12 +88,17 @@ func checkIncludes(read []include) ([]Include, error) {
 // checkOverrides refuses an entry that overrides an include the manifest has
 // not.
 func (m Manifest) checkOverrides() error {
+	included := make(map[string]struct{}, len(m.Includes))
+	for _, each := range m.Includes {
+		included[each.Path] = struct{}{}
+	}
+
 	for name, entry := range m.Tools {
 		if entry.Overrides == "" {
 			continue
 		}
 
-		if !slices.ContainsFunc(m.Includes, func(each Include) bool { return each.Path == entry.Overrides }) {
+		if _, is := included[entry.Overrides]; !is {
 			return fmt.Errorf("%w: tools.%s: overrides = %q is not a path the manifest includes",
 				ErrInvalid, name, entry.Overrides)
 		}
@@ -128,6 +136,9 @@ func (m Manifest) Merge(read []Included) (Manifest, error) {
 		merged.Optional[system] = maps.Clone(programs)
 	}
 
+	// What is passed and added already, across the includes.
+	said := lists{passed: set(merged.PassEnv), added: set(merged.Path)}
+
 	for index, each := range m.Includes {
 		if index >= len(read) || read[index].Path != each.Path {
 			return Manifest{}, fmt.Errorf("%w: include %q was not read", ErrInvalid, each.Path)
@@ -141,7 +152,7 @@ func (m Manifest) Merge(read []Included) (Manifest, error) {
 			return Manifest{}, err
 		}
 
-		if err := takeEnvironment(&merged, each, read[index].Manifest); err != nil {
+		if err := takeEnvironment(&merged, said, each, read[index].Manifest); err != nil {
 			return Manifest{}, err
 		}
 	}
@@ -151,6 +162,13 @@ func (m Manifest) Merge(read []Included) (Manifest, error) {
 	}
 
 	return merged, nil
+}
+
+// lists is what a manifest being merged passes and adds to PATH already, as
+// sets: each list is long as its authors made it, and is not searched once
+// for each entry an include brings.
+type lists struct {
+	passed, added map[string]struct{}
 }
 
 // stated refuses what a manifest says of an include that the include does not
@@ -166,8 +184,19 @@ func stated(own Manifest, from Include, read Manifest) error {
 		}
 	}
 
+	// Made for the first entry that asks.
+	var provided map[platform.Platform]map[string]struct{}
+
 	for name, entry := range own.Tools {
-		if _, _, found := read.Package(name); entry.Overrides == from.Path && !found && !shares(entry, read, own) {
+		if _, _, found := read.Package(name); entry.Overrides != from.Path || found {
+			continue
+		}
+
+		if provided == nil {
+			provided = provides(read, own)
+		}
+
+		if !shares(entry, provided, own) {
 			return invalid(
 				"tools.%s overrides it, and it has no package named %s, and none that provides a name %s does",
 				name,
@@ -187,8 +216,10 @@ func take(merged *Manifest, own Manifest, from Include, read Manifest) error {
 		return err
 	}
 
+	excluded := set(from.Exclude)
+
 	for _, name := range read.Packages() {
-		if slices.Contains(from.Exclude, name) || own.Tools[name].Overrides == from.Path {
+		if _, left := excluded[name]; left || own.Tools[name].Overrides == from.Path {
 			continue
 		}
 
@@ -272,7 +303,7 @@ func takeSystem(merged *Manifest, from Include, read Manifest) error {
 // set twice to the same value is set once; set two ways, nothing decides between
 // them. A directory or a passed variable said twice is said once, where it was
 // first.
-func takeEnvironment(merged *Manifest, from Include, read Manifest) error {
+func takeEnvironment(merged *Manifest, said lists, from Include, read Manifest) error {
 	for name, value := range read.Env {
 		if had, set := merged.Env[name]; set && had != value {
 			return fmt.Errorf("%w: include %q: env.%s is %q there, and %q already",
@@ -291,14 +322,16 @@ func takeEnvironment(merged *Manifest, from Include, read Manifest) error {
 	}
 
 	for _, name := range read.PassEnv {
-		if !slices.Contains(merged.PassEnv, name) {
+		if _, already := said.passed[name]; !already {
 			merged.PassEnv = append(merged.PassEnv, name)
+			said.passed[name] = struct{}{}
 		}
 	}
 
 	for _, directory := range read.Path {
-		if !slices.Contains(merged.Path, directory) {
+		if _, already := said.added[directory]; !already {
 			merged.Path = append(merged.Path, directory)
+			said.added[directory] = struct{}{}
 		}
 	}
 
@@ -378,34 +411,35 @@ func (m Manifest) taken(own Manifest, from Include, read Manifest, name string) 
 	return nil
 }
 
-// shares reports whether a tool provides, on a platform of the project, a name
-// that a tool of an include provides there. In any case: two that differ by it
-// alone are one name, which [Manifest.Clash] then says of them.
-func shares(entry Tool, include, own Manifest) bool {
-	for _, target := range entry.For(own.Platforms) {
-		mine := entry.Asset(target).Provides
+// provides is the names the tools of an include provide on each platform of
+// the project, without their case.
+func provides(include, own Manifest) map[platform.Platform]map[string]struct{} {
+	provided := make(map[platform.Platform]map[string]struct{}, len(own.Platforms))
 
-		for _, theirs := range include.Tools {
-			if !slices.Contains(theirs.For(own.Platforms), target) {
-				continue
+	for _, theirs := range include.Tools {
+		for _, target := range theirs.For(own.Platforms) {
+			if provided[target] == nil {
+				provided[target] = map[string]struct{}{}
 			}
 
 			for name := range theirs.Asset(target).Provides {
-				if holds(mine, name) {
-					return true
-				}
+				provided[target][strings.ToLower(name)] = struct{}{}
 			}
 		}
 	}
 
-	return false
+	return provided
 }
 
-// holds reports whether provides has a name, whatever its case.
-func holds(provides map[string]string, name string) bool {
-	for provided := range provides {
-		if strings.EqualFold(provided, name) {
-			return true
+// shares reports whether a tool provides, on a platform of the project, a name
+// that a tool of an include provides there. In any case: two that differ by it
+// alone are one name, which [Manifest.Clash] then says of them.
+func shares(entry Tool, provided map[platform.Platform]map[string]struct{}, own Manifest) bool {
+	for _, target := range entry.For(own.Platforms) {
+		for name := range entry.Asset(target).Provides {
+			if _, theirs := provided[target][strings.ToLower(name)]; theirs {
+				return true
+			}
 		}
 	}
 
