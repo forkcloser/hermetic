@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -205,14 +204,15 @@ func TestARootAnEarlierHermeticKeptIsRefused(t *testing.T) {
 				t.Fatalf("with %s in the root: Read = %v, want ErrLegacy", left, err)
 			}
 
-			// What it says to run removes that directory, whatever its name holds.
-			quoted := "'" + strings.ReplaceAll(home, "'", `'\''`) + "'"
-			if runtime.GOOS == "windows" {
-				quoted = "'" + strings.ReplaceAll(home, "'", "''") + "'"
+			// It says where and what, and names no command: the directory may
+			// be anyone's, with that one file in it.
+			said := err.Error()
+			if !strings.Contains(said, home+" has its "+left) || !strings.Contains(said, root.HomeVariable) {
+				t.Errorf("with %s in the root: %v does not name %s, the file and the variable", left, err, home)
 			}
 
-			if !strings.Contains(err.Error(), quoted) {
-				t.Errorf("with %s in the root: %v does not name %s", left, err, quoted)
+			if strings.Contains(said, "rm ") || strings.Contains(said, "Remove-Item") {
+				t.Errorf("with %s in the root: %v names a command that removes the directory", left, err)
 			}
 		}
 	}
