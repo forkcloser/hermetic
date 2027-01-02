@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
-	"strings"
 )
 
 // ErrLegacy is the error for a root in a directory that holds the files of the
@@ -20,8 +18,10 @@ func legacyFiles() []string {
 	return []string{"hermetic.yaml", "aqua-checksums.json"}
 }
 
-// refuseLegacy fails when any directory of the root is an earlier hermetic's,
-// and says how to remove it.
+// refuseLegacy fails when any directory of the root is an earlier hermetic's.
+//
+// It names the directory and no command that removes it: one file name is all
+// that says whose it is, and a variable set by mistake names any directory.
 func (r Root) refuseLegacy() error {
 	dirs := []string{r.config, r.data, r.state, r.cache}
 	slices.Sort(dirs)
@@ -29,20 +29,11 @@ func (r Root) refuseLegacy() error {
 	for _, dir := range slices.Compact(dirs) {
 		for _, name := range legacyFiles() {
 			if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
-				return fmt.Errorf("%w: %s has its %s; to remove it: %s", ErrLegacy, dir, name, removal(dir))
+				return fmt.Errorf("%w: %s has its %s, and hermetic uses no directory it wrote to; "+
+					"move that directory away, or name another root with %s", ErrLegacy, dir, name, HomeVariable)
 			}
 		}
 	}
 
 	return nil
-}
-
-// removal is the command that removes a directory and all it holds, quoted for
-// the shell of this system.
-func removal(dir string) string {
-	if runtime.GOOS == "windows" {
-		return "Remove-Item -Recurse -Force '" + strings.ReplaceAll(dir, "'", "''") + "'"
-	}
-
-	return "rm -Rf '" + strings.ReplaceAll(dir, "'", `'\''`) + "'"
 }
