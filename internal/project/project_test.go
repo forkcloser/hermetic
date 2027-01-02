@@ -294,6 +294,171 @@ func TestAGitFileIsTakenOnlyWhenNamedBack(t *testing.T) {
 	}
 }
 
+// A ".git" that is a link to a directory is the working tree's as a ".git"
+// file is, and is held to the same: the git directory it leads to is the
+// tree's repository only when it names the tree back.
+func TestAGitLinkToADirectoryIsTakenAsAGitFileIs(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("a link is not everyone's to make on Windows")
+	}
+
+	files := newTree(t)
+
+	linked := func(target string, tree ...string) {
+		files.manifest(tree...)
+
+		if err := os.Symlink(target, files.path(append(slices.Clone(tree), ".git")...)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A git directory kept beside the trees, which names none: each tree is a
+	// project, bound to its own directory.
+	files.directory("kept", "one.git")
+	files.write("[core]\n\tbare = false\n", "kept", "one.git", "config")
+	linked(filepath.Join("..", "kept", "one.git"), "one")
+
+	// One that names the tree as its own.
+	files.directory("kept", "two.git")
+	files.write("[core]\n\tworktree = "+files.path("two")+"\n", "kept", "two.git", "config")
+	linked(files.path("kept", "two.git"), "two")
+
+	for tree, want := range map[string]string{
+		"one": files.path("one"),
+		"two": files.path("kept", "two.git"),
+	} {
+		found, err := project.Find(files.path(tree, "docs"), "")
+		if err != nil || found.Repository != want || found.Dir != files.path(tree) {
+			t.Errorf("Find, under %s: the project %q, bound to %q, %v; want %q", tree, found.Dir, found.Repository,
+				err, want)
+		}
+	}
+
+	// A repository of the machine, and a worktree of it, which name other
+	// trees than the one that links to them.
+	files.directory("repo", ".git", "worktrees", "feature")
+	files.write("[core]\n\tbare = false\n", "repo", ".git", "config")
+	files.write("../..\n", "repo", ".git", "worktrees", "feature", "commondir")
+	files.write(files.path("elsewhere", "feature", ".git")+"\n", "repo", ".git", "worktrees", "feature", "gitdir")
+	files.manifest("repo")
+	files.directory("kept", "theirs.git")
+	files.write("[core]\n\tworktree = "+files.path("repo")+"\n", "kept", "theirs.git", "config")
+
+	for title, target := range map[string]string{
+		"the repository's git directory":       files.path("repo", ".git"),
+		"a worktree's git directory":           files.path("repo", ".git", "worktrees", "feature"),
+		"a git directory that names another":   files.path("kept", "theirs.git"),
+		"a directory that is no git directory": files.path("repo"),
+		"a link to the repository's, relative": filepath.Join("..", "..", "repo", ".git"),
+	} {
+		linked(target, "unpacked", title)
+
+		found, err := project.Find(files.path("unpacked", title), "")
+		if err == nil && found.Repository != files.path("unpacked", title) {
+			t.Errorf("a .git link to %s: bound to %q; want it refused, or bound to its own directory",
+				title, found.Repository)
+		}
+	}
+}
+
+// A git directory names other places from where it is: its working tree
+// ("../../../sub"), the directory it shares ("../.."). Led to by a link, it is
+// read from where it is and not from where the link is, which whoever wrote
+// the tree chose: a tree is not bound to a repository by putting a link where
+// those paths, taken from it, come back to the tree.
+func TestAGitDirectoryLedToByALinkIsReadFromWhereItIs(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("a link is not everyone's to make on Windows")
+	}
+
+	files := newTree(t)
+
+	link := func(target string, at ...string) {
+		t.Helper()
+
+		if err := os.MkdirAll(filepath.Dir(files.path(at...)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.Symlink(target, files.path(at...)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A repository as git makes it, with a submodule and a worktree, each of
+	// which names its places by relative paths.
+	files.manifest("repo")
+	files.write("[core]\n\tbare = false\n", "repo", ".git", "config")
+	files.write("[core]\n\tworktree = ../../../sub\n", "repo", ".git", "modules", "sub", "config")
+	files.manifest("repo", "sub")
+	files.write("../..\n", "repo", ".git", "worktrees", "w", "commondir")
+	files.write(files.path("w", ".git")+"\n", "repo", ".git", "worktrees", "w", "gitdir")
+	files.manifest("w")
+
+	submodule, worktree := files.path("repo", ".git", "modules", "sub"), files.path("repo", ".git", "worktrees", "w")
+
+	// Their own trees, with a link where git writes a file.
+	link(submodule, "repo", "sub", ".git")
+	link(worktree, "w", ".git")
+
+	for tree, want := range map[string]string{
+		files.path("repo", "sub"): submodule,
+		files.path("w"):           files.path("repo", ".git"),
+	} {
+		found, err := project.Find(tree, "")
+		if err != nil || found.Repository != want || found.Within != "." {
+			t.Errorf("Find(%s): bound to %q, at %q, %v; want %q", tree, found.Repository, found.Within, err, want)
+		}
+	}
+
+	// Another tree, linked to the submodule's git directory, with a link
+	// placed where "../../../sub", taken from the tree's ".git", is the tree.
+	files.manifest("a", "x", "t")
+	link(submodule, "a", "x", "t", ".git")
+	link(filepath.Join("x", "t"), "a", "sub")
+
+	// The same through a ".git" file that names a link of the tree.
+	files.manifest("b", "x", "t")
+	link(submodule, "b", "x", "t", "lnk")
+	files.write("gitdir: lnk\n", "b", "x", "t", ".git")
+	link(filepath.Join("x", "t"), "b", "sub")
+
+	// A second tree linked to the worktree's git directory, which names the
+	// first: both links lead to that one directory.
+	files.manifest("second")
+	link(worktree, "second", ".git")
+
+	// A tree whose ".git" is a link to the worktree's own ".git" file, were it
+	// one: what the git directory names is where that file is.
+	files.write(files.path("v", ".git")+"\n", "repo", ".git", "worktrees", "v", "gitdir")
+	files.write("../..\n", "repo", ".git", "worktrees", "v", "commondir")
+	files.manifest("v")
+	files.write("gitdir: "+files.path("repo", ".git", "worktrees", "v")+"\n", "v", ".git")
+	files.manifest("third")
+	link(files.path("v", ".git"), "third", ".git")
+
+	for _, tree := range []string{
+		files.path("a", "x", "t"), files.path("b", "x", "t"), files.path("second"), files.path("third"),
+	} {
+		found, err := project.Find(tree, "")
+		if err == nil && found.Repository != tree {
+			t.Errorf("Find(%s): bound to %q; want it refused, or bound to its own directory", tree, found.Repository)
+		}
+	}
+
+	// The refusal names the working tree the git directory has, from where
+	// the git directory is.
+	if _, err := project.Find(files.path("a", "x", "t"), ""); err == nil ||
+		!strings.Contains(err.Error(), files.path("repo", "sub")) {
+		t.Errorf("Find from a tree linked to the submodule's git directory = %v; want %s named as its working tree",
+			err, files.path("repo", "sub"))
+	}
+}
+
 func TestFindTheProjectNamed(t *testing.T) {
 	t.Parallel()
 

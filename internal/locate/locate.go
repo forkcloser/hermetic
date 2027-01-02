@@ -74,10 +74,13 @@ func Bound(dir string) (repository, within string, err error) {
 
 		info, looked := os.Lstat(git)
 		if looked == nil {
-			if info.IsDir() {
+			switch {
+			case info.IsDir():
 				repository, err = physical(git)
-			} else {
-				repository, err = linkedGitDirectory(git)
+			case leadsToDirectory(git):
+				repository, err = linkedGitDirectory(git, git)
+			default:
+				repository, err = namedGitDirectory(git)
 			}
 
 			if err != nil {
@@ -98,21 +101,48 @@ func Bound(dir string) (repository, within string, err error) {
 	}
 }
 
-// linkedGitDirectory is the git directory a ".git" file leads to: the file names
-// the worktree's own directory, which names the one shared with the repository it
-// was added to. A submodule's has no such second step, and is its own.
+// leadsToDirectory reports whether a ".git" that is no directory itself is a
+// link to one.
+func leadsToDirectory(git string) bool {
+	info, err := os.Stat(git)
+	if err != nil {
+		return false
+	}
+
+	return info.IsDir()
+}
+
+// namedGitDirectory is the git directory a ".git" file names, when it is the
+// tree's to be bound to ([linkedGitDirectory]).
+func namedGitDirectory(file string) (string, error) {
+	own, err := pointer(file, "gitdir: ")
+	if err != nil {
+		return "", err
+	}
+
+	return linkedGitDirectory(file, own)
+}
+
+// linkedGitDirectory is the git directory a ".git" that is not one leads to: a
+// file names the worktree's own directory, which names the one shared with the
+// repository it was added to; a submodule's has no such second step, and is its
+// own. A link to a directory leads to one as a file names one.
 //
-// The file is in the working tree, where whoever wrote the tree wrote it: an
-// unpacked archive can name any repository of the machine. It is taken only
-// when the git directory it names points back at it, and that directory may be
+// Either is in the working tree, where whoever wrote the tree wrote it: an
+// unpacked archive can name any repository of the machine. The directory is
+// taken only when it points back at the ".git" that leads to it, and it may be
 // the tree's own too: the one it says it shares is taken only when it is
 // among that one's worktrees, where nobody writes but git on this machine.
 //
 // A git directory that names no working tree at all (git writes none for
 // --separate-git-dir) binds the tree to its own directory, as one outside
 // any repository is: nothing allowed elsewhere is reached that way.
-func linkedGitDirectory(file string) (string, error) {
-	own, err := pointer(file, "gitdir: ")
+//
+// The git directory is the directory itself, whatever name led to it: what it
+// holds names other places from where it is. Read by a link's name, its
+// "../../../sub" would be taken from where the link is, which the tree chose.
+func linkedGitDirectory(file, own string) (string, error) {
+	own, err := physical(own)
 	if err != nil {
 		return "", err
 	}
@@ -128,7 +158,7 @@ func linkedGitDirectory(file string) (string, error) {
 
 	shared, err := pointer(filepath.Join(own, "commondir"), "")
 	if errors.Is(err, fs.ErrNotExist) {
-		return physical(own)
+		return own, nil
 	}
 
 	if err != nil {
@@ -136,7 +166,7 @@ func linkedGitDirectory(file string) (string, error) {
 	}
 
 	if !same(filepath.Dir(own), filepath.Join(shared, "worktrees")) {
-		return physical(own)
+		return own, nil
 	}
 
 	return physical(shared)
@@ -145,7 +175,7 @@ func linkedGitDirectory(file string) (string, error) {
 // errUnnamed is a git directory that names no working tree.
 var errUnnamed = errors.New("the git directory names no working tree")
 
-// namedBack fails unless the git directory a ".git" file names says that file,
+// namedBack fails unless the git directory a ".git" leads to says that ".git",
 // or its directory, is its own: a worktree's git directory has a "gitdir" file
 // that names the ".git" file, and any other, a submodule's included, a
 // core.worktree that names the directory the file is in.
@@ -159,7 +189,7 @@ func namedBack(file, own string) error {
 
 	switch {
 	case err == nil:
-		if !same(back, file) {
+		if !sameName(back, file) {
 			return refused("which names " + back + " as its working tree's")
 		}
 
@@ -182,6 +212,14 @@ func namedBack(file, own string) error {
 	}
 
 	return nil
+}
+
+// sameName reports whether two paths are one name in one directory. It is not
+// [same]: a ".git" that is a link leads to the git directory itself, as every
+// other link to that directory does, and only one of them is where the git
+// directory says its working tree's is.
+func sameName(one, other string) bool {
+	return filepath.Base(one) == filepath.Base(other) && same(filepath.Dir(one), filepath.Dir(other))
 }
 
 // same reports whether two paths are one file, both of them there.

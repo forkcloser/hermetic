@@ -203,7 +203,11 @@ the platform's own variables (`HOME`, the `XDG_*_HOME` ones, `%AppData%`,
   taken only when the git directory it names names it back (a worktree's `gitdir`,
   a submodule's `core.worktree`), and the directory that one says it shares only
   when it is among that directory's `worktrees`: a file that points at another
-  repository's git directory binds nothing. A git directory that names no working
+  repository's git directory binds nothing. A `.git` that is a link to a
+  directory is held to the same as a file that names it. Links decide nothing
+  of it: the git directory is read from where it is, whatever name led to it,
+  and the `.git` it names back is the one at that place, not another that
+  leads to the same file or directory. A git directory that names no working
   tree (`--separate-git-dir`) binds the tree to its own directory, as a project
   outside any repository is. `{state}` hangs on it, and so does the approval,
   which is one project's: `<project>` is a hash of where the project is in its
