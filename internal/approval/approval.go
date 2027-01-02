@@ -16,8 +16,6 @@ import (
 	"maps"
 	"slices"
 
-	xos "go.farcloser.world/xos"
-
 	"github.com/forkcloser/hermetic/internal/manifest"
 	"github.com/forkcloser/hermetic/internal/version"
 )
@@ -56,9 +54,10 @@ func (r Record) Encode() ([]byte, error) {
 	return append(content, '\n'), nil
 }
 
-// Read reads the record at path, and reports whether there is one.
-func Read(path string) (Record, bool, error) {
-	content, err := xos.ReadFile(path) // #nosec G304 -- the approval hermetic keeps in its own root.
+// Read reads the record at path, through read, and reports whether there is
+// one: whoever decides from several files reads each once, and says how.
+func Read(read func(path string) ([]byte, error), path string) (Record, bool, error) {
+	content, err := read(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Record{}, false, nil
 	}

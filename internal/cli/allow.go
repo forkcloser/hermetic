@@ -29,6 +29,7 @@ import (
 	"github.com/forkcloser/hermetic/internal/root"
 	"github.com/forkcloser/hermetic/internal/run"
 	"github.com/forkcloser/hermetic/internal/seal"
+	"github.com/forkcloser/hermetic/internal/textfile"
 )
 
 // ErrLinks is the error for names that were allowed and could not be linked.
@@ -352,7 +353,7 @@ func (a App) disallow(arguments []string) error {
 // rules is what decides the project's sealed environment on this host, once the
 // project is ready for it.
 func (a App) rules(ctx context.Context, opened session) (seal.Rules, error) {
-	configured, err := hostconfig.Read(opened.settings.Root.HostConfiguration())
+	configured, err := hostconfig.Read(a.read, opened.settings.Root.HostConfiguration())
 	if err != nil {
 		return seal.Rules{}, err
 	}
@@ -419,9 +420,17 @@ func itsProject(of project.Project) string {
 	return of.Dir
 }
 
-// included is what the manifests a project includes, and their locks, look
-// like. They are known only once the project is read: it is read here for
-// their names, and what an entry is computed from is read after that.
+// held is a file a project is decided from, as an entry of the launcher names
+// it: by the bytes this run reads it as.
+func (a App) held(path string) index.Input {
+	content, err := a.read(path)
+
+	return index.Held(path, content, err)
+}
+
+// included is what the manifests a project includes, and their locks, hold.
+// They are known only once the project is read: it is read here for their
+// names, and what an entry is computed from is read after that.
 func (a App) included() ([]index.Input, error) {
 	_, named, err := a.locate()
 	if err != nil {
@@ -432,7 +441,7 @@ func (a App) included() ([]index.Input, error) {
 
 	for _, unit := range named.Units {
 		if unit.Include != "" {
-			inputs = append(inputs, index.Look(unit.ManifestPath), index.Look(unit.LockPath))
+			inputs = append(inputs, a.held(unit.ManifestPath), a.held(unit.LockPath))
 		}
 	}
 
@@ -475,8 +484,12 @@ func (a App) launch(ctx context.Context, arguments []string) error {
 	// Asked by hand, with no directory said: this root's.
 	links = cmp.Or(links, settings.Root.Links())
 
-	// What the files looked like before any was read: an entry computed from
-	// them is stale as soon as one changes, even while this runs.
+	// Each file is read once from here on, and an entry names the bytes it was
+	// computed from: it is stale as soon as a file holds anything else, and a
+	// file that changes while this runs cannot give an entry that names one
+	// state of it and replays another.
+	a.chosen.once = &textfile.Snapshot{}
+
 	inputs, err := a.inputs(settings)
 	if errors.Is(err, locate.ErrNone) && settings.Project == "" {
 		return a.outside(ctx, settings, links, command)
@@ -497,7 +510,7 @@ func (a App) launch(ctx context.Context, arguments []string) error {
 	}
 
 	provided := names(opened.project.Manifest)
-	refused := allowed(settings.Root, opened.project)
+	refused := a.allowed(settings.Root, opened.project)
 
 	spelling, mine := spelled(provided, name)
 
@@ -573,11 +586,11 @@ func (a App) outside(ctx context.Context, settings root.Settings, links string, 
 
 	global := project.Project{Dir: dir, Global: true}
 
-	// As they look before any is read ([App.launch]).
+	// The bytes the project is then read from ([App.launch]).
 	inputs := []index.Input{
-		index.Look(global.ManifestPath()),
-		index.Look(global.LockPath()),
-		index.Look(settings.Root.HostConfiguration()),
+		a.held(global.ManifestPath()),
+		a.held(global.LockPath()),
+		a.held(settings.Root.HostConfiguration()),
 	}
 
 	included, err := a.included()
@@ -821,7 +834,7 @@ func (a App) neverAllowed(settings root.Settings, failed error) (string, bool) {
 		)), true
 	}
 
-	if _, present, err := approval.Read(settings.Root.Approval(repository, within)); err != nil || present {
+	if _, present, err := approval.Read(a.read, settings.Root.Approval(repository, within)); err != nil || present {
 		return "", false
 	}
 
@@ -854,7 +867,7 @@ func (a App) where(settings root.Settings) (string, error) {
 }
 
 // inputs is the files that decide what a name runs in the project of this
-// process, as they look now, but for the manifests it includes and their
+// process, as they are now, but for the manifests it includes and their
 // locks, which only reading it names.
 func (a App) inputs(settings root.Settings) ([]index.Input, error) {
 	dir, err := a.where(settings)
@@ -870,10 +883,10 @@ func (a App) inputs(settings root.Settings) ([]index.Input, error) {
 	of := project.Project{Dir: dir}
 
 	inputs := []index.Input{
-		index.Look(of.ManifestPath()),
-		index.Look(of.LockPath()),
-		index.Look(settings.Root.Approval(repository, within)),
-		index.Look(settings.Root.HostConfiguration()),
+		a.held(of.ManifestPath()),
+		a.held(of.LockPath()),
+		a.held(settings.Root.Approval(repository, within)),
+		a.held(settings.Root.HostConfiguration()),
 	}
 
 	included, err := a.included()
@@ -886,8 +899,8 @@ func (a App) inputs(settings root.Settings) ([]index.Input, error) {
 
 // allowed is nil when the project's manifest is within what was allowed for
 // that project of its repository.
-func allowed(kept root.Root, asked project.Project) error {
-	record, present, err := approval.Read(kept.Approval(asked.Repository, asked.Within))
+func (a App) allowed(kept root.Root, asked project.Project) error {
+	record, present, err := approval.Read(a.read, kept.Approval(asked.Repository, asked.Within))
 	if err != nil {
 		return err
 	}

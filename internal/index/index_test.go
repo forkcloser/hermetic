@@ -12,25 +12,29 @@ import (
 	"github.com/forkcloser/hermetic/internal/seal"
 )
 
-func TestAnEntryIsFreshWhileItsFilesLookAsTheyDid(t *testing.T) {
+func TestAnEntryIsFreshWhileItsFilesAreAsTheyWere(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
 	tools := filepath.Join(dir, "tools")
 	manifest, absent := filepath.Join(dir, "manifest"), filepath.Join(dir, "absent")
+	program, lacking := filepath.Join(dir, "program"), filepath.Join(dir, "lacking")
 
 	if err := errors.Join(
 		os.Mkdir(tools, 0o755),
 		os.WriteFile(filepath.Join(tools, "fmt"), []byte("x"), 0o755),
 		os.WriteFile(manifest, []byte("one"), 0o600),
+		os.WriteFile(program, []byte("run"), 0o700),
 	); err != nil {
 		t.Fatal(err)
 	}
 
 	entry := index.Entry{
-		Inputs: []index.Input{index.Look(manifest), index.Look(absent)},
-		Rules:  seal.Rules{Tools: tools},
-		Name:   "fmt",
+		Inputs: []index.Input{
+			index.Content(manifest), index.Content(absent), index.Look(program), index.Look(lacking),
+		},
+		Rules: seal.Rules{Tools: tools},
+		Name:  "fmt",
 	}
 
 	path, err := index.Path(dir, "/repository", "/checkout", "fmt")
@@ -84,24 +88,88 @@ func TestAnEntryIsFreshWhileItsFilesLookAsTheyDid(t *testing.T) {
 		t.Error("an entry that stands aside for a name is fresh for another")
 	}
 
-	// Same size, another time: the content may be another.
+	written, err := os.Stat(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A file hermetic decides from, written again with what it held: another
+	// time, and nothing else to decide.
 	later := time.Now().Add(time.Hour)
 	if err := os.Chtimes(manifest, later, later); err != nil {
 		t.Fatal(err)
 	}
 
-	if read.Fresh("fmt") {
-		t.Error("an entry is fresh after a file it was computed from was written")
+	if !read.Fresh("fmt") {
+		t.Error("an entry is not fresh after a file it was computed from was written with what it held")
 	}
 
-	read.Inputs[0] = index.Look(manifest)
-
-	if err := os.WriteFile(absent, nil, 0o600); err != nil {
+	// And with something else as long, by what gives it the time it had.
+	if err := errors.Join(
+		os.WriteFile(manifest, []byte("two"), 0o600),
+		os.Chtimes(manifest, written.ModTime(), written.ModTime()),
+	); err != nil {
 		t.Fatal(err)
 	}
 
+	if now, err := os.Stat(manifest); err != nil || now.Size() != written.Size() ||
+		!now.ModTime().Equal(written.ModTime()) || now.Mode() != written.Mode() {
+		t.Fatalf("the file does not look as it did: %v, %v", now, err)
+	}
+
 	if read.Fresh("fmt") {
-		t.Error("an entry is fresh after a file that was absent appeared")
+		t.Error(
+			"an entry is fresh after a file it was computed from was given another content, as long, at the same time",
+		)
+	}
+
+	// Each file of the entry, changed alone, ends it.
+	for title, change := range map[string]func() error{
+		"a file that was absent appeared":     func() error { return os.WriteFile(absent, nil, 0o600) },
+		"a program of the host changed":       func() error { return os.Chtimes(program, later, later) },
+		"a program the host lacked appeared":  func() error { return os.WriteFile(lacking, nil, 0o700) },
+		"a file it was computed from is gone": func() error { return os.Remove(manifest) },
+		"a file it was computed from is a directory": func() error {
+			return errors.Join(os.Remove(manifest), os.Mkdir(manifest, 0o700))
+		},
+	} {
+		if err := errors.Join(
+			os.RemoveAll(manifest), os.RemoveAll(absent), os.RemoveAll(lacking), os.RemoveAll(program),
+			os.WriteFile(manifest, []byte("one"), 0o600),
+			os.WriteFile(program, []byte("run"), 0o700),
+		); err != nil {
+			t.Fatal(err)
+		}
+
+		fresh := read
+		fresh.Inputs = []index.Input{
+			index.Content(manifest), index.Content(absent), index.Look(program), index.Look(lacking),
+		}
+
+		if !fresh.Fresh("fmt") {
+			t.Fatalf("%s: the entry is not fresh before it", title)
+		}
+
+		if err := change(); err != nil {
+			t.Fatal(err)
+		}
+
+		if fresh.Fresh("fmt") {
+			t.Errorf("an entry is fresh after %s", title)
+		}
+	}
+
+	// A file that is there and cannot be read says nothing of what it holds:
+	// an entry computed with one is never fresh, the file unchanged.
+	if err := errors.Join(os.RemoveAll(manifest), os.Mkdir(manifest, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+
+	unread := read
+	unread.Inputs = []index.Input{index.Content(manifest)}
+
+	if unread.Fresh("fmt") {
+		t.Error("an entry is fresh with a file that could not be read")
 	}
 }
 

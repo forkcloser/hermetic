@@ -94,7 +94,7 @@ func TestARecordIsReadAsItWasWritten(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "approval.json")
 
-	if _, present, err := approval.Read(path); present || err != nil {
+	if _, present, err := approval.Read(os.ReadFile, path); present || err != nil {
 		t.Errorf("no record: present %v, %v", present, err)
 	}
 
@@ -109,7 +109,7 @@ func TestARecordIsReadAsItWasWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	read, present, err := approval.Read(path)
+	read, present, err := approval.Read(os.ReadFile, path)
 	if err != nil || !present || read.Covers(parse(t, "1.4.0", "")) != nil {
 		t.Errorf("the record read back: %+v, present %v, %v", read, present, err)
 	}
@@ -118,7 +118,7 @@ func TestARecordIsReadAsItWasWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, err := approval.Read(path); !errors.Is(err, approval.ErrInvalid) {
+	if _, _, err := approval.Read(os.ReadFile, path); !errors.Is(err, approval.ErrInvalid) {
 		t.Errorf("a record of another version: %v; want invalid", err)
 	}
 }

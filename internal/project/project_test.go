@@ -2,6 +2,7 @@ package project_test
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -470,4 +471,62 @@ func TestAFileOfAProjectIsReadOnlyAsAFile(t *testing.T) {
 			t.Errorf("Find = %v; want ErrTooLong", err)
 		}
 	})
+}
+
+// A project found through a reader is read through it alone, its manifests and
+// its locks, the includes' among them: what the files hold on disk is not what
+// decides when the reader says otherwise.
+func TestAProjectIsReadThroughWhatItIsFoundThrough(t *testing.T) {
+	t.Parallel()
+
+	files := newTree(t)
+	files.manifest("project")
+	files.write("not a manifest", "project", "shared.toml")
+	files.write("not a manifest", "global", manifest.File)
+
+	including := minimal + "\n[[include]]\npath = \"shared.toml\"\n"
+	given := map[string]string{
+		files.path("project", manifest.Directory, manifest.File): including,
+		files.path("project", "shared.toml"):                     minimal,
+		files.path("project", manifest.Directory, lockfile.File): "schema = 1\n",
+		files.path("project", "shared.lock"):                     "schema = 1\n",
+		files.path("global", manifest.File):                      minimal,
+	}
+
+	var asked []string
+
+	through := project.Through(func(path string) ([]byte, error) {
+		asked = append(asked, path)
+
+		content, held := given[path]
+		if !held {
+			return nil, fs.ErrNotExist
+		}
+
+		return []byte(content), nil
+	})
+
+	found, err := through.Find(files.path("project"), "")
+	if err != nil {
+		t.Fatalf("Find = %v; want the project the reader gives, whose include is a manifest", err)
+	}
+
+	if len(found.Units) != 2 || found.Units[0].Include != "shared.toml" {
+		t.Fatalf("the project's units: %+v; want its include, then its own", found.Units)
+	}
+
+	// Neither lock is on disk.
+	if _, err := found.Lock(); err != nil {
+		t.Errorf("Lock = %v; want the locks the reader gives", err)
+	}
+
+	if _, err := through.Global(files.path("global")); err != nil {
+		t.Errorf("Global = %v", err)
+	}
+
+	for path := range given {
+		if !slices.Contains(asked, path) {
+			t.Errorf("%s was not read through the reader: %v", path, asked)
+		}
+	}
 }

@@ -93,3 +93,57 @@ func TestReadFollowsALinkToAFileAndToNothingElse(t *testing.T) {
 		}
 	}
 }
+
+// A snapshot gives for a path what its first read of it gave, content or
+// failure, whatever the file has become; with no snapshot a file is read each
+// time.
+func TestASnapshotReadsEachFileOnce(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	written, absent := filepath.Join(dir, "written"), filepath.Join(dir, "absent")
+
+	write := func(path, content string) {
+		t.Helper()
+
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write(written, "first\n")
+
+	var (
+		once textfile.Snapshot
+		none *textfile.Snapshot
+	)
+
+	first, err := once.Read(written)
+	if err != nil || string(first) != "first\n" {
+		t.Fatalf("the first read: %q, %v", first, err)
+	}
+
+	if _, err := once.Read(absent); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a file that is not there: %v", err)
+	}
+
+	// The content is the caller's: what it writes there is not read again.
+	first[0] = 'F'
+
+	write(written, "second\n")
+	write(absent, "there now\n")
+
+	if again, err := once.Read(written); err != nil || string(again) != "first\n" {
+		t.Errorf("the file, rewritten: %q, %v; want what the first read gave", again, err)
+	}
+
+	if again, err := once.Read(absent); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the file that was not there, written since: %q, %v; want it absent still", again, err)
+	}
+
+	for path, want := range map[string]string{written: "second\n", absent: "there now\n"} {
+		if now, err := none.Read(path); err != nil || string(now) != want {
+			t.Errorf("with no snapshot, %s: %q, %v; want %q", filepath.Base(path), now, err, want)
+		}
+	}
+}

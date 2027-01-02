@@ -337,8 +337,12 @@ over. No approval is involved (R9).
    Otherwise walk up from the current directory, one `stat` per directory for
    `.hermetic/hermetic.toml`, stopping at the repository boundary (M9).
 3. Read `index/<name>` for that checkout. Its header lists the files it was computed
-   from (manifests, locks, the approval) with size, modification time and mode;
-   one `stat` each says whether it is fresh.
+   from (manifests, locks, the approval, the host's configuration) with the
+   SHA-256 of what each held, and the launcher reads each to say whether the
+   entry is fresh. By content, and not by size and times: a version written
+   over another is as long, and what copies or restores a tree gives a file
+   the time it had. A program the host may lack is listed by its size, time
+   and mode: that it is there is what decides.
 4. Fresh: build the environment and hand over (`execve`; on Windows a child process,
    R14). For a name of a tool that says `unsealed` (R5) the environment is the
    caller's own, whole, with the manifest's `env` on top, and the tool is
@@ -385,8 +389,11 @@ over. No approval is involved (R9).
    a hermetic that does not know a name refuses: one of another version, met
    further on, reads past it.
 
-Freshness by `stat` is a shortcut, not the authority: `hermetic` decides from
+A fresh entry is a shortcut, not the authority: `hermetic` decides from
 content, compares the decisions with the approval, and only then writes an index.
+For a typed name it reads each of those files once, and the entry names the
+bytes it decided from: a file that changes while it is read, and changes back,
+leaves no entry that is fresh for one state and replays another.
 The launcher never grants anything; it replays what was granted.
 
 ### Allowing
