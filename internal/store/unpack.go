@@ -498,7 +498,8 @@ func unpackZipEntry(
 
 	defer content.Close() //nolint:errcheck // read only: nothing to lose at close.
 
-	counted := &bounded{source: content, limit: limit, left: left}
+	from := &member{content: content}
+	counted := &bounded{source: from, limit: limit, left: left}
 
 	var written entry
 
@@ -522,13 +523,8 @@ func unpackZipEntry(
 		}
 	}
 
-	// What the archive itself got wrong, as against what failed while writing.
-	if errors.Is(err, zip.ErrChecksum) || errors.Is(err, zip.ErrFormat) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return nil, 0, fmt.Errorf("%w: not zip: %w", ErrUnsupported, err)
-	}
-
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, from.refused(each.Name, err)
 	}
 
 	return &written, left - counted.left, nil
@@ -563,9 +559,11 @@ func unpackTarEntry(
 	case tar.TypeDir:
 		return nil, makeDirectories(into, name)
 	case tar.TypeReg:
-		written, err := writeFile(into, name, content, header.FileInfo().Mode().Perm()&executableBits != 0)
+		from := &member{content: content}
+
+		written, err := writeFile(into, name, from, header.FileInfo().Mode().Perm()&executableBits != 0)
 		if err != nil {
-			return nil, err
+			return nil, from.refused(header.Name, err)
 		}
 
 		return &written, nil
@@ -587,6 +585,37 @@ func unpackTarEntry(
 		return nil, fmt.Errorf("%w: %q is neither a file, a directory nor a link (tar type %q)",
 			ErrUnsupported, header.Name, header.Typeflag)
 	}
+}
+
+// member is the content of one entry as its archive gives it. What it fails
+// with is the archive's doing; whatever else fails while the entry is written
+// is the disk's.
+type member struct {
+	content io.Reader
+	failed  error
+}
+
+func (m *member) Read(into []byte) (int, error) {
+	read, err := m.content.Read(into)
+	// io.EOF itself is the end, as a copy takes it: an error that wraps it
+	// is a failure there, and is one here.
+	if err != nil && err != io.EOF {
+		m.failed = err
+	}
+
+	return read, err //nolint:wrapcheck // the content's own error, io.EOF included.
+}
+
+// refused is what writing the entry failed with: [ErrUnsupported] when its
+// content did not read, which an archive cut inside a file gives, or one whose
+// stream does not decompress there, and the failure as it is otherwise.
+// Content past the limit is [ErrTooLarge] already.
+func (m *member) refused(name string, err error) error {
+	if m.failed == nil || errors.Is(m.failed, ErrTooLarge) {
+		return err
+	}
+
+	return fmt.Errorf("%w: %q does not read: %w", ErrUnsupported, name, m.failed)
 }
 
 // local is the canonical form of an archive entry's name, a path under the tree
