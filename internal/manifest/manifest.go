@@ -517,13 +517,39 @@ func checkEnvironment(set map[string]string, pass []string) error {
 		}
 	}
 
-	for index, name := range pass {
-		if slices.Contains(pass[:index], name) {
-			return fmt.Errorf("%w: pass-env names %s twice", ErrInvalid, name)
-		}
+	if name, twice := writtenTwice(pass); twice {
+		return fmt.Errorf("%w: pass-env names %s twice", ErrInvalid, name)
 	}
 
 	return nil
+}
+
+// set is the entries of a list, for what asks whether one is among them. A
+// list of a manifest is as long as its author made it, and the manifest is
+// read before anyone allowed its project: searched once for each of its
+// entries, a list of a few megabytes takes minutes.
+func set(list []string) map[string]struct{} {
+	held := make(map[string]struct{}, len(list))
+	for _, entry := range list {
+		held[entry] = struct{}{}
+	}
+
+	return held
+}
+
+// writtenTwice is the first entry of a list that an entry before it is too.
+func writtenTwice(list []string) (string, bool) {
+	seen := make(map[string]struct{}, len(list))
+
+	for _, entry := range list {
+		if _, already := seen[entry]; already {
+			return entry, true
+		}
+
+		seen[entry] = struct{}{}
+	}
+
+	return "", false
 }
 
 // forgeCredential is the one variable of hermetic's a project may ask its
@@ -654,7 +680,7 @@ func checkProgram(system, name string, written any) (string, bool, error) {
 // project, since a directory anywhere else would bring in what nothing pins, and
 // none can be read as two.
 func checkPath(added []string) error {
-	for index, entry := range added {
+	for _, entry := range added {
 		under, inProject := strings.CutPrefix(entry, projectPlaceholder+"/")
 
 		switch {
@@ -663,9 +689,11 @@ func checkPath(added []string) error {
 		case strings.ContainsAny(under, `{}\:;`) || path.Clean(under) != under ||
 			under == ".." || strings.HasPrefix(under, "../"):
 			return fmt.Errorf("%w: path: %q is not a directory of the project", ErrInvalid, entry)
-		case slices.Contains(added[:index], entry):
-			return fmt.Errorf("%w: path names %s twice", ErrInvalid, entry)
 		}
+	}
+
+	if entry, twice := writtenTwice(added); twice {
+		return fmt.Errorf("%w: path names %s twice", ErrInvalid, entry)
 	}
 
 	return nil
@@ -852,14 +880,15 @@ func checkPattern(where, source string) error {
 // checkOutsideLinks checks the links an entry accepts though they point out of
 // the tree: each is the path of an entry of the archive, written once.
 func checkOutsideLinks(table string, links []string) error {
-	for index, link := range links {
-		switch {
-		case link == "" || strings.Contains(link, `\`) || path.Clean(link) != link ||
-			!filepath.IsLocal(filepath.FromSlash(link)):
+	for _, link := range links {
+		if link == "" || strings.Contains(link, `\`) || path.Clean(link) != link ||
+			!filepath.IsLocal(filepath.FromSlash(link)) {
 			return fmt.Errorf("%w: %s.outside-links: %q is not a path inside the package", ErrInvalid, table, link)
-		case slices.Contains(links[:index], link):
-			return fmt.Errorf("%w: %s.outside-links names %q twice", ErrInvalid, table, link)
 		}
+	}
+
+	if link, twice := writtenTwice(links); twice {
+		return fmt.Errorf("%w: %s.outside-links names %q twice", ErrInvalid, table, link)
 	}
 
 	return nil
