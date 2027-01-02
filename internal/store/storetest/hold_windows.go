@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"os"
 	"testing"
+
+	xos "go.farcloser.world/xos"
 )
 
 // Hold makes the system refuse to move an entry of a store out of its
@@ -14,7 +16,7 @@ import (
 func Hold(t *testing.T, entry string) (release func()) {
 	t.Helper()
 
-	under, err := os.OpenRoot(entry)
+	under, err := xos.OpenRoot(entry)
 	if err != nil {
 		t.Fatal(err)
 	}

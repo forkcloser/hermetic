@@ -176,7 +176,7 @@ func lockFiles(downloads *os.Root) error {
 // name reached through it that leads out of the directory is an error, which
 // names the directory.
 func (s *Store) beneath(visit func(downloads *os.Root) error) error {
-	downloads, err := os.OpenRoot(s.places.Blobs)
+	downloads, err := xos.OpenRoot(s.places.Blobs)
 	if err != nil {
 		return fmt.Errorf("open the downloads: %w", err)
 	}
