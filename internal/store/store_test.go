@@ -1074,7 +1074,14 @@ func TestUnpackRefusesAZip(t *testing.T) {
 			store.Limits{},
 			store.ErrUnsafe,
 		},
-		"a pipe":              {[]item{{name: "pipe", kind: tar.TypeFifo}}, store.Limits{}, store.ErrUnsupported},
+		"a pipe": {[]item{{name: "pipe", kind: tar.TypeFifo}}, store.Limits{}, store.ErrUnsupported},
+		// The tree may hold fewer bytes than the target has: a target read to
+		// its end is refused as too large, before its length is looked at.
+		"a link whose target no path is as long as": {
+			[]item{{name: "link", kind: tar.TypeSymlink, target: strings.Repeat("a/", 1<<20)}},
+			store.Limits{TreeBytes: 1 << 16},
+			store.ErrUnsupported,
+		},
 		"the same file twice": {[]item{{name: "tool"}, {name: "tool"}}, store.Limits{}, store.ErrUnsupported},
 		"nothing at all":      {nil, store.Limits{}, store.ErrUnsupported},
 		"an entry too many":   {tool(), store.Limits{TreeEntries: len(tool()) - 1}, store.ErrTooLarge},
