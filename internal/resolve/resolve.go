@@ -14,7 +14,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"net/url"
 	"slices"
@@ -525,17 +524,7 @@ func (r Resolver) asset(
 		return lockfile.Asset{}, false, fmt.Errorf("%w: %w", ErrDescription, err)
 	}
 
-	content, err := r.Fetch.Get(ctx, address)
-	if err != nil {
-		return lockfile.Asset{}, false, err
-	}
-
-	blob, size, err := r.Store.AddBlob(ctx, content)
-
-	if closed := content.Close(); err == nil && closed != nil && !errors.Is(closed, io.EOF) {
-		err = fmt.Errorf("get %s: %w", address, closed)
-	}
-
+	blob, size, err := r.held(ctx, address)
 	if err != nil {
 		return lockfile.Asset{}, false, err
 	}

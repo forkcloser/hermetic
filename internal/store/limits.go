@@ -11,12 +11,13 @@ const (
 	DefaultTreeEntries       = 1 << 21
 )
 
-// Limits bounds what unpacking one archive may cost: an archive is content from
-// elsewhere, and a small one can be made to unpack without end. Past a limit,
-// unpacking is [ErrTooLarge]. A zero field is its default.
+// Limits bounds what one package may cost: it is content from elsewhere, a file
+// can be served without end, and a small archive can be made to unpack without
+// end. Past a limit, storing the file or unpacking it is [ErrTooLarge]. A zero
+// field is its default.
 type Limits struct {
 	// TreeBytes is how many bytes an archive may decompress to, its own headers
-	// included.
+	// included, and how long a file may be, announced or not.
 	TreeBytes int64
 	// TreeEntries is how many entries an archive may hold, of every kind.
 	TreeEntries int

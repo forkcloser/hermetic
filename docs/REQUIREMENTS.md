@@ -382,7 +382,9 @@ already implies, asked before any typed name resolves to the project.
 - **S6** Unpacking writes inside the directory it makes and nowhere else, whatever
   names and links the archive holds, and stops at a stated size and number of
   entries. What it writes has the archive's content, its executable bit and its
-  links, and nothing else of it: no owner, date, permission or attribute.
+  links, and nothing else of it: no owner, date, permission or attribute. A file
+  fetched before a lock states its size is written up to the size a directory
+  may unpack to, and no further.
 
 ### Host and principal
 

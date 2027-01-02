@@ -55,8 +55,9 @@ var (
 	// tree, or reach outside it.
 	ErrUnsafe = errors.New("unsafe archive entry")
 	// ErrTooLarge is the error for an archive that unpacks to more than the
-	// store's [Limits] allow.
-	ErrTooLarge = errors.New("archive too large")
+	// store's [Limits] allow, and for a file longer than they allow a tree,
+	// archive or not.
+	ErrTooLarge = errors.New("too large")
 	// ErrPlace is the error for a place of the store that something other than
 	// a directory is at.
 	ErrPlace = errors.New("not a place for a store")
